@@ -82,6 +82,14 @@ export interface CodePadSummary {
   projectId: string | null;
 }
 
+export interface InfrastructureTenantMapping {
+  legacyUserId: string;
+  legacyOrganizationId: string | null;
+  deplogramUserId: string;
+  workspaceId: string;
+  mappedAt: string;
+}
+
 export interface EncryptedProviderConnection {
   userId: string;
   ciphertext: string;
@@ -449,6 +457,9 @@ export abstract class Database {
   abstract getWebhookRequest(id: string): Promise<WebhookRequest | undefined>;
 
   // ── linked infrastructure providers ──────────────────────────────────────────
+  /** Immutable mapping used during the legacy infrastructure migration. */
+  abstract createInfrastructureTenantMapping(mapping: InfrastructureTenantMapping): Promise<void>;
+  abstract getInfrastructureTenantMapping(legacyUserId: string): Promise<InfrastructureTenantMapping | undefined>;
   abstract saveNairaCloudConnection(connection: EncryptedProviderConnection): Promise<void>;
   abstract getNairaCloudConnection(userId: string): Promise<EncryptedProviderConnection | undefined>;
   abstract deleteNairaCloudConnection(userId: string): Promise<void>;

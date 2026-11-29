@@ -214,6 +214,17 @@ CREATE TABLE IF NOT EXISTS nairacloud_connections (
   updated_at TEXT NOT NULL
 );
 
+-- Immutable mapping from legacy NairaCloud identities to canonical Deplogram tenants.
+CREATE TABLE IF NOT EXISTS infrastructure_tenant_mappings (
+  legacy_user_id TEXT PRIMARY KEY,
+  legacy_organization_id TEXT,
+  deplogram_user_id TEXT NOT NULL REFERENCES users(id),
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  mapped_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS infrastructure_tenant_mappings_workspace_idx
+  ON infrastructure_tenant_mappings(workspace_id);
+
 CREATE TABLE IF NOT EXISTS git_repositories (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -1187,6 +1198,34 @@ export class PostgresDatabase implements Database {
 
   async deleteNairaCloudConnection(userId: string): Promise<void> {
     await this.pool.query('DELETE FROM nairacloud_connections WHERE user_id = $1', [userId]);
+  }
+
+  async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO infrastructure_tenant_mappings (legacy_user_id, legacy_organization_id, deplogram_user_id, workspace_id, mapped_at)
+       VALUES ($1, $2, $3, $4, $5) ON CONFLICT (legacy_user_id) DO NOTHING`,
+      [mapping.legacyUserId, mapping.legacyOrganizationId, mapping.deplogramUserId, mapping.workspaceId, mapping.mappedAt],
+    );
+    const existing = await this.getInfrastructureTenantMapping(mapping.legacyUserId);
+    if (!existing || existing.legacyOrganizationId !== mapping.legacyOrganizationId ||
+        existing.deplogramUserId !== mapping.deplogramUserId || existing.workspaceId !== mapping.workspaceId) {
+      throw new Error('Legacy infrastructure identity is already mapped to a different Deplogram tenant.');
+    }
+  }
+
+  async getInfrastructureTenantMapping(legacyUserId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    const { rows } = await this.pool.query(
+      'SELECT legacy_user_id, legacy_organization_id, deplogram_user_id, workspace_id, mapped_at FROM infrastructure_tenant_mappings WHERE legacy_user_id = $1 LIMIT 1',
+      [legacyUserId],
+    );
+    const row = rows[0];
+    return row ? {
+      legacyUserId: row.legacy_user_id,
+      legacyOrganizationId: row.legacy_organization_id,
+      deplogramUserId: row.deplogram_user_id,
+      workspaceId: row.workspace_id,
+      mappedAt: row.mapped_at,
+    } : undefined;
   }
 
   async getConnection(userId: string): Promise<GitConnection> {

@@ -500,6 +500,12 @@ export class DatabaseService implements OnModuleInit {
   getNairaCloudConnection(userId: string): Promise<import('./database.js').EncryptedProviderConnection | undefined> {
     return this.db.getNairaCloudConnection(userId);
   }
+  createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
+    return this.db.createInfrastructureTenantMapping(mapping);
+  }
+  getInfrastructureTenantMapping(legacyUserId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    return this.db.getInfrastructureTenantMapping(legacyUserId);
+  }
   deleteNairaCloudConnection(userId: string): Promise<void> {
     return this.db.deleteNairaCloudConnection(userId);
   }

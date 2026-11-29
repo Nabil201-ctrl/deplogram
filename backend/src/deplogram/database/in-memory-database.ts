@@ -142,6 +142,7 @@ export class InMemoryDatabase implements Database {
   readonly workspaceOwner = new Map<string, string>();
   /** userId -> GitHub OAuth connection */
   readonly gitConnections = new Map<string, { connected: boolean; account: string | null; accessToken: string | null }>();
+  readonly infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
   readonly nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
   readonly projects = new Map<string, ProjectExt>();
   /** projectId -> workspaceId */
@@ -1056,6 +1057,23 @@ export class InMemoryDatabase implements Database {
 
   async deleteNairaCloudConnection(userId: string): Promise<void> {
     this.nairaCloudConnections.delete(userId);
+  }
+
+  async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
+    const existing = this.infrastructureTenantMappings.get(mapping.legacyUserId);
+    if (existing) {
+      if (existing.legacyOrganizationId !== mapping.legacyOrganizationId ||
+          existing.deplogramUserId !== mapping.deplogramUserId || existing.workspaceId !== mapping.workspaceId) {
+        throw new Error('Legacy infrastructure identity is already mapped to a different Deplogram tenant.');
+      }
+      return;
+    }
+    this.infrastructureTenantMappings.set(mapping.legacyUserId, { ...mapping });
+  }
+
+  async getInfrastructureTenantMapping(legacyUserId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    const mapping = this.infrastructureTenantMappings.get(legacyUserId);
+    return mapping ? { ...mapping } : undefined;
   }
 
   async getConnection(userId: string): Promise<GitConnection> {

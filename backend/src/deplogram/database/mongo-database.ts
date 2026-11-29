@@ -314,6 +314,7 @@ export class MongoDatabase implements Database {
   private storage = new Map<string, StorageDoc>();
   private pads = new Map<string, PadDoc>();
   private apiKeys: ApiKeyDoc[] = [];
+  private infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
   private nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
   private apiRequests: ApiRequestDoc[] = [];
   private webhookRequests: WebhookRequestDoc[] = [];
@@ -353,6 +354,7 @@ export class MongoDatabase implements Database {
     );
     this.client = await Promise.race([MongoClient.connect(uri), timeout]);
     this.db = this.client.db();
+    await this.collection('infrastructureTenantMappings').createIndex({ legacyUserId: 1 }, { unique: true });    this.db = this.client.db();
     this.connected = true;
     this.logger.log('Connected to MongoDB');
   }
@@ -1422,6 +1424,44 @@ export class MongoDatabase implements Database {
       return;
     }
     this.nairaCloudConnections.delete(userId);
+  }
+
+  async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
+    if (this.useMongo()) {
+      const collection = this.collection('infrastructureTenantMappings');
+      const existing = await collection.findOne({ legacyUserId: mapping.legacyUserId });
+      if (existing) {
+        if (existing.legacyOrganizationId !== mapping.legacyOrganizationId ||
+            existing.deplogramUserId !== mapping.deplogramUserId || existing.workspaceId !== mapping.workspaceId) {
+          throw new Error('Legacy infrastructure identity is already mapped to a different Deplogram tenant.');
+        }
+        return;
+      }
+      await collection.insertOne({ _id: mapping.legacyUserId, ...mapping });
+      return;
+    }
+    const existing = this.infrastructureTenantMappings.get(mapping.legacyUserId);
+    if (existing && (existing.legacyOrganizationId !== mapping.legacyOrganizationId ||
+        existing.deplogramUserId !== mapping.deplogramUserId || existing.workspaceId !== mapping.workspaceId)) {
+      throw new Error('Legacy infrastructure identity is already mapped to a different Deplogram tenant.');
+    }
+    if (!existing) this.infrastructureTenantMappings.set(mapping.legacyUserId, { ...mapping });
+  }
+
+  async getInfrastructureTenantMapping(legacyUserId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    if (this.useMongo()) {
+      const row = await this.collection('infrastructureTenantMappings').findOne({ legacyUserId });
+      if (!row) return undefined;
+      return {
+        legacyUserId: row.legacyUserId,
+        legacyOrganizationId: row.legacyOrganizationId ?? null,
+        deplogramUserId: row.deplogramUserId,
+        workspaceId: row.workspaceId,
+        mappedAt: row.mappedAt,
+      };
+    }
+    const row = this.infrastructureTenantMappings.get(legacyUserId);
+    return row ? { ...row } : undefined;
   }
 
   async getConnection(userId: string): Promise<GitConnection> {
