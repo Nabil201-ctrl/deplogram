@@ -8,13 +8,6 @@ export type NairaCloudControlPlaneStatus = {
   message: string;
 };
 
-type ControlPlaneConfig = {
-  baseUrl?: string;
-  serviceId?: string;
-  secret?: string;
-  timeoutMs?: number;
-};
-
 export function signNairaCloudRequest(input: {
   serviceId: string;
   secret: string;
@@ -42,7 +35,7 @@ export class NairaCloudControlPlaneClient {
     baseUrl: process.env.NAIRACLOUD_CONTROL_PLANE_URL ?? '',
     serviceId: process.env.NAIRACLOUD_SERVICE_ID ?? '',
     secret: process.env.NAIRACLOUD_SERVICE_SECRET ?? '',
-    timeoutMs: Number(process.env.NAIRACLOUD_CONTROL_PLANE_TIMEOUT_MS || 8000),
+    timeoutMs: Math.min(30_000, Math.max(1_000, Number(process.env.NAIRACLOUD_CONTROL_PLANE_TIMEOUT_MS) || 8000)),
   };
   private readonly fetcher: typeof fetch = fetch;
 
