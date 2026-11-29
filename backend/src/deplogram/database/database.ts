@@ -90,6 +90,15 @@ export interface InfrastructureTenantMapping {
   mappedAt: string;
 }
 
+export interface InfrastructureSshKey {
+  id: string;
+  workspaceId: string;
+  name: string;
+  publicKey: string;
+  fingerprint: string;
+  createdAt: string;
+}
+
 export interface EncryptedProviderConnection {
   userId: string;
   ciphertext: string;
@@ -458,6 +467,8 @@ export abstract class Database {
 
   // ── linked infrastructure providers ──────────────────────────────────────────
   /** Immutable mapping used during the legacy infrastructure migration. */
+  abstract createInfrastructureSshKey(input: Omit<InfrastructureSshKey, 'id' | 'createdAt'>): Promise<InfrastructureSshKey>;
+  abstract listInfrastructureSshKeys(workspaceId: string): Promise<InfrastructureSshKey[]>;
   abstract createInfrastructureTenantMapping(mapping: InfrastructureTenantMapping): Promise<void>;
   abstract getInfrastructureTenantMapping(legacyUserId: string): Promise<InfrastructureTenantMapping | undefined>;
   abstract saveNairaCloudConnection(connection: EncryptedProviderConnection): Promise<void>;

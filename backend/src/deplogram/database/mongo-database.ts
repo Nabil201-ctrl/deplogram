@@ -315,6 +315,7 @@ export class MongoDatabase implements Database {
   private pads = new Map<string, PadDoc>();
   private apiKeys: ApiKeyDoc[] = [];
   private infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
+  private infrastructureSshKeys = new Map<string, import('./database.js').InfrastructureSshKey>();
   private nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
   private apiRequests: ApiRequestDoc[] = [];
   private webhookRequests: WebhookRequestDoc[] = [];
@@ -354,7 +355,8 @@ export class MongoDatabase implements Database {
     );
     this.client = await Promise.race([MongoClient.connect(uri), timeout]);
     this.db = this.client.db();
-    await this.collection('infrastructureTenantMappings').createIndex({ legacyUserId: 1 }, { unique: true });    this.db = this.client.db();
+    await this.collection('infrastructureTenantMappings').createIndex({ legacyUserId: 1 }, { unique: true });
+    await this.collection('infrastructureSshKeys').createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true });    this.db = this.client.db();
     this.connected = true;
     this.logger.log('Connected to MongoDB');
   }
@@ -1424,6 +1426,26 @@ export class MongoDatabase implements Database {
       return;
     }
     this.nairaCloudConnections.delete(userId);
+  }
+
+  async createInfrastructureSshKey(input: Omit<import('./database.js').InfrastructureSshKey, 'id' | 'createdAt'>): Promise<import('./database.js').InfrastructureSshKey> {
+    const key = { ...input, id: newId('sshkey'), createdAt: isoNow() };
+    if (this.useMongo()) {
+      await this.collection('infrastructureSshKeys').insertOne({ _id: key.id, ...key });
+    } else {
+      const duplicate = [...this.infrastructureSshKeys.values()].some((item) => item.workspaceId === input.workspaceId && item.fingerprint === input.fingerprint);
+      if (duplicate) throw new Error('SSH key fingerprint already exists in this workspace.');
+      this.infrastructureSshKeys.set(key.id, key);
+    }
+    return key;
+  }
+
+  async listInfrastructureSshKeys(workspaceId: string): Promise<import('./database.js').InfrastructureSshKey[]> {
+    if (this.useMongo()) {
+      const rows = await this.collection('infrastructureSshKeys').find({ workspaceId }).sort({ createdAt: -1 }).toArray();
+      return rows.map((row: any) => ({ id: row.id, workspaceId: row.workspaceId, name: row.name, publicKey: row.publicKey, fingerprint: row.fingerprint, createdAt: row.createdAt }));
+    }
+    return [...this.infrastructureSshKeys.values()].filter((key) => key.workspaceId === workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((key) => ({ ...key }));
   }
 
   async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {

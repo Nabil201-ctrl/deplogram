@@ -215,6 +215,17 @@ CREATE TABLE IF NOT EXISTS nairacloud_connections (
 );
 
 -- Immutable mapping from legacy NairaCloud identities to canonical Deplogram tenants.
+CREATE TABLE IF NOT EXISTS infrastructure_ssh_keys (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  name TEXT NOT NULL,
+  public_key TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (workspace_id, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS infrastructure_ssh_keys_workspace_idx ON infrastructure_ssh_keys(workspace_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS infrastructure_tenant_mappings (
   legacy_user_id TEXT PRIMARY KEY,
   legacy_organization_id TEXT,
@@ -1198,6 +1209,23 @@ export class PostgresDatabase implements Database {
 
   async deleteNairaCloudConnection(userId: string): Promise<void> {
     await this.pool.query('DELETE FROM nairacloud_connections WHERE user_id = $1', [userId]);
+  }
+
+  async createInfrastructureSshKey(input: Omit<import('./database.js').InfrastructureSshKey, 'id' | 'createdAt'>): Promise<import('./database.js').InfrastructureSshKey> {
+    const key = { ...input, id: newId('sshkey'), createdAt: new Date().toISOString() };
+    await this.pool.query(
+      'INSERT INTO infrastructure_ssh_keys (id, workspace_id, name, public_key, fingerprint, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      [key.id, key.workspaceId, key.name, key.publicKey, key.fingerprint, key.createdAt],
+    );
+    return key;
+  }
+
+  async listInfrastructureSshKeys(workspaceId: string): Promise<import('./database.js').InfrastructureSshKey[]> {
+    const { rows } = await this.pool.query(
+      'SELECT id, workspace_id, name, public_key, fingerprint, created_at FROM infrastructure_ssh_keys WHERE workspace_id = $1 ORDER BY created_at DESC',
+      [workspaceId],
+    );
+    return rows.map((row) => ({ id: row.id, workspaceId: row.workspace_id, name: row.name, publicKey: row.public_key, fingerprint: row.fingerprint, createdAt: row.created_at }));
   }
 
   async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {

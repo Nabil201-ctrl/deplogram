@@ -143,6 +143,7 @@ export class InMemoryDatabase implements Database {
   /** userId -> GitHub OAuth connection */
   readonly gitConnections = new Map<string, { connected: boolean; account: string | null; accessToken: string | null }>();
   readonly infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
+  readonly infrastructureSshKeys = new Map<string, import('./database.js').InfrastructureSshKey>();
   readonly nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
   readonly projects = new Map<string, ProjectExt>();
   /** projectId -> workspaceId */
@@ -1057,6 +1058,18 @@ export class InMemoryDatabase implements Database {
 
   async deleteNairaCloudConnection(userId: string): Promise<void> {
     this.nairaCloudConnections.delete(userId);
+  }
+
+  async createInfrastructureSshKey(input: Omit<import('./database.js').InfrastructureSshKey, 'id' | 'createdAt'>): Promise<import('./database.js').InfrastructureSshKey> {
+    const duplicate = [...this.infrastructureSshKeys.values()].some((key) => key.workspaceId === input.workspaceId && key.fingerprint === input.fingerprint);
+    if (duplicate) throw new Error('SSH key fingerprint already exists in this workspace.');
+    const key = { ...input, id: newId('sshkey'), createdAt: new Date().toISOString() };
+    this.infrastructureSshKeys.set(key.id, key);
+    return { ...key };
+  }
+
+  async listInfrastructureSshKeys(workspaceId: string): Promise<import('./database.js').InfrastructureSshKey[]> {
+    return [...this.infrastructureSshKeys.values()].filter((key) => key.workspaceId === workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((key) => ({ ...key }));
   }
 
   async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
