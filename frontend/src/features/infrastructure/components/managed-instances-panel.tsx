@@ -55,6 +55,19 @@ const usageSchema = z.object({
     samples: z.number(),
     estimatedMonthlyNgn: z.number(),
   }),
+  items: z.array(z.object({
+    instanceId: z.string(),
+    plan: z.string(),
+    status: z.string(),
+    unitPriceNgn: z.number(),
+    usage: z.object({
+      averageCpuPct: z.number(),
+      peakRamMb: z.number(),
+      peakDiskGb: z.number(),
+      latestNetworkMb: z.number(),
+      samples: z.number(),
+    }),
+  }).passthrough()).optional(),
 }).passthrough()
 
 function money(value: number) {
@@ -78,6 +91,8 @@ export function ManagedInstancesPanel() {
   const [busyId, setBusyId] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [oneTimeCredentials, setOneTimeCredentials] = React.useState<{ username: string; password: string } | null>(null)
+  const [details, setDetails] = React.useState<ManagedInstance | null>(null)
+  const [detailsLoadingId, setDetailsLoadingId] = React.useState<string | null>(null)
 
   const load = React.useCallback(async () => {
     setLoading(true)
@@ -128,6 +143,26 @@ export function ManagedInstancesPanel() {
       setError(cause instanceof Error ? cause.message : "Couldn't provision this instance.")
     } finally {
       setCreating(false)
+    }
+  }
+
+  const viewDetails = async (instance: ManagedInstance) => {
+    if (details?.id === instance.id) {
+      setDetails(null)
+      return
+    }
+    setDetailsLoadingId(instance.id)
+    setError(null)
+    try {
+      const result = await apiFetch(`/v1/infrastructure/instances/${encodeURIComponent(instance.id)}`, {
+        method: "GET",
+        schema: instanceSchema,
+      })
+      setDetails(result)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Couldn't load instance details.")
+    } finally {
+      setDetailsLoadingId(null)
     }
   }
 
@@ -187,6 +222,20 @@ export function ManagedInstancesPanel() {
             <div><p className="text-xs text-muted-foreground">Usage samples</p><p className="mt-1 text-lg font-semibold">{usage.totals.samples.toLocaleString()}</p></div>
             <div><p className="text-xs text-muted-foreground">Estimated monthly compute</p><p className="mt-1 text-lg font-semibold">{money(usage.totals.estimatedMonthlyNgn)}</p></div>
           </div>
+          {usage.items && usage.items.length > 0 && (
+            <div className="grid gap-2 rounded-xl border border-border/60 p-4">
+              <p className="text-sm font-medium">Workspace compute chargeback details</p>
+              {usage.items.map((item) => (
+                <div key={item.instanceId} className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-medium">{item.plan} · {item.status.toLowerCase()}</p>
+                    <p className="truncate text-muted-foreground">{item.instanceId} · {item.usage.samples.toLocaleString()} metric samples</p>
+                  </div>
+                  <p className="font-medium tabular-nums">{money(item.unitPriceNgn)}/mo</p>
+                </div>
+              ))}
+            </div>
+          )}
         )}
 
         <form onSubmit={create} className="surface-raised grid gap-3 rounded-xl border border-border/60 p-4 sm:grid-cols-2">
@@ -264,11 +313,22 @@ export function ManagedInstancesPanel() {
                   <span className="rounded-full border border-border bg-muted px-2 py-1 text-xs capitalize">{instance.status.toLowerCase()}</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <Button size="xs" variant="outline" disabled={detailsLoadingId !== null} loading={detailsLoadingId === instance.id} onClick={() => void viewDetails(instance)}>Details</Button>
                   <Button size="xs" variant="outline" disabled={busyId !== null} loading={busyId === instance.id} onClick={() => void action(instance, "start")}>Start</Button>
                   <Button size="xs" variant="outline" disabled={busyId !== null} loading={busyId === instance.id} onClick={() => void action(instance, "stop")}>Stop</Button>
                   <Button size="xs" variant="outline" disabled={busyId !== null} loading={busyId === instance.id} onClick={() => void action(instance, "restart")}>Restart</Button>
                   <Button size="xs" variant="destructive" disabled={busyId !== null} loading={busyId === instance.id} onClick={() => void remove(instance)}>Delete</Button>
                 </div>
+                {details?.id === instance.id && (
+                  <div className="grid gap-2 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs sm:grid-cols-2">
+                    <div><span className="text-muted-foreground">Instance ID</span><p className="mt-1 break-all font-mono">{details.id}</p></div>
+                    <div><span className="text-muted-foreground">Hostname</span><p className="mt-1 font-medium">{details.hostname || "Not assigned"}</p></div>
+                    <div><span className="text-muted-foreground">Image</span><p className="mt-1 font-medium">{details.image || "—"}</p></div>
+                    <div><span className="text-muted-foreground">Public IP</span><p className="mt-1 font-medium">{details.ip || "Pending"}</p></div>
+                    <div><span className="text-muted-foreground">Plan</span><p className="mt-1 font-medium">{details.plan?.name || details.plan?.slug || "—"}</p></div>
+                    <div><span className="text-muted-foreground">Usage snapshot</span><p className="mt-1 font-medium">{details.usage ? `CPU ${details.usage.cpu}% · RAM ${details.usage.ram} MB · Disk ${details.usage.disk} GB` : "No samples yet"}</p></div>
+                  </div>
+                )}
               </article>
             ))}
           </div>
