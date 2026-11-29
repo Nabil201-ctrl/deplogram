@@ -121,7 +121,7 @@ export class ProjectsService {
   // ── runtime logs ─────────────────────────────────────────────────────────────
 
   async getRuntimeLogs(projectId: string, userId: string, after: number): Promise<RuntimeLogs> {
-    const project = await this.requireOwnedProject(projectId, userId);
+    await this.requireOwnedProject(projectId, userId);
     const deployment = await this.db.latestDeployment(projectId);
     if (!deployment) throw new Error('Unknown deployment');
     const { lines } = await this.db.getRuntimeLog(deployment.id, after);
