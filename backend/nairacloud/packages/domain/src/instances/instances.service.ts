@@ -115,6 +115,28 @@ type DashboardUsage = { cpu: number; ram: number; disk: number; bandwidth: numbe
 
 const EMPTY_USAGE: DashboardUsage = { cpu: 0, ram: 0, disk: 0, bandwidth: 0 };
 
+export type PlatformInstanceScope = {
+  workspaceId: string;
+  organizationId: string;
+  partnerId: string;
+};
+
+/** One canonical Mongo predicate for every Deplogram-owned instance operation. */
+export function platformInstanceScopeFilter(
+  userId: string,
+  scope: PlatformInstanceScope,
+  instanceId?: string,
+) {
+  return {
+    userId,
+    ...(instanceId ? { _id: instanceId } : {}),
+    platformWorkspaceId: scope.workspaceId,
+    platformLegacyOrganizationId: scope.organizationId,
+    partnerId: scope.partnerId,
+  };
+}
+
+
 function usageFromMetric(m: {
   cpuPct?: number;
   ramMb?: number;
@@ -554,11 +576,7 @@ export class InstancesService {
     id: string,
   ) {
     const filter = {
-      _id: id,
-      userId,
-      platformWorkspaceId: scope.workspaceId,
-      platformLegacyOrganizationId: scope.organizationId,
-      partnerId: scope.partnerId,
+      ...platformInstanceScopeFilter(userId, scope, id),
       deletedAt: null,
     };
     const instance = await InstanceModel.findOne(filter);
@@ -588,14 +606,11 @@ export class InstancesService {
     platformScope?: { workspaceId: string; organizationId: string },
   ) {
     const where = {
-      userId,
+      ...(platformScope
+        ? platformInstanceScopeFilter(userId, platformScope)
+        : { userId }),
       deletedAt: null,
       status: { $ne: InstanceStatus.DELETED },
-      ...(platformScope ? {
-        platformWorkspaceId: platformScope.workspaceId,
-        platformLegacyOrganizationId: platformScope.organizationId,
-        partnerId: platformScope.partnerId,
-      } : {}),
     };
     const [total, rows] = await Promise.all([
       InstanceModel.countDocuments(where),
@@ -663,7 +678,11 @@ export class InstancesService {
     role?: string,
     opts?: { revealSecrets?: boolean; platformScope?: { workspaceId: string; organizationId: string; partnerId: string } },
   ) {
-    const instance = await InstanceModel.findOne({ _id: id });
+    const instance = await InstanceModel.findOne(
+      opts?.platformScope
+        ? { ...platformInstanceScopeFilter(userId, opts.platformScope, id), deletedAt: null }
+        : { _id: id },
+    );
     if (!instance || instance.deletedAt) throw new AppError('NOT_FOUND', 'Instance not found', 404);
     if (opts?.platformScope && (
       instance.platformWorkspaceId !== opts.platformScope.workspaceId ||
