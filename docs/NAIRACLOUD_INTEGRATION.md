@@ -127,12 +127,12 @@ Use service credentials with least privilege, request IDs, idempotency keys for 
 
 The current NairaCloud API accepts `nc_live_` API keys and authenticates each key as its owning NairaCloud user. `POST /v1/instances` uses that authenticated user for instance ownership and billing; `GET /v1/instances` lists that user's instances, and `GET /v1/instances/capacity/check` checks capacity for that account. API keys are created from the authenticated account's `/api-keys` endpoint and returned once. This means a single platform-owner API key must **not** be used for every Deplogram customer: it would centralize ownership and charges under the wrong account.
 
-The integration must choose one of these explicit models before provisioning is enabled:
+The linked-customer model is implemented for account-scoped API calls and the pending-instance checkout flow. It does not yet authorize Deplogram to run customer deployments on the instance. The integration must preserve these explicit ownership rules:
 
-1. **Linked customer account (practical first release):** each Deplogram customer creates an API key in their own NairaCloud account, then links it to Deplogram. Deplogram stores a revocable credential encrypted server-side and uses it only for that customer's NairaCloud API calls. This requires a safe credential-linking, validation, rotation, deletion, and billing-consent flow.
+1. **Linked customer account (implemented first slice):** each Deplogram customer creates an API key in their own NairaCloud account, then links it to Deplogram. Deplogram verifies the key, stores it encrypted server-side, and uses it only for that customer's NairaCloud API calls. Customers can disconnect the link; account deletion removes the stored credential. Key rotation is performed by linking a replacement key and revoking the old key in NairaCloud.
 2. **First-party delegated integration:** add a NairaCloud service identity/token with narrowly scoped, auditable customer delegation for instance provisioning and lifecycle operations. This is preferable long term and requires a corresponding NairaCloud API capability.
 
-Do not treat the existing broad `nc_live_` key as a least-privilege service token. Do not store it in browser storage or return it after initial submission. Managed provisioning stays disabled until ownership, billing consent, revocation, and audit semantics are implemented.
+Do not treat the existing broad `nc_live_` key as a least-privilege service token. Do not store it in browser storage or return it after initial submission. Do not provision billable resources without a customer-initiated action and an explicit price/checkout step. The first implementation creates an unpaid pending instance using `payWith: 'checkout'`; the customer must separately open the verified Paystack checkout URL. NairaCloud remains authoritative for payment verification and provisioning status. A complete Deplogram deployment-to-instance link and runner are still required.
 
 ## Data model direction
 
