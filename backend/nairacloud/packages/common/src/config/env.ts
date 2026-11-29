@@ -54,6 +54,10 @@ export const envSchema = z.object({
   MAILTRAP_API_TOKEN: z.string().optional().default(''),
 
   AGENT_HMAC_SECRET: z.string().min(16),
+
+  /** Private Deplogram-to-NairaCloud service identity. Empty disables the internal platform API. */
+  DEPLOGRAM_SERVICE_ID: z.string().optional().default(''),
+  DEPLOGRAM_SERVICE_SECRET: z.string().optional().default(''),
   AGENT_MTLS_ENABLED: z
     .union([z.boolean(), z.string()])
     .transform((v) => v === true || v === 'true')
