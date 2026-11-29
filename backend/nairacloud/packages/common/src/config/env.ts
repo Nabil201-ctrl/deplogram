@@ -65,6 +65,11 @@ export const envSchema = z.object({
   DEPLOGRAM_PLATFORM_USER_ID: z.string().optional().default('deplogram-platform-user'),
   DEPLOGRAM_PARTNER_PROGRAM_ID: z.string().optional().default('deplogram-platform'),
   DEPLOGRAM_PLATFORM_EMAIL: z.string().email().optional().default('platform@deplogram.internal'),
+  /** Explicit operator gate: new billable platform instances remain disabled until billing rollout is approved. */
+  DEPLOGRAM_PLATFORM_PROVISIONING_ENABLED: z
+    .union([z.boolean(), z.string()])
+    .transform((value) => value === true || value === 'true')
+    .default(false),
   AGENT_MTLS_ENABLED: z
     .union([z.boolean(), z.string()])
     .transform((v) => v === true || v === 'true')
