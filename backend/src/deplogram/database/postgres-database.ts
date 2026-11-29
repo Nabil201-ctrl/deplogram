@@ -245,8 +245,11 @@ CREATE TABLE IF NOT EXISTS infrastructure_tenant_mappings (
 );
 CREATE INDEX IF NOT EXISTS infrastructure_tenant_mappings_workspace_idx
   ON infrastructure_tenant_mappings(workspace_id);
-CREATE UNIQUE INDEX IF NOT EXISTS infrastructure_tenant_mappings_legacy_org_unique
-  ON infrastructure_tenant_mappings(legacy_organization_id) WHERE legacy_organization_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS infrastructure_organization_mappings (
+  legacy_organization_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  mapped_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS git_repositories (
   id TEXT PRIMARY KEY,
@@ -1321,6 +1324,26 @@ export class PostgresDatabase implements Database {
       workspaceId: row.workspace_id,
       mappedAt: row.mapped_at,
     } : undefined;
+  }
+
+  async createInfrastructureOrganizationMapping(mapping: import('./database.js').InfrastructureOrganizationMapping): Promise<void> {
+    await this.pool.query(
+      'INSERT INTO infrastructure_organization_mappings (legacy_organization_id, workspace_id, mapped_at) VALUES ($1, $2, $3) ON CONFLICT (legacy_organization_id) DO NOTHING',
+      [mapping.legacyOrganizationId, mapping.workspaceId, mapping.mappedAt],
+    );
+    const existing = await this.getInfrastructureOrganizationMapping(mapping.legacyOrganizationId);
+    if (!existing || existing.workspaceId !== mapping.workspaceId) {
+      throw new Error('Legacy infrastructure organization is already mapped to another Deplogram workspace.');
+    }
+  }
+
+  async getInfrastructureOrganizationMapping(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    const { rows } = await this.pool.query(
+      'SELECT legacy_organization_id, workspace_id, mapped_at FROM infrastructure_organization_mappings WHERE legacy_organization_id = $1 LIMIT 1',
+      [legacyOrganizationId],
+    );
+    const row = rows[0];
+    return row ? { legacyOrganizationId: row.legacy_organization_id, workspaceId: row.workspace_id, mappedAt: row.mapped_at } : undefined;
   }
 
   async getConnection(userId: string): Promise<GitConnection> {
