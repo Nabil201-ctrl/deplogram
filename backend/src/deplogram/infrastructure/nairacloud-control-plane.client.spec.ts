@@ -26,6 +26,19 @@ describe('NairaCloudControlPlaneClient partner authentication', () => {
     expect(new Headers(init.headers).get('x-nairacloud-signature')).toBeNull();
   });
 
+  it('forwards the authenticated Deplogram workspace as tenant context', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
+    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 'inst_1' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await client.request('GET', '/v1/instances/inst_1', undefined, 'ws_deplogram_1');
+
+    const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(new Headers(init.headers).get('x-nairacloud-workspace-id')).toBe('ws_deplogram_1');
+  });
+
   it('rejects missing or non-partner credentials before making a request', async () => {
     vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
     vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'not-a-partner-token');
