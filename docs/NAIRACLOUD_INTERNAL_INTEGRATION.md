@@ -1,6 +1,6 @@
 # Deplogram ↔ NairaCloud internal integration contract
 
-**Status: contract only.** The Deplogram client currently signs requests and exposes a reachability check. NairaCloud-side verification, internal routes, replay protection, and provisioning delegation are not implemented yet. Do not enable compute mutations until every gate in this document is satisfied.
+**Status: partial implementation.** Deplogram request signing and NairaCloud-side HMAC verification, timestamp validation, Redis-backed nonce replay protection, and an authenticated internal health route are implemented. Workspace-scoped compute routes, billing delegation, and provisioning mutations are not implemented. Do not enable compute mutations until every gate in this document is satisfied.
 
 ## Product boundary
 
@@ -31,7 +31,7 @@ sha256_hex(exact_request_body_bytes)
 
 The HMAC key is the shared service secret. The body hash is the SHA-256 digest of the exact bytes sent; an empty request body hashes as SHA-256 of the empty byte sequence.
 
-NairaCloud must reject requests unless all of the following hold:
+NairaCloud's `PlatformServiceHmacGuard` rejects requests unless all of the following hold:
 
 1. The service ID is enabled and resolves to a configured secret.
 2. The timestamp is a valid decimal integer and is within a small configured clock-skew window (recommended: 5 minutes).
@@ -40,7 +40,7 @@ NairaCloud must reject requests unless all of the following hold:
 5. The method, raw path plus query, and exact body bytes used for verification match the received request.
 6. The request targets an explicitly registered `/internal/v1/*` route.
 
-Nonce consumption must be atomic and shared across all NairaCloud API replicas (Redis `SET NX EX` or equivalent). An in-memory nonce map is not sufficient. Fail closed if replay protection is unavailable. Do not log signatures, secrets, authorization headers, or request bodies containing credentials.
+Nonce consumption is atomic and shared across NairaCloud API replicas through Redis `SET NX PX`. An in-memory nonce map is not sufficient. The guard fails closed if replay protection is unavailable. Configure `DEPLOGRAM_SERVICE_ID=deplogram-platform` and `DEPLOGRAM_SERVICE_SECRET` in NairaCloud; configure the matching `NAIRACLOUD_SERVICE_ID` and `NAIRACLOUD_SERVICE_SECRET` in Deplogram. Do not log signatures, secrets, authorization headers, or request bodies containing credentials.
 
 The internal health endpoint must also require this authentication. It should return only service health metadata, never configuration values or secrets.
 
@@ -90,8 +90,8 @@ Use the existing NairaCloud instance service, scheduler, and provisioning queue 
 
 - [ ] Complete the remaining NairaCloud source transfer and restore all modules imported by its API entrypoint.
 - [ ] Reconcile package manifests, workspace dependencies, TypeScript aliases, and build/test configuration.
-- [ ] Implement HMAC verification, timestamp validation, constant-time comparison, and shared Redis nonce replay protection.
-- [ ] Add integration tests for invalid signatures, stale timestamps, replayed nonces, altered bodies, path/method substitution, and Redis failure.
+- [x] Implement HMAC verification, timestamp validation, constant-time comparison, and shared Redis nonce replay protection.
+- [ ] Expand guard tests to cover stale timestamps, altered bodies, and path/method substitution; valid signature, invalid signature, replay, and Redis failure are covered.
 - [ ] Implement persisted workspace-to-organization resolution and cross-tenant denial tests.
 - [ ] Define and test the Deplogram billing principal before enabling create or billable actions.
 - [ ] Implement read-only instance endpoints and verify tenant isolation.
@@ -107,8 +107,8 @@ Implemented in Deplogram:
 - A Deplogram status endpoint that does not expose credentials.
 
 Not implemented:
-- NairaCloud signature verification or nonce replay protection.
-- NairaCloud internal health/list/create/action routes.
+- NairaCloud HMAC verification, timestamp checks, and Redis nonce replay protection.
+- Authenticated NairaCloud internal health route; workspace-scoped list/create/action routes remain pending.
 - Workspace-to-NairaCloud organization lookup at the internal API boundary.
 - Platform billing principal and billing reconciliation.
 - Live end-to-end provisioning through this connection.
