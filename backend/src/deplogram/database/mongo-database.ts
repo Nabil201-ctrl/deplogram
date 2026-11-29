@@ -1496,7 +1496,7 @@ export class MongoDatabase implements Database {
     return [...this.infrastructureResources.values()].filter((item) => item.workspaceId === workspaceId && (!kind || item.kind === kind)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((item) => ({ ...item }));
   }
 
-  async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+  async deleteInfrastructureResource(workspaceId: string, id: string): Promise<boolean> {
     if (this.useMongo()) {
       const result = await this.collection('infrastructureResources').deleteOne({ _id: id, workspaceId });
       return result.deletedCount === 1;
