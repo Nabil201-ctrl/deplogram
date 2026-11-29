@@ -87,8 +87,9 @@ export class InfrastructureInstancesController {
   @Get('usage')
   @HttpCode(200)
   @ApiOperation({ summary: 'Read usage for the platform billing principal' })
-  usage() {
-    return this.controlPlane.request('GET', '/v1/usage/summary');
+  async usage(@Req() request: Request) {
+    const workspaceId = await this.resources.workspaceId(requireUser(request).id);
+    return this.controlPlane.request('GET', '/v1/usage/summary', undefined, workspaceId);
   }
 
   @Get()
