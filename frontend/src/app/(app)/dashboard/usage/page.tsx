@@ -30,6 +30,11 @@ const usageDestinations = [
     title: "API usage",
     description: "Inspect API products, credentials and request activity.",
   },
+  {
+    href: "/dashboard/infrastructure/resources",
+    title: "Compute resources",
+    description: "View instances, clusters and nodes assigned to your workspace.",
+  },
 ]
 
 export default function UsagePage() {
