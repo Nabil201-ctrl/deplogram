@@ -464,6 +464,10 @@ const partnerUsageSchema = new Schema(
     partnerId: { type: String, required: true, index: true },
     /** Workspace attribution for the Deplogram platform partner billing principal. */
     workspaceId: { type: String, index: true },
+    platformLegacyOrganizationId: { type: String, index: true },
+    /** Itemized, repeatable monthly reconciliation snapshot (not a payment). */
+    lineItems: { type: [mixed], default: [] },
+    currency: { type: String, default: 'NGN' },
     instanceId: { type: String },
     period: { type: String }, // daily | monthly
     periodStart: { type: Date },
