@@ -20,6 +20,7 @@ export class InfrastructureTenantMigrationService {
     deplogramUserId: string;
   }): Promise<InfrastructureTenantMapping> {
     const legacyUserId = input.legacyUserId.trim();
+    const legacyOrganizationId = input.legacyOrganizationId?.trim() || null;
     const deplogramUserId = input.deplogramUserId.trim();
     if (!legacyUserId || !deplogramUserId) {
       throw new ConflictException('Both legacy and Deplogram user identifiers are required.');
@@ -29,12 +30,19 @@ export class InfrastructureTenantMigrationService {
     if (!user) throw new NotFoundException('Deplogram user not found.');
 
     const workspace = await this.db.currentWorkspace(deplogramUserId);
+    if (legacyOrganizationId) {
+      const organizationMapping = await this.db.getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId);
+      if (organizationMapping && organizationMapping.workspaceId !== workspace.id) {
+        throw new ConflictException('Legacy infrastructure organization is already assigned to another Deplogram workspace.');
+      }
+    }
+
     const existing = await this.db.getInfrastructureTenantMapping(legacyUserId);
     if (existing) {
       if (
         existing.deplogramUserId !== deplogramUserId ||
         existing.workspaceId !== workspace.id ||
-        existing.legacyOrganizationId !== (input.legacyOrganizationId ?? null)
+        existing.legacyOrganizationId !== legacyOrganizationId
       ) {
         throw new ConflictException('Legacy infrastructure identity is already assigned to another Deplogram tenant.');
       }
@@ -43,7 +51,7 @@ export class InfrastructureTenantMigrationService {
 
     const mapping: InfrastructureTenantMapping = {
       legacyUserId,
-      legacyOrganizationId: input.legacyOrganizationId ?? null,
+      legacyOrganizationId,
       deplogramUserId,
       workspaceId: workspace.id,
       mappedAt: new Date().toISOString(),
