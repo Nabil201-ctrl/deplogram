@@ -35,7 +35,7 @@ function Tile({ label, icon, children, className }: { label: string; icon: IconN
 }
 
 function BranchTile({ branches, loading }: { branches?: Branch[]; loading: boolean }) {
-  const { control, register, setValue } = useFormContext<NewDeploymentValues>()
+  const { control, setValue } = useFormContext<NewDeploymentValues>()
   const branch = useWatch({ control, name: "branch" })
   return (
     <DropdownMenu>
@@ -74,7 +74,7 @@ function BranchTile({ branches, loading }: { branches?: Branch[]; loading: boole
 // ── Runtime segment ────────────────────────────────────────────────────────────────
 
 function RuntimeSegment({ detected }: { detected?: string | null }) {
-  const { control, register, setValue } = useFormContext<NewDeploymentValues>()
+  const { control, setValue } = useFormContext<NewDeploymentValues>()
   const runtime = useWatch({ control, name: "runtime" })
   const { errors } = useFormState({ control, name: "runtime" })
   return (
