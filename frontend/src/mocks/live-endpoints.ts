@@ -34,6 +34,10 @@ export const liveEndpoints = [
   "GET /v1/me/notifications",
   "PATCH /v1/me/notifications",
 
+  // First-party infrastructure
+  "GET /v1/infrastructure/ssh-keys",
+  "POST /v1/infrastructure/ssh-keys",
+
   // Workspace / traffic / usage
   "GET /v1/workspace",
   "GET /v1/traffic",

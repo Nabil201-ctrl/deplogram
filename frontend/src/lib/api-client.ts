@@ -1,6 +1,6 @@
 import type { z } from "zod"
 
-/** Base URL of the NairaCloud API. Empty = same origin (e.g. while MSW mocks it). */
+/** Base URL of the Deplogram API. Empty = same origin (e.g. while MSW mocks it). */
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? ""
 
 export class ApiError extends Error {
@@ -22,7 +22,7 @@ type ApiFetchOptions<T> = Omit<RequestInit, "body"> & {
 }
 
 /**
- * Typed request to the NairaCloud API: JSON in, JSON out, response validated with Zod so a
+ * Typed request to the Deplogram API: JSON in, JSON out, response validated with Zod so a
  * contract mismatch fails loudly here instead of deep inside a component. Use it inside
  * TanStack Query `queryFn` / `mutationFn`.
  */
