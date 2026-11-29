@@ -300,7 +300,7 @@ export class InstancesService {
     );
 
     // Layer 11 — resource abuse protection: per-org quota + plan cap/ceilings.
-    await this.governor.validateProvision(userId, orgId, {
+    await this.governor.validateProvision(userId, platformScope?.organizationId ?? orgId, {
       cpu: plan.cpu,
       ramMb: plan.ramMb,
       storageGb: plan.storageGb,
