@@ -40,7 +40,7 @@ export function NairaCloudSettings() {
       ) : connection.data.connected ? (
         <div className="surface-raised flex flex-wrap items-center gap-3 rounded-xl border border-border/60 p-4">
           <span className="grid size-9 place-items-center rounded-lg bg-success/10 text-success">
-            <Icon name="cloud" />
+            <Icon name="server" />
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">NairaCloud account linked</p>
@@ -67,7 +67,7 @@ export function NairaCloudSettings() {
       ) : (
         <form onSubmit={submit} className="surface-raised grid gap-3 rounded-xl border border-border/60 p-4">
           <div className="flex items-start gap-2 text-sm text-muted-foreground">
-            <Icon name="shield-check" size="sm" className="mt-0.5 shrink-0" />
+            <Icon name="shield" size="sm" className="mt-0.5 shrink-0" />
             <p>Create a live API key in your NairaCloud dashboard and paste it here. Deplogram verifies it and encrypts it at rest. The key is never displayed again.</p>
           </div>
           <label htmlFor="nairacloud-api-key" className="text-sm font-medium">NairaCloud live API key</label>
