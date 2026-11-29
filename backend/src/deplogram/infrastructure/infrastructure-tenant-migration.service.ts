@@ -43,13 +43,15 @@ export class InfrastructureTenantMigrationService {
     }
 
     if (legacyOrganizationId) {
-      const [organizationMapping, legacyUserMapping] = await Promise.all([
+      const [organizationMapping, legacyUserMapping, workspaceOrganizationMapping] = await Promise.all([
         this.db.getInfrastructureOrganizationMapping(legacyOrganizationId),
         this.db.getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId),
+        this.db.getInfrastructureOrganizationMappingByWorkspaceId(workspace.id),
       ]);
       if (
         (organizationMapping && organizationMapping.workspaceId !== workspace.id) ||
-        (legacyUserMapping && legacyUserMapping.workspaceId !== workspace.id)
+        (legacyUserMapping && legacyUserMapping.workspaceId !== workspace.id) ||
+        (workspaceOrganizationMapping && workspaceOrganizationMapping.legacyOrganizationId !== legacyOrganizationId)
       ) {
         throw new ConflictException('Legacy infrastructure organization is already assigned to another Deplogram workspace.');
       }
