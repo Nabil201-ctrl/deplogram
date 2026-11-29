@@ -495,6 +495,7 @@ export abstract class Database {
   abstract getInfrastructureResource(workspaceId: string, id: string): Promise<InfrastructureResource | undefined>;
   abstract createInfrastructureTenantMapping(mapping: InfrastructureTenantMapping): Promise<void>;
   abstract getInfrastructureTenantMapping(legacyUserId: string): Promise<InfrastructureTenantMapping | undefined>;
+  abstract getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<InfrastructureTenantMapping | undefined>;
   abstract saveNairaCloudConnection(connection: EncryptedProviderConnection): Promise<void>;
   abstract getNairaCloudConnection(userId: string): Promise<EncryptedProviderConnection | undefined>;
   abstract deleteNairaCloudConnection(userId: string): Promise<void>;
