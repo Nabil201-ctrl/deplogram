@@ -9,6 +9,8 @@ export * from './decorators/current-user.decorator';
 export * from './decorators/skip-csrf.decorator';
 export * from './decorators/audit.decorator';
 export * from './decorators/mfa.decorator';
+export * from './decorators/idempotent.decorator';
+export * from './decorators/require-payment.decorator';
 export * from './security/secrets-scrubber';
 export * from './security/scrubbed-logger.service';
 export * from './filters/http-exception.filter';
