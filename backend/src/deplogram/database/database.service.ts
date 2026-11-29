@@ -172,6 +172,7 @@ export class DatabaseService implements OnModuleInit {
         rootDirectory: string | null;
       };
       env: { key: string; value: string }[];
+      target?: import('../types.js').ProjectDeploymentTarget | null;
     },
     id?: string,
   ): Promise<import('../types.js').Project> {
