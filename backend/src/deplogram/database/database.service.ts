@@ -492,6 +492,17 @@ export class DatabaseService implements OnModuleInit {
     return this.db.getWebhookRequest(id);
   }
 
+  // ── linked infrastructure providers ──────────────────────────────────────────
+  saveNairaCloudConnection(connection: import('./database.js').EncryptedProviderConnection): Promise<void> {
+    return this.db.saveNairaCloudConnection(connection);
+  }
+  getNairaCloudConnection(userId: string): Promise<import('./database.js').EncryptedProviderConnection | undefined> {
+    return this.db.getNairaCloudConnection(userId);
+  }
+  deleteNairaCloudConnection(userId: string): Promise<void> {
+    return this.db.deleteNairaCloudConnection(userId);
+  }
+
   // ── APIs ─────────────────────────────────────────────────────────────────────
 
   listApiKeys(userId: string): Promise<import('../types.js').ApiKey[]> {
