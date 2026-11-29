@@ -1,0 +1,19 @@
+{
+  "name": "deplogram",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deplogram monorepo: Next.js web app (frontend) and NestJS API (backend)",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev": "npm --prefix frontend run dev",
+    "dev:web": "npm --prefix frontend run dev",
+    "dev:api": "PORT=3001 npm --prefix backend run start:dev",
+    "build": "npm --prefix frontend run build && npm --prefix backend run build",
+    "build:web": "npm --prefix frontend run build",
+    "build:api": "npm --prefix backend run build",
+    "start": "npm --prefix frontend run start",
+    "start:api": "npm --prefix backend run start:prod",
+    "test": "npm --prefix backend test",
+    "lint": "npm --prefix backend run lint"
+  }
+}

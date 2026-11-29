@@ -1,0 +1,49 @@
+# Local third-party services for the backend.
+#
+#   docker compose up -d            # start both
+#   docker compose up -d postgres   # just the database
+#   docker compose logs -f          # watch
+#   docker compose down             # stop (data survives in the volume)
+#   docker compose down -v          # stop and wipe the database
+#
+# Postgres  → backend/.env:  DATABASE_URL=postgres://postgres:postgres@localhost:5432/deplogram
+# Mailpit   → backend/.env:  EMAIL_HOST=localhost
+#                            EMAIL_PORT=1025
+#                            EMAIL_SECURE=false
+#             Web UI: http://localhost:8025 (catches everything sent by /email/send)
+#
+# Note: the Postgres engine starts empty — the demo account and seeded projects
+# only exist in the in-memory engine. Sign up once to create an account.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: deplogram-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: deplogram
+    ports:
+      - "5432:5432"
+    volumes:
+      - deplogram-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d deplogram"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: deplogram-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # web UI
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+
+volumes:
+  deplogram-postgres:
