@@ -87,27 +87,37 @@ export class InfrastructureTenantMigrationService {
    * NairaCloud organization and its migration identity. No request body or
    * customer-supplied organization ID is trusted for this resolution.
    */
-  async resolveCurrentWorkspace(userId: string): Promise<{
-    workspaceId: string;
-    legacyOrganizationId: string;
-    legacyUserId: string;
-  }> {
+  async resolveCurrentWorkspace(
+    userId: string,
+    ensureOrganization?: (workspaceId: string) => Promise<string>,
+  ): Promise<{ workspaceId: string; legacyOrganizationId: string }> {
     const workspace = await this.db.currentWorkspace(userId);
-    const organization = await this.db.getInfrastructureOrganizationMappingByWorkspaceId(workspace.id);
+    let organization = await this.db.getInfrastructureOrganizationMappingByWorkspaceId(workspace.id);
+
+    // New Deplogram workspaces receive an internal NairaCloud organization
+    // lazily. The callback is supplied only by the authenticated control-plane
+    // controller; customers cannot choose or submit a legacy organization ID.
+    if (!organization && ensureOrganization) {
+      const legacyOrganizationId = (await ensureOrganization(workspace.id)).trim();
+      if (!legacyOrganizationId) {
+        throw new ConflictException('NairaCloud did not return a valid organization identity.');
+      }
+      await this.db.createInfrastructureOrganizationMapping({
+        legacyOrganizationId,
+        workspaceId: workspace.id,
+        mappedAt: new Date().toISOString(),
+      });
+      organization = await this.db.getInfrastructureOrganizationMappingByWorkspaceId(workspace.id);
+    }
+
     if (!organization) {
       throw new NotFoundException('This workspace is not linked to a NairaCloud organization.');
     }
-    const tenant = await this.db.getInfrastructureTenantMappingByLegacyOrganizationId(
-      organization.legacyOrganizationId,
-    );
-    if (!tenant || tenant.workspaceId !== workspace.id) {
-      throw new ConflictException('NairaCloud organization ownership mapping is incomplete or inconsistent.');
+    const reverse = await this.db.getInfrastructureOrganizationMapping(organization.legacyOrganizationId);
+    if (!reverse || reverse.workspaceId !== workspace.id) {
+      throw new ConflictException('NairaCloud organization ownership mapping is inconsistent.');
     }
-    return {
-      workspaceId: workspace.id,
-      legacyOrganizationId: organization.legacyOrganizationId,
-      legacyUserId: tenant.legacyUserId,
-    };
+    return { workspaceId: workspace.id, legacyOrganizationId: organization.legacyOrganizationId };
   }
 
   resolveLegacyWorkspace(legacyUserId: string): Promise<InfrastructureTenantMapping | undefined> {
