@@ -56,6 +56,7 @@ const workspace: NavScope = {
       label: "Manage",
       items: [
         { id: "git", label: "Git connections", href: "/dashboard/settings/git", icon: "github", keywords: ["github", "git", "repositories", "connect"] },
+        { id: "managed-instances", label: "Managed instances", href: "/dashboard/infrastructure/instances", icon: "server", keywords: ["create", "start", "stop", "restart", "delete", "compute"] },
         { id: "infrastructure-resources", label: "Compute resources", href: "/dashboard/infrastructure/resources", icon: "server", keywords: ["instances", "clusters", "nodes", "servers", "compute"] },
         { id: "infrastructure-ssh-keys", label: "Infrastructure SSH keys", href: "/dashboard/infrastructure/ssh-keys", icon: "key-round", keywords: ["compute", "servers", "ssh"] },
         { id: "usage", label: "Usage & limits", href: "/dashboard/usage", icon: "gauge", keywords: ["plan", "quota", "active deployments", "upgrade"] },
