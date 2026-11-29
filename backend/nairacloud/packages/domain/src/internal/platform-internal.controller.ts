@@ -75,6 +75,7 @@ export class PlatformInternalController {
       ok: true,
       service: 'nairacloud-platform-control-plane',
       checkedAt: new Date().toISOString(),
+      provisioningEnabled: this.config.get<boolean>('DEPLOGRAM_PLATFORM_PROVISIONING_ENABLED', false) === true,
     };
   }
 
