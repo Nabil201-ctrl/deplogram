@@ -4,6 +4,50 @@ import { describe, expect, it, vi } from 'vitest';
 import { ProjectsService } from './projects.service.js';
 
 describe('ProjectsService workspace access', () => {
+  it('rejects a repository that is not connected to the signed-in user', async () => {
+    const db = {
+      getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_other' }]),
+      getBranches: vi.fn(),
+      createProject: vi.fn(),
+    };
+    const service = new ProjectsService(db as never);
+
+    await expect(service.createProject('user_a', {
+      name: 'my-app',
+      repositoryId: 'repo_private',
+      branch: 'main',
+      runtime: 'node',
+      config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
+      env: [],
+    })).rejects.toBeInstanceOf(NotFoundException);
+    expect(db.createProject).not.toHaveBeenCalled();
+  });
+
+  it('uses the selected branch head instead of generating a placeholder commit', async () => {
+    const project = { id: 'project_1', name: 'my-app' };
+    const db = {
+      getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
+      getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
+      createProject: vi.fn().mockResolvedValue(project),
+      createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
+    };
+    const service = new ProjectsService(db as never);
+
+    await service.createProject('user_a', {
+      name: 'my-app',
+      repositoryId: 'repo_1',
+      branch: 'main',
+      runtime: 'node',
+      config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
+      env: [],
+    });
+
+    expect(db.createDeployment).toHaveBeenCalledWith('project_1', expect.objectContaining({
+      commitSha: 'abc123',
+      commitMessage: 'initial commit',
+    }));
+  });
+
   it('returns a project owned by the current workspace', async () => {
     const project = { id: 'project_1', workspaceId: 'workspace_a' };
     const db = {
