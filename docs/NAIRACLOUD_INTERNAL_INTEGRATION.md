@@ -37,7 +37,7 @@ The instance organizationId is the workspace organization; partnerId is the shar
 
 ## Unified billing principal and usage reconciliation
 
-NairaCloud creates one non-login service user (DEPLOGRAM_PLATFORM_USER_ID) with the partner role and one active partner program (DEPLOGRAM_PARTNER_PROGRAM_ID). This partner program is the single wholesale billing principal for Deplogram-managed compute. Its API token field is intentionally unusable; the HMAC service identity is the only permitted internal access path.
+NairaCloud derives a distinct non-login service user ID and email alias for each workspace from DEPLOGRAM_PLATFORM_USER_ID and DEPLOGRAM_PLATFORM_EMAIL. This keeps NairaCloud user-level quotas and ownership isolated per workspace. All of those service users use one active partner program (DEPLOGRAM_PARTNER_PROGRAM_ID), which is the single wholesale billing principal for Deplogram-managed compute. Its API token field is intentionally unusable; the HMAC service identity is the only permitted internal access path.
 
 - Platform instance creation uses NairaCloud's existing partner provisioning path, so customers do not enter NairaCloud checkout or maintain a second NairaCloud wallet.
 - NairaCloud's monthly reconciliation aggregates measured instance metrics and the active plan's wholesale rate for each workspace.
