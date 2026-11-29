@@ -125,6 +125,7 @@ export type CreateProjectInput = {
   runtime: string
   config: { buildCommand: string | null; startCommand: string | null; port: number | null; rootDirectory: string | null }
   env: { key: string; value: string }[]
+  target: { provider: 'nairacloud'; resourceId: string }
 }
 
 /** POST /v1/projects — creates the project and starts its first deployment. */
