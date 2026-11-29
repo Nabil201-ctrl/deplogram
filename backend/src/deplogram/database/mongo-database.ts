@@ -313,6 +313,7 @@ export class MongoDatabase implements Database {
   private storage = new Map<string, StorageDoc>();
   private pads = new Map<string, PadDoc>();
   private apiKeys: ApiKeyDoc[] = [];
+  private nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
   private apiRequests: ApiRequestDoc[] = [];
   private webhookRequests: WebhookRequestDoc[] = [];
   private webhookSeq = 0;
@@ -1385,6 +1386,36 @@ export class MongoDatabase implements Database {
   }
 
   // ── git ──────────────────────────────────────────────────────────────────────
+
+  async saveNairaCloudConnection(connection: import('./database.js').EncryptedProviderConnection): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('nairaCloudConnections').updateOne(
+        { userId: connection.userId },
+        { $set: { ...connection }, $setOnInsert: { _id: connection.userId } },
+        { upsert: true },
+      );
+      return;
+    }
+    this.nairaCloudConnections.set(connection.userId, { ...connection });
+  }
+
+  async getNairaCloudConnection(userId: string): Promise<import('./database.js').EncryptedProviderConnection | undefined> {
+    if (this.useMongo()) {
+      const row = await this.collection('nairaCloudConnections').findOne({ userId });
+      if (!row) return undefined;
+      return { userId: row.userId, ciphertext: row.ciphertext, iv: row.iv, authTag: row.authTag, keyHint: row.keyHint, updatedAt: row.updatedAt };
+    }
+    const row = this.nairaCloudConnections.get(userId);
+    return row ? { ...row } : undefined;
+  }
+
+  async deleteNairaCloudConnection(userId: string): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('nairaCloudConnections').deleteOne({ userId });
+      return;
+    }
+    this.nairaCloudConnections.delete(userId);
+  }
 
   async getConnection(userId: string): Promise<GitConnection> {
     if (this.useMongo()) {
