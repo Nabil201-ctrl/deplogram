@@ -38,22 +38,13 @@ export function signNairaCloudRequest(input: {
 
 @Injectable()
 export class NairaCloudControlPlaneClient {
-  private readonly config: Required<ControlPlaneConfig>;
-
-  constructor(config?: ControlPlaneConfig, private readonly fetcher: typeof fetch = fetch) {
-    const source = config ?? {
-      baseUrl: process.env.NAIRACLOUD_CONTROL_PLANE_URL,
-      serviceId: process.env.NAIRACLOUD_SERVICE_ID,
-      secret: process.env.NAIRACLOUD_SERVICE_SECRET,
-      timeoutMs: Number(process.env.NAIRACLOUD_CONTROL_PLANE_TIMEOUT_MS || 8000),
-    };
-    this.config = {
-      baseUrl: source.baseUrl ?? '',
-      serviceId: source.serviceId ?? '',
-      secret: source.secret ?? '',
-      timeoutMs: Number.isFinite(source.timeoutMs) && (source.timeoutMs ?? 0) > 0 ? source.timeoutMs! : 8000,
-    };
-  }
+  private readonly config: Required<ControlPlaneConfig> = {
+    baseUrl: process.env.NAIRACLOUD_CONTROL_PLANE_URL ?? '',
+    serviceId: process.env.NAIRACLOUD_SERVICE_ID ?? '',
+    secret: process.env.NAIRACLOUD_SERVICE_SECRET ?? '',
+    timeoutMs: Number(process.env.NAIRACLOUD_CONTROL_PLANE_TIMEOUT_MS || 8000),
+  };
+  private readonly fetcher: typeof fetch = fetch;
 
   isConfigured(): boolean {
     return Boolean(this.config.baseUrl && this.config.serviceId && this.config.secret);
@@ -71,7 +62,7 @@ export class NairaCloudControlPlaneClient {
     try {
       target = new URL(pathAndQuery, this.config.baseUrl);
       const base = new URL(this.config.baseUrl);
-      if (target.origin !== base.origin || target.username || target.password) throw new Error('origin mismatch');
+      if (target.origin !== base.origin || target.username || target.password || !target.pathname.startsWith('/internal/v1/')) throw new Error('origin or path mismatch');
       if (base.protocol !== 'https:' && base.hostname !== 'localhost' && base.hostname !== '127.0.0.1') {
         throw new Error('HTTPS is required for non-local control-plane connections');
       }
