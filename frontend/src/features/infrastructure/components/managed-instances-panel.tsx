@@ -113,16 +113,25 @@ export function ManagedInstancesPanel() {
     setLoading(true)
     setError(null)
     try {
-      const [availablePlans, listed, reconciled, connection] = await Promise.all([
+      const connection = await apiFetch("/v1/infrastructure/control-plane/status", {
+        method: "GET",
+        schema: controlPlaneStatusSchema,
+      })
+      setControlPlane(connection)
+      if (!connection.configured || !connection.reachable) {
+        setPlans([])
+        setInstances([])
+        setUsage(null)
+        return
+      }
+      const [availablePlans, listed, reconciled] = await Promise.all([
         apiFetch("/v1/infrastructure/instances/plans", { method: "GET", schema: plansSchema }),
         apiFetch("/v1/infrastructure/instances", { method: "GET", schema: listSchema }),
         apiFetch("/v1/infrastructure/instances/usage", { method: "GET", schema: usageSchema }),
-        apiFetch("/v1/infrastructure/control-plane/status", { method: "GET", schema: controlPlaneStatusSchema }),
       ])
       setPlans(availablePlans)
       setInstances(listed.items)
       setUsage(reconciled)
-      setControlPlane(connection)
       setPlanId((current) => current || availablePlans[0]?._id || "")
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Couldn't load managed compute.")
