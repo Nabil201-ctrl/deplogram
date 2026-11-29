@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { InMemoryDatabase } from '../database/in-memory-database.js';
+import { InfrastructureResourcesService } from './infrastructure-resources.service.js';
+
+describe('InfrastructureResourcesService', () => {
+  it('imports legacy resources into the mapped Deplogram workspace and is idempotent', async () => {
+    const db = new InMemoryDatabase();
+    const auth = await db.signUp({ name: 'Owner', email: 'owner@example.com', password: 'strong-password-123' });
+    const workspace = await db.currentWorkspace(auth.viewer.id);
+    await db.createInfrastructureTenantMapping({
+      legacyUserId: 'legacy-owner', legacyOrganizationId: null, deplogramUserId: auth.viewer.id,
+      workspaceId: workspace.id, mappedAt: '2026-11-29T00:00:00.000Z',
+    });
+    const service = new InfrastructureResourcesService(db as never);
+    const input = { legacyUserId: 'legacy-owner', kind: 'instance' as const, legacyResourceId: 'old-instance-7', name: 'api-prod', status: 'running' as const, provider: 'contabo', region: 'eu-central', cpu: 4, memoryMb: 8192, diskGb: 80 };
+    const first = await service.importLegacyResource(input);
+    const retry = await service.importLegacyResource(input);
+    expect(first).toEqual(retry);
+    expect(first.workspaceId).toBe(workspace.id);
+    expect((await service.list(auth.viewer.id, 'instance'))).toEqual([first]);
+  });
+
+  it('does not import a resource without an immutable tenant mapping', async () => {
+    const db = new InMemoryDatabase();
+    const service = new InfrastructureResourcesService(db as never);
+    await expect(service.importLegacyResource({ legacyUserId: 'unmapped', kind: 'cluster', legacyResourceId: 'c-1', name: 'cluster', status: 'running', provider: 'contabo' }))
+      .rejects.toThrow('Legacy identity has not been mapped');
+  });
+
+  it('never returns a resource from another workspace', async () => {
+    const db = new InMemoryDatabase();
+    const first = await db.signUp({ name: 'One', email: 'one@example.com', password: 'strong-password-123' });
+    const second = await db.signUp({ name: 'Two', email: 'two@example.com', password: 'strong-password-123' });
+    const firstWorkspace = await db.currentWorkspace(first.viewer.id);
+    const secondWorkspace = await db.currentWorkspace(second.viewer.id);
+    const resource = await db.createInfrastructureResource({ workspaceId: firstWorkspace.id, kind: 'node', name: 'node-1', status: 'running', provider: 'manual', region: null, legacyResourceId: null, cpu: null, memoryMb: null, diskGb: null });
+    expect(await db.getInfrastructureResource(secondWorkspace.id, resource.id)).toBeUndefined();
+  });
+}
