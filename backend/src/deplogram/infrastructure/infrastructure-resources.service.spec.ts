@@ -36,4 +36,4 @@ describe('InfrastructureResourcesService', () => {
     const resource = await db.createInfrastructureResource({ workspaceId: firstWorkspace.id, kind: 'node', name: 'node-1', status: 'running', provider: 'manual', region: null, legacyResourceId: null, cpu: null, memoryMb: null, diskGb: null });
     expect(await db.getInfrastructureResource(secondWorkspace.id, resource.id)).toBeUndefined();
   });
-}
+});
