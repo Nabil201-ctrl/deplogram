@@ -1116,6 +1116,11 @@ export class InMemoryDatabase implements Database {
     return mapping ? { ...mapping } : undefined;
   }
 
+  async getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    const mapping = [...this.infrastructureTenantMappings.values()].find((item) => item.legacyOrganizationId === legacyOrganizationId);
+    return mapping ? { ...mapping } : undefined;
+  }
+
   async getConnection(userId: string): Promise<GitConnection> {
     const connection = this.gitConnections.get(userId);
     const connected = Boolean(connection?.connected);
