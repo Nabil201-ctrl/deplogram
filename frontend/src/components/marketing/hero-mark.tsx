@@ -12,7 +12,7 @@ const glowX = liveNode ? ((BACKLIGHT_INSET + liveNode.x / layout.viewBox[0]) / (
 const glowY = liveNode ? ((BACKLIGHT_INSET + liveNode.y / layout.viewBox[1]) / (1 + 2 * BACKLIGHT_INSET)) * 100 : 50
 
 /**
- * The logo mark at hero scale — Deplogram's answer to Vercel's triangle. The mark draws itself in,
+ * The logo mark at hero scale — NairaCloud Deplogram's answer to Vercel's triangle. The mark draws itself in,
  * the live node lights, and a soft backlight from that node breathes behind it.
  */
 export function HeroMark({ className }: { className?: string }) {

@@ -15,18 +15,18 @@ export type BlogPost = {
 // TODO: drafts written from the product brief — have the team review before publishing.
 export const posts: readonly BlogPost[] = [
   {
-    slug: "introducing-deplogram",
-    title: "Introducing Deplogram: a lightweight developer cloud",
+    slug: "introducing-nairacloud-deplogram",
+    title: "Introducing NairaCloud Deplogram: a lightweight developer cloud",
     excerpt:
       "Deployment at the core, a compact kit around it, and nothing you'll have to ignore. Here's what we're building and why.",
     date: "2026-10-10",
-    author: "The Deplogram team",
+    author: "The NairaCloud team",
     readingTime: "4 min read",
     tag: "Announcement",
     blocks: [
       {
         type: "p",
-        text: "Deplogram is a lightweight developer cloud. It's built to take you from code to a working deployment with as little friction as possible — and to give you a small, useful set of tools around that workflow.",
+        text: "NairaCloud Deplogram is a lightweight developer cloud. It's built to take you from code to a working deployment with as little friction as possible — and to give you a small, useful set of tools around that workflow.",
       },
       { type: "h2", text: "What's in the first release" },
       {
@@ -56,7 +56,7 @@ export const posts: readonly BlogPost[] = [
     title: "A build that passed isn't an app that runs",
     excerpt: "Build time, run time, and the deployment states that tell you which one went wrong.",
     date: "2026-10-01",
-    author: "The Deplogram team",
+    author: "The NairaCloud team",
     readingTime: "5 min read",
     tag: "Engineering",
     blocks: [

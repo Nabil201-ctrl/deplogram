@@ -6,7 +6,7 @@ export type FaqItem = {
 // TODO: confirm answers with the team before launch.
 export const faq: readonly FaqItem[] = [
   {
-    question: "Can I use Deplogram today?",
+    question: "Can I use NairaCloud Deplogram today?",
     answer:
       "Yes — create an account and start deploying. Your workspace, code editor, storage, utilities and APIs are ready when you are.",
   },
@@ -26,12 +26,12 @@ export const faq: readonly FaqItem[] = [
       "Every deployment reports explicit states. A build problem shows as BUILD_FAILED, a rollout problem as DEPLOY_FAILED, and a running app that stops as CRASHED — each with the relevant logs.",
   },
   {
-    question: "Is Deplogram a web host?",
+    question: "Is NairaCloud Deplogram a web host?",
     answer:
-      "Not in the traditional sense. There's no cPanel or WordPress hosting. Deplogram is a developer cloud built around deployment, with a workspace, an editor, storage, utilities and APIs around it.",
+      "Not in the traditional sense. There's no cPanel or WordPress hosting. NairaCloud Deplogram is a developer cloud built around deployment, with a workspace, an editor, storage, utilities and APIs around it.",
   },
   {
     question: "Can I connect a custom domain?",
-    answer: "Custom domains aren't part of the first release. Every deployment gets a Deplogram deployment URL.",
+    answer: "Custom domains aren't part of the first release. Every deployment gets a NairaCloud Deplogram deployment URL.",
   },
 ]

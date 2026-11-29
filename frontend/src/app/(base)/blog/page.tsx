@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/marketing/page-header"
 
 export const metadata = createMetadata({
   title: "Blog",
-  description: "Product updates, engineering notes and guides from the Deplogram team.",
+  description: "Product updates, engineering notes and guides from the NairaCloud Deplogram team.",
   path: "/blog",
 })
 
@@ -21,7 +21,7 @@ export default function BlogIndexPage() {
       <PageHeader
         eyebrow="Blog"
         title="Notes from the build"
-        description="Product updates, engineering deep-dives and guides from the Deplogram team."
+        description="Product updates, engineering deep-dives and guides from the NairaCloud Deplogram team."
       />
       <SectionWrapper spacing="compact" className="pb-20 sm:pb-24">
         <Container className="flex flex-col gap-4">

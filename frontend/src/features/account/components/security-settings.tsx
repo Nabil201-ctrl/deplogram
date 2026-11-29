@@ -348,7 +348,7 @@ function DisableTwoFactorDialog({ open, onClose }: { open: boolean; onClose: () 
 function RecoveryCodes({ codes }: { codes: string[] }) {
   const text = codes.join("\n")
   const download = () => {
-    const url = URL.createObjectURL(new Blob([`Deplogram recovery codes\nEach works once.\n\n${text}\n`], { type: "text/plain" }))
+    const url = URL.createObjectURL(new Blob([`NairaCloud Deplogram recovery codes\nEach works once.\n\n${text}\n`], { type: "text/plain" }))
     const a = document.createElement("a")
     a.href = url
     a.download = "deplogram-recovery-codes.txt"

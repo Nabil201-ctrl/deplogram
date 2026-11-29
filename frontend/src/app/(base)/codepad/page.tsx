@@ -19,7 +19,7 @@ import { SectionHeader } from "@/components/marketing/section-header"
 
 export const metadata = createMetadata({
   title: "CodePad — online code editor with run and deploy",
-  description: "CodePad is Deplogram's in-browser editor: a familiar, serious coding environment where you can run, save, preview and deploy.",
+  description: "CodePad is NairaCloud Deplogram's in-browser editor: a familiar, serious coding environment where you can run, save, preview and deploy.",
   path: "/codepad",
 })
 

@@ -16,11 +16,11 @@ export function errorMessage(error: unknown, fallback = "Something went wrong. T
     if (error.status === 404) return "That no longer exists."
     if (error.status === 409) return "Something changed in the meantime. Refresh and try again."
     if (error.status === 429) return "Too many requests. Wait a moment and try again."
-    if (error.status >= 500) return "Deplogram had a problem. Try again in a moment."
+    if (error.status >= 500) return "NairaCloud Deplogram had a problem. Try again in a moment."
     return fallback
   }
   // fetch() rejects with a TypeError when the network is down or the API is unreachable.
-  if (error instanceof TypeError) return "Can't reach Deplogram. Check your connection."
+  if (error instanceof TypeError) return "Can't reach NairaCloud Deplogram. Check your connection."
   if (error instanceof Error && error.message) return error.message
   return fallback
 }

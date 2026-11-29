@@ -77,7 +77,7 @@ export function CronHelper() {
           <Pane title="In plain English" icon="calendar-clock">
             <p className="px-4 py-5 text-xl leading-snug font-medium tracking-tight text-balance">{result.description}</p>
             <p className="border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground">
-              Runs on the server&apos;s clock — on Deplogram, that&apos;s UTC.
+              Runs on the server&apos;s clock — on NairaCloud Deplogram, that&apos;s UTC.
             </p>
           </Pane>
           <Pane

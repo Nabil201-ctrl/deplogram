@@ -15,7 +15,7 @@ import type { FeatureItem } from "@/content/types"
 
 export const metadata = createMetadata({
   title: "Join the space",
-  description: "Create your Deplogram account and start deploying.",
+  description: "Create your NairaCloud Deplogram account and start deploying.",
   path: "/waitlist",
 })
 
@@ -33,7 +33,7 @@ export default function WaitlistPage() {
       <PageHeader
         eyebrow="Create your account"
         title="Join the *space.*"
-        description="Create your Deplogram account and start deploying — workspace, code editor, storage, utilities and APIs."
+        description="Create your NairaCloud Deplogram account and start deploying — workspace, code editor, storage, utilities and APIs."
       />
 
       <SectionWrapper spacing="compact" className="pb-20 sm:pb-24">

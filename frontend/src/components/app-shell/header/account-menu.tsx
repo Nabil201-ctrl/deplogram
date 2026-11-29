@@ -28,7 +28,7 @@ function initials(value: string) {
     .join("")
 }
 
-/** The signed-in user's menu. The session comes from the Deplogram backend (see features/auth). */
+/** The signed-in user's menu. The session comes from the NairaCloud Deplogram backend (see features/auth). */
 export function AccountMenu() {
   const router = useRouter()
   const { data: viewer, isPending } = useViewer()
@@ -73,7 +73,7 @@ export function AccountMenu() {
         </DropdownMenuItem>
         <DropdownMenuItem render={<Link href="/" />}>
           <Icon name="home" />
-          Deplogram home
+          NairaCloud Deplogram home
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem

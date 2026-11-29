@@ -3,15 +3,15 @@ import type { FeatureItem } from "@/content/types"
 // TODO: the story copy is a draft — replace with the founders' own words.
 export const aboutCopy = {
   hero: {
-    title: "About *Deplogram.*",
+    title: "About *NairaCloud Deplogram.*",
     description:
-      "Deplogram is a lightweight developer cloud operated by REKTINA, built for developers who want to go from code to a working deployment without unnecessary complexity.",
+      "NairaCloud Deplogram is a lightweight developer cloud operated by NairaCloud, built for developers who want to go from code to a working deployment without unnecessary complexity.",
   },
   story: {
     title: "A focused developer cloud.",
     paragraphs: [
       "Getting a project into production often means learning a large cloud platform first — consoles, configuration and a catalogue of services most projects never use.",
-      "Deplogram takes a narrower approach. Deployment is the core product: connect a repository, choose one of eight supported runtimes, configure only what the deployment needs and watch it go live. Around it sits a compact set of tools — a workspace, an editor, storage, six utilities and four APIs.",
+      "NairaCloud Deplogram takes a narrower approach. Deployment is the core product: connect a repository, choose one of eight supported runtimes, configure only what the deployment needs and watch it go live. Around it sits a compact set of tools — a workspace, an editor, storage, six utilities and four APIs.",
       "The platform is open — create an account and start deploying on stable infrastructure.",
     ],
   },

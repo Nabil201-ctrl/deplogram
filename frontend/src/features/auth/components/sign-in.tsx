@@ -233,7 +233,7 @@ export function SignIn() {
         </div>
 
         <footer className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <span>© {new Date().getFullYear()} Deplogram</span>
+          <span>© {new Date().getFullYear()} NairaCloud Deplogram</span>
           <Link href="/legal/terms" className="hover:text-foreground">
             Terms
           </Link>

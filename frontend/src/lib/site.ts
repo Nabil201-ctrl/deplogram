@@ -1,10 +1,10 @@
 /** Site-wide constants. Swap URLs here, not in components. */
 export const siteConfig = {
-  name: "Deplogram",
-  /** The company Deplogram operates under. */
-  operator: "REKTINA",
+  name: "NairaCloud Deplogram",
+  /** The company NairaCloud Deplogram operates under. */
+  operator: "NairaCloud",
   /** Hero line — the brand personality (see docs/product-blueprint.md "Brand"). */
-  tagline: "Cuisine a masterpiece with ease.",
+  tagline: "Deploy code. Ship fast.",
   positioning: "The lightweight developer cloud.",
   description:
     "Build, deploy and run your apps on one lightweight developer cloud. Connect a GitHub repository, pick one of eight runtimes and get a live URL — with a code editor, storage, utilities and APIs in one workspace. Early access opens soon.",

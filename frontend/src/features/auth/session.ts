@@ -4,7 +4,7 @@ import { z } from "zod"
 import { ApiError, apiFetch } from "@/lib/api-client"
 
 /**
- * Authentication is owned by the Deplogram backend (session cookie). The frontend only reads who
+ * Authentication is owned by the NairaCloud Deplogram backend (session cookie). The frontend only reads who
  * is signed in and calls sign-in / sign-out. Endpoint shapes are the frontend's proposal until
  * the backend contract is agreed.
  */

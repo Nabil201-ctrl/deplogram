@@ -18,7 +18,7 @@ export function isContactTopic(value: unknown): value is ContactTopic {
 export const contactChannels: readonly { title: string; description: string; email: string; icon: IconName }[] = [
   {
     title: "Hello",
-    description: "Questions about Deplogram or early access.",
+    description: "Questions about NairaCloud Deplogram or early access.",
     email: siteConfig.emails.hello,
     icon: "mail",
   },

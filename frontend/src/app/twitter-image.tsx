@@ -2,7 +2,7 @@ import { ImageResponse } from "next/og"
 
 import { OgCard, loadHeadingFont } from "@/lib/brand-image"
 
-export const alt = "Deplogram — build, deploy and run your apps on one lightweight developer cloud."
+export const alt = "NairaCloud Deplogram — build, deploy and run your apps on one lightweight developer cloud."
 export const size = { width: 1200, height: 630 }
 export const contentType = "image/png"
 

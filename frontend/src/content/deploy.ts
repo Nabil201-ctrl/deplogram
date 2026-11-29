@@ -73,7 +73,7 @@ export const backendResponsibilities: readonly FeatureItem[] = [
   { title: "Build engine", description: "Run default or custom build commands, within limits.", icon: "hammer" },
   { title: "Artifact handling", description: "Package and preserve exactly what the deployment needs.", icon: "archive" },
   { title: "Runtime orchestration", description: "Start, monitor, restart and stop deployed workloads.", icon: "workflow" },
-  { title: "Ports & routing", description: "Expose your app through its Deplogram deployment URL.", icon: "network" },
+  { title: "Ports & routing", description: "Expose your app through its NairaCloud Deplogram deployment URL.", icon: "network" },
   { title: "Environment variables", description: "Inject configuration securely into builds and runtimes.", icon: "variable" },
   { title: "Logs", description: "Build and runtime logs, in the same place you deployed from.", icon: "scroll-text" },
   { title: "Health checks", description: "Detect unhealthy or crashed applications.", icon: "heart-pulse" },

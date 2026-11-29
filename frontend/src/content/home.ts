@@ -7,7 +7,7 @@
 export const homeCopy = {
   hero: {
     announcement: {
-      label: "Deplogram is open — create an account",
+      label: "NairaCloud Deplogram is open — create an account",
       cta: "Join the space",
       href: "/signup",
     },
@@ -26,12 +26,12 @@ export const homeCopy = {
     description:
       "Every deployment moves through explicit states, with build and runtime logs alongside and a deployment URL at the end.",
   },
-  /** The case for Deplogram over a big cloud — DRAFT, to be agreed with product. */
+  /** The case for NairaCloud Deplogram over a big cloud — DRAFT, to be agreed with product. */
   why: {
-    eyebrow: "Why Deplogram",
+    eyebrow: "Why NairaCloud Deplogram",
     title: "A developer cloud that stays *out of your way.*",
     description:
-      "Big clouds give you everything and ask you to configure all of it. Deplogram does fewer things, and makes each one straightforward.",
+      "Big clouds give you everything and ask you to configure all of it. NairaCloud Deplogram does fewer things, and makes each one straightforward.",
     points: [
       {
         title: "Lightweight by design",
@@ -68,7 +68,7 @@ export const homeCopy = {
     eyebrow: "The platform",
     title: "Deployment at the core. *A focused toolkit around it.*",
     description:
-      "Deplogram is deliberately lightweight: a small set of dependable products instead of a long catalogue of cloud services.",
+      "NairaCloud Deplogram is deliberately lightweight: a small set of dependable products instead of a long catalogue of cloud services.",
   },
   deploy: {
     eyebrow: "Deploy",
@@ -114,17 +114,17 @@ export const homeCopy = {
   },
   roadmap: {
     eyebrow: "Roadmap",
-    title: "Where Deplogram is today.",
+    title: "Where NairaCloud Deplogram is today.",
     description:
-      "Deplogram is an MVP in active development. Here's the current status, without dates we haven't committed to.",
+      "NairaCloud Deplogram is an MVP in active development. Here's the current status, without dates we haven't committed to.",
+  },
+  cta: {
+    title: "Get early access to NairaCloud Deplogram.",
+    description:
+      "Create an account and start deploying. Your workspace, code editor, storage, utilities and APIs are ready when you are.",
   },
   faq: {
     eyebrow: "FAQ",
     title: "Frequently asked questions",
-  },
-  cta: {
-    title: "Get early access to Deplogram.",
-    description:
-      "Create an account and start deploying. Your workspace, code editor, storage, utilities and APIs are ready when you are.",
   },
 } as const;

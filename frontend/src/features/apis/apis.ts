@@ -5,7 +5,7 @@ import { apiFetch } from "@/lib/api-client"
 import type { IconName } from "@/components/shared/icon"
 
 /**
- * Deplogram's four APIs (OTP, Email, Image transform, QR) as the Galley sees them: the catalog,
+ * NairaCloud Deplogram's four APIs (OTP, Email, Image transform, QR) as the Galley sees them: the catalog,
  * keys, usage this period, recent requests, and "Try it" — which goes through the Galley's own
  * session (the backend signs it with the workspace's test key), so no secret ever reaches the page.
  * Endpoint shapes are the frontend's proposal until the backend contract is agreed.

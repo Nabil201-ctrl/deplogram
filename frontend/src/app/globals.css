@@ -3,7 +3,7 @@
 @import "shadcn/tailwind.css";
 @import "lenis/dist/lenis.css";
 
-/* Deplogram design tokens — the recipe for every value lives in docs/design-system.md.
+/* NairaCloud Deplogram design tokens — the recipe for every value lives in docs/design-system.md.
    JS-side mirrors (OG image, icons, motion curves) live in src/lib/theme.ts + src/lib/motion.ts. */
 
 @custom-variant dark (&:is(.dark *));
