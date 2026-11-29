@@ -1,0 +1,22 @@
+# Fail2Ban jail.local — NairaCloud production host
+# Protects SSH with 1-hour ban after 5 failures in 10 minutes.
+#
+# Install: cp deploy/fail2ban/jail.local /etc/fail2ban/jail.local
+#          systemctl restart fail2ban
+
+[DEFAULT]
+bantime = 1h
+findtime = 10m
+maxretry = 5
+backend = systemd
+usedns = no
+logtarget = /var/log/fail2ban.log
+syslogsocket = auto
+
+[sshd]
+enabled = true
+port = ssh
+filter = sshd
+logpath = /var/log/auth.log
+maxretry = 5
+bantime = 1h
