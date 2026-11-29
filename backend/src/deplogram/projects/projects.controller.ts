@@ -89,8 +89,8 @@ export class ProjectsController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project not found' })
   async getProject(@Req() req: Request, @Param('id') id: string) {
-    requireUser(req);
-    const project = await this.projects.getProject(id);
+    const userId = requireUser(req).id;
+    const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
     return project;
   }
@@ -104,7 +104,9 @@ export class ProjectsController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project not found' })
   async updateProject(@Req() req: Request, @Param('id') id: string, @Body() body: ProjectUpdate) {
-    requireUser(req);
+    const userId = requireUser(req).id;
+    const project = await this.projects.getProject(id, userId);
+    if (!project) throw new NotFoundException('That project does not exist.');
     return this.projects.updateProject(id, body);
   }
 
@@ -116,8 +118,8 @@ export class ProjectsController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project not found' })
   async deleteProject(@Req() req: Request, @Param('id') id: string): Promise<void> {
-    requireUser(req);
-    const project = await this.projects.getProject(id);
+    const userId = requireUser(req).id;
+    const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
     await this.projects.deleteProject(id);
   }
@@ -130,8 +132,8 @@ export class ProjectsController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project not found' })
   async getEnv(@Req() req: Request, @Param('id') id: string) {
-    requireUser(req);
-    const project = await this.projects.getProject(id);
+    const userId = requireUser(req).id;
+    const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
     return this.projects.getEnvVars(id);
   }
@@ -145,8 +147,8 @@ export class ProjectsController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project not found' })
   async saveEnv(@Req() req: Request, @Param('id') id: string, @Body() body: ProjectEnvValues) {
-    requireUser(req);
-    const project = await this.projects.getProject(id);
+    const userId = requireUser(req).id;
+    const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
     return this.projects.saveEnvVars(id, body);
   }
@@ -160,8 +162,8 @@ export class ProjectsController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project not found' })
   async getRuntimeLogs(@Req() req: Request, @Param('id') id: string, @Query('after') after?: string) {
-    requireUser(req);
-    const project = await this.projects.getProject(id);
+    const userId = requireUser(req).id;
+    const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
     return this.projects.getRuntimeLogs(id, Number(after ?? 0));
   }
@@ -175,8 +177,8 @@ export class ProjectsController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project not found' })
   async getMetrics(@Req() req: Request, @Param('id') id: string, @Query('range') range: string) {
-    requireUser(req);
-    const project = await this.projects.getProject(id);
+    const userId = requireUser(req).id;
+    const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
     return this.projects.getMetrics(id, range);
   }
