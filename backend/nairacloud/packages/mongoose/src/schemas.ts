@@ -425,7 +425,7 @@ const instanceSchema = new Schema(
   },
   baseOpts,
 );
-instanceSchema.index({ platformWorkspaceId: 1, platformLegacyOrganizationId: 1, createdAt: -1 });
+instanceSchema.index({ platformWorkspaceId: 1, platformLegacyOrganizationId: 1, partnerId: 1, createdAt: -1 });
 
 /**
  * A hosting platform partnership: an external platform company that hosts its
