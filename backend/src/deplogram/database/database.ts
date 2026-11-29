@@ -99,6 +99,26 @@ export interface InfrastructureSshKey {
   createdAt: string;
 }
 
+export type InfrastructureResourceKind = 'instance' | 'cluster' | 'node';
+export type InfrastructureResourceStatus = 'provisioning' | 'running' | 'stopped' | 'failed' | 'deleting' | 'unknown';
+
+/** Canonical workspace-owned inventory record for migrated or managed compute. */
+export interface InfrastructureResource {
+  id: string;
+  workspaceId: string;
+  kind: InfrastructureResourceKind;
+  name: string;
+  status: InfrastructureResourceStatus;
+  provider: string;
+  region: string | null;
+  legacyResourceId: string | null;
+  cpu: number | null;
+  memoryMb: number | null;
+  diskGb: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface EncryptedProviderConnection {
   userId: string;
   ciphertext: string;
@@ -469,6 +489,9 @@ export abstract class Database {
   /** Immutable mapping used during the legacy infrastructure migration. */
   abstract createInfrastructureSshKey(input: Omit<InfrastructureSshKey, 'id' | 'createdAt'>): Promise<InfrastructureSshKey>;
   abstract listInfrastructureSshKeys(workspaceId: string): Promise<InfrastructureSshKey[]>;
+  abstract createInfrastructureResource(input: Omit<InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<InfrastructureResource>;
+  abstract listInfrastructureResources(workspaceId: string, kind?: InfrastructureResourceKind): Promise<InfrastructureResource[]>;
+  abstract getInfrastructureResource(workspaceId: string, id: string): Promise<InfrastructureResource | undefined>;
   abstract createInfrastructureTenantMapping(mapping: InfrastructureTenantMapping): Promise<void>;
   abstract getInfrastructureTenantMapping(legacyUserId: string): Promise<InfrastructureTenantMapping | undefined>;
   abstract saveNairaCloudConnection(connection: EncryptedProviderConnection): Promise<void>;
