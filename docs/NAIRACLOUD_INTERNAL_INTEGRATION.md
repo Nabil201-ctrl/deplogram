@@ -91,7 +91,7 @@ Use the existing NairaCloud instance service, scheduler, and provisioning queue 
 - [ ] Complete the remaining NairaCloud source transfer and restore all modules imported by its API entrypoint.
 - [ ] Reconcile package manifests, workspace dependencies, TypeScript aliases, and build/test configuration.
 - [x] Implement HMAC verification, timestamp validation, constant-time comparison, and shared Redis nonce replay protection.
-- [ ] Expand guard tests to cover stale timestamps, altered bodies, and path/method substitution; valid signature, invalid signature, replay, and Redis failure are covered.
+- [x] Cover valid signatures, invalid signatures, stale timestamps, replayed nonces, altered bodies, path/method substitution, and Redis failure in guard unit tests.
 - [ ] Implement persisted workspace-to-organization resolution and cross-tenant denial tests.
 - [ ] Define and test the Deplogram billing principal before enabling create or billable actions.
 - [ ] Implement read-only instance endpoints and verify tenant isolation.
