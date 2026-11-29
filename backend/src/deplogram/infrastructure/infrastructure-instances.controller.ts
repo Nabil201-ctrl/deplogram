@@ -120,9 +120,7 @@ export class InfrastructureInstancesController {
   @ApiResponse({ status: 404, description: 'Instance not found in the current workspace' })
   async get(@Req() request: Request, @Param('id') id: string) {
     const resource = await this.resources.get(requireUser(request).id, id);
-    if (resource.kind !== 'instance' || !resource.legacyResourceId) {
-      throw new NotFoundException('Managed instance not found.');
-    }
+    this.assertManagedInstance(resource);
     return this.controlPlane.request(
       'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
     );
@@ -166,7 +164,7 @@ export class InfrastructureInstancesController {
   async action(@Req() request: Request, @Param('id') id: string, @Body() body: InstanceActionDto) {
     const resource = await this.resources.get(requireUser(request).id, id);
     this.assertManagedInstance(resource);
-    const path = `/v1/instances/${encodeURIComponent(resource.legacyResourceId!)}/${body.action}`;
+    const path = `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}/${body.action}`;
     return this.controlPlane.request('POST', path);
   }
 
@@ -176,7 +174,9 @@ export class InfrastructureInstancesController {
   async remove(@Req() request: Request, @Param('id') id: string) {
     const resource = await this.resources.get(requireUser(request).id, id);
     this.assertManagedInstance(resource);
-    return this.controlPlane.request('DELETE', `/v1/instances/${encodeURIComponent(resource.legacyResourceId!)}`);
+    const result = await this.controlPlane.request('DELETE', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`);
+    await this.resources.removeManagedInstance(requireUser(request).id, id);
+    return result;
   }
 
   private assertManagedInstance(resource: { kind: string; provider: string; legacyResourceId: string | null }): asserts resource is { kind: 'instance'; provider: 'nairacloud'; legacyResourceId: string } {
