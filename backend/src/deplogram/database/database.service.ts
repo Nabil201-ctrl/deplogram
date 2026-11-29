@@ -533,6 +533,9 @@ export class DatabaseService implements OnModuleInit {
   getInfrastructureOrganizationMapping(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
     return this.db.getInfrastructureOrganizationMapping(legacyOrganizationId);
   }
+  getInfrastructureOrganizationMappingByWorkspaceId(workspaceId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    return this.db.getInfrastructureOrganizationMappingByWorkspaceId(workspaceId);
+  }
   deleteNairaCloudConnection(userId: string): Promise<void> {
     return this.db.deleteNairaCloudConnection(userId);
   }
