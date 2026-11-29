@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import {
@@ -54,6 +54,20 @@ export class ProjectsService {
     };
     env: { key: string; value: string }[];
   }): Promise<{ project: ProjectSummary; deployment: Deployment }> {
+    // Repository IDs are untrusted client input. Resolve them against the
+    // authenticated user's GitHub connection before creating any resources.
+    const repositories = await this.db.getRepositories(userId);
+    const repository = repositories.find((item) => item.id === input.repositoryId);
+    if (!repository) {
+      throw new NotFoundException('That repository is not available to this account.');
+    }
+
+    const branches = await this.db.getBranches(repository.id);
+    const selectedBranch = branches.find((item) => item.name === input.branch);
+    if (!selectedBranch?.commit.sha) {
+      throw new UnprocessableEntityException('That branch is unavailable or has no commit to deploy.');
+    }
+
     const project = await this.db.createProject(userId, {
       ...input,
       config: input.config ?? {
@@ -66,9 +80,9 @@ export class ProjectsService {
     });
     const deployment = await this.db.createDeployment(project.id, {
       trigger: 'git',
-      commitSha: randomSha(),
-      commitMessage: `deploy ${project.name}`,
-      author: { name: 'Ada Lovelace', avatarUrl: null },
+      commitSha: selectedBranch.commit.sha,
+      commitMessage: selectedBranch.commit.message,
+      author: { name: 'GitHub', avatarUrl: null },
     });
     return { project: await this.summarize(project, false), deployment };
   }
@@ -314,8 +328,4 @@ function percentile(values: number[], percent: number): number {
   const sorted = [...values].sort((a, b) => a - b);
   const index = Math.min(Math.floor((percent / 100) * sorted.length), sorted.length - 1);
   return sorted[index];
-}
-
-function randomSha(): string {
-  return Math.random().toString(16).slice(2, 10).padEnd(10, '0');
 }
