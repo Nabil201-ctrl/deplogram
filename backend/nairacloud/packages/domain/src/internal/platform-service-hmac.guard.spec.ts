@@ -77,6 +77,45 @@ describe('PlatformServiceHmacGuard', () => {
     );
   });
 
+  it('rejects stale timestamps', async () => {
+    const request = makeRequest();
+    request.headers['x-nairacloud-timestamp'] = String(Date.now() - 10 * 60_000);
+    const guard = new PlatformServiceHmacGuard(config as any, redis as any);
+
+    await expect(guard.canActivate(executionContext(request))).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(redis.set).not.toHaveBeenCalled();
+  });
+
+  it('binds authentication to the exact request body', async () => {
+    const request = makeRequest();
+    request.rawBody = Buffer.from('{"changed":true}');
+    const guard = new PlatformServiceHmacGuard(config as any, redis as any);
+
+    await expect(guard.canActivate(executionContext(request))).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(redis.set).not.toHaveBeenCalled();
+  });
+
+  it('binds authentication to the HTTP method and path', async () => {
+    const request = makeRequest();
+    request.method = 'POST';
+    const guard = new PlatformServiceHmacGuard(config as any, redis as any);
+
+    await expect(guard.canActivate(executionContext(request))).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(redis.set).not.toHaveBeenCalled();
+
+    const pathRequest = makeRequest();
+    pathRequest.originalUrl = '/internal/v1/platform/other';
+    await expect(guard.canActivate(executionContext(pathRequest))).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+  });
+
   it('rejects a request whose signature does not match', async () => {
     const request = makeRequest({
       headers: {
