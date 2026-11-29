@@ -34,7 +34,7 @@ class CreateManagedInstanceDto {
   @IsOptional() @IsString()
   region?: string;
   @IsOptional() @IsString() @MinLength(8) @MaxLength(128)
-  @Matches(/^(?=.*[A-Za-z])(?=.*\\d)(?=.*[!@#$%^&*()_+\\-=\\[\\]{};':"\\\\|,.<>\\/?]).+$/)
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/)
   rootPassword?: string;
   @IsOptional() @IsObject()
   env?: Record<string, string>;
