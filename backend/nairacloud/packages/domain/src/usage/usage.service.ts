@@ -326,6 +326,18 @@ export class UsageService {
           networkMb: items.reduce((max, item) => Math.max(max, item.usage.latestNetworkMb), 0),
           samples: totals.samples,
           totalNgn: totals.estimatedMonthlyNgn,
+          platformLegacyOrganizationId: input.organizationId,
+          currency: 'NGN',
+          // Store the exact plan/rate-card snapshot used for this estimate so
+          // Deplogram can explain and audit the wholesale amount later.
+          lineItems: items.map((item) => ({
+            instanceId: item.instanceId,
+            planId: item.planId,
+            plan: item.plan,
+            status: item.status,
+            unitPriceNgn: item.unitPriceNgn,
+            usage: item.usage,
+          })),
           updatedAt: new Date(),
         },
         $setOnInsert: { partnerId: input.partnerId, workspaceId: input.workspaceId, period: 'monthly', periodStart },
