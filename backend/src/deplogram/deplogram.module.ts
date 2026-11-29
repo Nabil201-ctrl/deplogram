@@ -35,6 +35,8 @@ import { InfrastructureSshKeysController } from './infrastructure/infrastructure
 import { InfrastructureSshKeysService } from './infrastructure/infrastructure-ssh-keys.service.js';
 import { InfrastructureResourcesController } from './infrastructure/infrastructure-resources.controller.js';
 import { InfrastructureResourcesService } from './infrastructure/infrastructure-resources.service.js';
+import { InfrastructureControlPlaneController } from './infrastructure/infrastructure-control-plane.controller.js';
+import { NairaCloudControlPlaneClient } from './infrastructure/nairacloud-control-plane.client.js';
 
 /**
  * Everything the web frontend needs under `/v1/*` — the product's API.
@@ -66,6 +68,7 @@ import { InfrastructureResourcesService } from './infrastructure/infrastructure-
     ApiKeysController,
     InfrastructureSshKeysController,
     InfrastructureResourcesController,
+    InfrastructureControlPlaneController,
   ],
   providers: [
     AuthService,
@@ -82,6 +85,7 @@ import { InfrastructureResourcesService } from './infrastructure/infrastructure-
     InfrastructureTenantMigrationService,
     InfrastructureSshKeysService,
     InfrastructureResourcesService,
+    NairaCloudControlPlaneClient,
   ],
   exports: [DatabaseService],
 })
