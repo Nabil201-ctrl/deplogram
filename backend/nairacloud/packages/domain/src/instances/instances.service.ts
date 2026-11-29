@@ -250,6 +250,7 @@ export class InstancesService {
       env?: Record<string, string>;
       managedServices?: string[];
     },
+    platformScope?: { workspaceId: string; organizationId: string },
   ) {
     if (!ALL_IMAGES.includes(dto.image as (typeof ALL_IMAGES)[number])) {
       throw new AppError('INVALID_IMAGE', 'Image is not supported', 400);
@@ -319,6 +320,10 @@ export class InstancesService {
       if (!partnerProgram) {
         throw new AppError('PARTNER_PROGRAM_NOT_FOUND', 'Partner program not found', 404);
       }
+    }
+
+    if (platformScope && !partnerProgram) {
+      throw new AppError('PLATFORM_BILLING_UNAVAILABLE', 'Deplogram platform billing principal is not configured.', 503);
     }
 
     const authMethod = dto.authMethod ?? 'ssh-key';
@@ -401,6 +406,10 @@ export class InstancesService {
         userId,
         organizationId: orgId,
         partnerId: orgId,
+        ...(platformScope ? {
+          platformWorkspaceId: platformScope.workspaceId,
+          platformLegacyOrganizationId: platformScope.organizationId,
+        } : {}),
         planId: plan.id,
         hostname,
         image: dto.image,
@@ -479,8 +488,83 @@ export class InstancesService {
     }
   }
 
-  async list(userId: string, page: number, limit: number) {
-    const where = { userId, deletedAt: null, status: { $ne: InstanceStatus.DELETED } };
+
+  /** Signed Deplogram-only entry points. The caller has already resolved the
+   * immutable workspace/legacy-organization mapping at its own API boundary. */
+  async createForPlatform(
+    userId: string,
+    partnerProgramId: string,
+    scope: { workspaceId: string; organizationId: string },
+    dto: {
+      planId: string;
+      hostname?: string;
+      image: string;
+      imageType?: 'os' | 'app';
+      region?: string;
+      rootPassword?: string;
+      env?: Record<string, string>;
+      managedServices?: string[];
+    },
+  ) {
+    return this.create(
+      userId,
+      partnerProgramId,
+      { ...dto, authMethod: 'password' },
+      scope,
+    );
+  }
+
+  async listForPlatform(
+    userId: string,
+    scope: { workspaceId: string; organizationId: string },
+    page: number,
+    limit: number,
+  ) {
+    return this.list(userId, page, limit, scope);
+  }
+
+  async getForPlatform(
+    userId: string,
+    scope: { workspaceId: string; organizationId: string },
+    id: string,
+  ) {
+    return this.get(userId, id, undefined, { platformScope: scope });
+  }
+
+  async actionForPlatform(
+    userId: string,
+    scope: { workspaceId: string; organizationId: string },
+    id: string,
+    action: 'START' | 'STOP' | 'REBOOT',
+  ) {
+    await this.getForPlatform(userId, scope, id);
+    return this.action(userId, id, action);
+  }
+
+  async removeForPlatform(
+    userId: string,
+    scope: { workspaceId: string; organizationId: string },
+    id: string,
+  ) {
+    await this.getForPlatform(userId, scope, id);
+    return this.remove(userId, id);
+  }
+
+  async list(
+    userId: string,
+    page: number,
+    limit: number,
+    platformScope?: { workspaceId: string; organizationId: string },
+  ) {
+    const where = {
+      userId,
+      deletedAt: null,
+      status: { $ne: InstanceStatus.DELETED },
+      ...(platformScope ? {
+        platformWorkspaceId: platformScope.workspaceId,
+        platformLegacyOrganizationId: platformScope.organizationId,
+      } : {}),
+    };
     const [total, rows] = await Promise.all([
       InstanceModel.countDocuments(where),
       InstanceModel.find(where)
@@ -541,9 +625,20 @@ export class InstancesService {
     return { items, meta: paginationMeta(page, limit, total) };
   }
 
-  async get(userId: string, id: string, role?: string, opts?: { revealSecrets?: boolean }) {
+  async get(
+    userId: string,
+    id: string,
+    role?: string,
+    opts?: { revealSecrets?: boolean; platformScope?: { workspaceId: string; organizationId: string } },
+  ) {
     const instance = await InstanceModel.findOne({ _id: id });
     if (!instance || instance.deletedAt) throw new AppError('NOT_FOUND', 'Instance not found', 404);
+    if (opts?.platformScope && (
+      instance.platformWorkspaceId !== opts.platformScope.workspaceId ||
+      instance.platformLegacyOrganizationId !== opts.platformScope.organizationId
+    )) {
+      throw new AppError('NOT_FOUND', 'Instance not found', 404);
+    }
     if (instance.userId !== userId && role !== 'ADMIN' && role !== 'SUPPORT') {
       throw new AppError('NOT_FOUND', 'Instance not found', 404);
     }
