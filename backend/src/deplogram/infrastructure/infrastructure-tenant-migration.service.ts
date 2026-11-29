@@ -102,11 +102,21 @@ export class InfrastructureTenantMigrationService {
       if (!legacyOrganizationId) {
         throw new ConflictException('NairaCloud did not return a valid organization identity.');
       }
-      await this.db.createInfrastructureOrganizationMapping({
-        legacyOrganizationId,
-        workspaceId: workspace.id,
-        mappedAt: new Date().toISOString(),
-      });
+      try {
+        await this.db.createInfrastructureOrganizationMapping({
+          legacyOrganizationId,
+          workspaceId: workspace.id,
+          mappedAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        // Concurrent first requests for the same workspace may both reach
+        // this point. Accept only the exact same immutable mapping; never
+        // swallow a collision with another workspace or organization.
+        const raced = await this.db.getInfrastructureOrganizationMappingByWorkspaceId(workspace.id);
+        if (!raced || raced.legacyOrganizationId !== legacyOrganizationId) {
+          throw error;
+        }
+      }
       organization = await this.db.getInfrastructureOrganizationMappingByWorkspaceId(workspace.id);
     }
 
