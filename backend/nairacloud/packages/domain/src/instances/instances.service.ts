@@ -272,7 +272,7 @@ export class InstancesService {
       env?: Record<string, string>;
       managedServices?: string[];
     },
-    platformScope?: { workspaceId: string; organizationId: string },
+    platformScope?: PlatformInstanceScope,
   ) {
     if (!ALL_IMAGES.includes(dto.image as (typeof ALL_IMAGES)[number])) {
       throw new AppError('INVALID_IMAGE', 'Image is not supported', 400);
@@ -516,7 +516,7 @@ export class InstancesService {
   async createForPlatform(
     userId: string,
     partnerProgramId: string,
-    scope: { workspaceId: string; organizationId: string },
+    scope: PlatformInstanceScope,
     dto: {
       planId: string;
       hostname?: string;
@@ -676,7 +676,7 @@ export class InstancesService {
     userId: string,
     id: string,
     role?: string,
-    opts?: { revealSecrets?: boolean; platformScope?: { workspaceId: string; organizationId: string; partnerId: string } },
+    opts?: { revealSecrets?: boolean; platformScope?: PlatformInstanceScope },
   ) {
     const instance = await InstanceModel.findOne(
       opts?.platformScope
