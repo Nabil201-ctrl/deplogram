@@ -71,13 +71,16 @@ export class PlatformServiceHmacGuard implements CanActivate {
     }
 
     try {
+      if (this.redis.status !== 'ready') {
+        throw new ServiceUnavailableException('Platform service replay protection is unavailable.');
+      }
       const replayKey = `nairacloud:platform-service:nonce:${serviceId}:${nonce}`;
       const stored = await this.redis.set(replayKey, '1', 'PX', this.toleranceMs * 2, 'NX');
       if (stored !== 'OK') {
         throw new UnauthorizedException('Platform service request has already been used.');
       }
     } catch (error) {
-      if (error instanceof UnauthorizedException) throw error;
+      if (error instanceof UnauthorizedException || error instanceof ServiceUnavailableException) throw error;
       // Replay protection is mandatory. Never fall back to in-memory state or
       // accept a request when Redis is unavailable.
       throw new ServiceUnavailableException('Platform service replay protection is unavailable.');
