@@ -1,6 +1,13 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { BadGatewayException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 
+type ControlPlaneConfig = {
+  baseUrl?: string;
+  serviceId?: string;
+  secret?: string;
+  timeoutMs?: number;
+};
+
 export type NairaCloudControlPlaneStatus = {
   configured: boolean;
   reachable: boolean;
