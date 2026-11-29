@@ -1130,6 +1130,12 @@ export class InMemoryDatabase implements Database {
     return mapping ? { ...mapping } : undefined;
   }
 
+
+  async getInfrastructureOrganizationMappingByWorkspaceId(workspaceId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    const mapping = [...this.infrastructureOrganizationMappings.values()].find((item) => item.workspaceId === workspaceId);
+    return mapping ? { ...mapping } : undefined;
+  }
+
   async getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
     const mapping = [...this.infrastructureTenantMappings.values()].find((item) => item.legacyOrganizationId === legacyOrganizationId);
     return mapping ? { ...mapping } : undefined;
