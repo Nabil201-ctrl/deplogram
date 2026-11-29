@@ -1283,6 +1283,14 @@ export class PostgresDatabase implements Database {
     return (result.rowCount ?? 0) === 1;
   }
 
+  async updateInfrastructureResourceStatus(workspaceId: string, id: string, status: import('./database.js').InfrastructureResourceStatus): Promise<import('./database.js').InfrastructureResource | undefined> {
+    const { rows } = await this.pool.query(
+      'UPDATE infrastructure_resources SET status = $3, updated_at = $4 WHERE workspace_id = $1 AND id = $2 RETURNING *',
+      [workspaceId, id, status, new Date().toISOString()],
+    );
+    return rows[0] ? this.mapInfrastructureResource(rows[0]) : undefined;
+  }
+
   async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
     const { rows } = await this.pool.query('SELECT * FROM infrastructure_resources WHERE workspace_id = $1 AND id = $2 LIMIT 1', [workspaceId, id]);
     return rows[0] ? this.mapInfrastructureResource(rows[0]) : undefined;
