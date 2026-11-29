@@ -72,5 +72,12 @@ jobs:
       - name: Typecheck NairaCloud
         run: npm run typecheck
 
+      - name: Test platform integration security and tenant scoping
+        run: >-
+          npx jest --runInBand --runTestsByPath
+          packages/domain/src/internal/platform-service-hmac.guard.spec.ts
+          packages/domain/src/internal/platform-internal.controller.spec.ts
+          packages/domain/src/instances/instances.platform.spec.ts
+
       - name: Build NairaCloud API
         run: npm run build:api
