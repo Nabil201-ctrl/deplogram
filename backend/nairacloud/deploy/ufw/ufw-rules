@@ -1,0 +1,16 @@
+# UFW ruleset — NairaCloud production host
+# Only 22 (SSH), 80 (HTTP), 443 (HTTPS) open externally.
+# Incus bridge (incusbr0) and loopback traffic allowed internally.
+#
+# Applied manually during host provisioning:
+#   ufw --force reset
+#   ufw default deny incoming
+#   ufw default allow outgoing
+#   ufw allow 22/tcp
+#   ufw allow 80/tcp
+#   ufw allow 443/tcp
+#   ufw allow in on incusbr0
+#   ufw allow out on incusbr0
+#   ufw allow in on lo
+#   ufw allow out on lo
+#   echo "y" | ufw enable
