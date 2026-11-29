@@ -13,11 +13,11 @@ import type { Request } from 'express';
 import { Type } from 'class-transformer';
 import {
   IsArray,
-  IsIn,
   IsInt,
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -57,14 +57,6 @@ class CreateManagedInstanceDto {
   planId!: string;
 
   @IsString()
-  @IsIn([
-    'ubuntu-24.04',
-    'ubuntu-22.04',
-    'debian-12',
-    'debian-11',
-    'alpine-3.20',
-    'alpine-3.19',
-  ])
   image!: string;
 
   @IsOptional()
@@ -85,6 +77,7 @@ class CreateManagedInstanceDto {
   @IsString()
   @MinLength(8)
   @MaxLength(128)
+  @Matches(/^(?=.*[A-Za-z])(?=.*\\d)(?=.*[!@#$%^&*()_+\\-=\\[\\]{};':"\\\\|,.<>\\/?]).+$/)
   rootPassword?: string;
 
   @IsOptional()
