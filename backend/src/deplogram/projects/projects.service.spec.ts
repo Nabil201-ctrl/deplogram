@@ -32,7 +32,9 @@ describe('ProjectsService workspace access', () => {
       createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
       deploymentsOfProject: vi.fn().mockResolvedValue([]),
     };
-    const service = new ProjectsService(db as never);
+    const service = new ProjectsService(db as never, {
+      listInstances: vi.fn().mockResolvedValue({ items: [{ id: 'inst_123', hostname: 'api-prod', status: 'RUNNING' }] }),
+    } as never);
 
     await service.createProject('user_a', {
       name: 'my-app',
@@ -41,6 +43,7 @@ describe('ProjectsService workspace access', () => {
       runtime: 'node',
       config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
       env: [],
+      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'api-prod' },
     });
 
     expect(db.createDeployment).toHaveBeenCalledWith('project_1', expect.objectContaining({
