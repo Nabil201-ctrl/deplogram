@@ -79,9 +79,9 @@ export class DeploymentController {
   @ApiResponse({ status: 404, description: 'Deployment not found' })
   async getLogs(@Req() req: Request, @Param('id') id: string, @Query('after') after?: string) {
     requireUser(req);
-    const deployment = await this.deployments.getDeployment(id);
+    const deployment = await this.deployments.getDeployment(id, userId);
     if (!deployment) throw new NotFoundException('That deployment does not exist.');
-    return this.deployments.getLogs(id, Number(after ?? 0));
+    return this.deployments.getLogs(id, Number(after ?? 0), userId);
   }
 
   @Post(':id/redeploy')
