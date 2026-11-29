@@ -1,6 +1,6 @@
-import { Controller, Get, HttpCode, Query, Req } from '@nestjs/common';
+import { Controller, Get, HttpCode, Param, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
-import { ApiCookieAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { requireUser } from '../auth/require-auth.js';
 import { InfrastructureResourcesService } from './infrastructure-resources.service.js';
 
@@ -17,5 +17,15 @@ export class InfrastructureResourcesController {
   @ApiResponse({ status: 200, description: 'Workspace-owned infrastructure inventory' })
   list(@Req() request: Request, @Query('kind') kind?: string) {
     return this.resources.list(requireUser(request).id, kind);
+  }
+
+  @Get(':id')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Get a compute resource owned by the current Deplogram workspace' })
+  @ApiParam({ name: 'id', description: 'Infrastructure resource identifier' })
+  @ApiResponse({ status: 200, description: 'Workspace-owned infrastructure resource' })
+  @ApiResponse({ status: 404, description: 'Resource not found in the current workspace' })
+  get(@Req() request: Request, @Param('id') id: string) {
+    return this.resources.get(requireUser(request).id, id);
   }
 }
