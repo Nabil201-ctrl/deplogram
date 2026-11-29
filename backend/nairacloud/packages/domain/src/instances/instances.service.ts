@@ -603,7 +603,7 @@ export class InstancesService {
     userId: string,
     page: number,
     limit: number,
-    platformScope?: { workspaceId: string; organizationId: string },
+    platformScope?: PlatformInstanceScope,
   ) {
     const where = {
       ...(platformScope
@@ -1565,7 +1565,7 @@ export class InstancesService {
     id: string,
     role: string | undefined,
     allowed: InstanceStatus[],
-    platformScope?: { workspaceId: string; organizationId: string; partnerId: string },
+    platformScope?: PlatformInstanceScope,
   ) {
     const instance = await this.get(
       userId,
