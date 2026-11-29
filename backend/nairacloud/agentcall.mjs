@@ -1,0 +1,11 @@
+import 'dotenv/config';
+import { createHmac } from 'crypto';
+const base = process.env.AGENT_URL || 'http://62.171.155.107:8443';
+const secret = process.env.AGENT_HMAC_SECRET;
+const method = process.argv[2] || 'GET';
+const path = process.argv[3] || '/agent/v1/health';
+const bodyStr = process.argv[4] || '';
+const ts = Math.floor(Date.now()/1000).toString();
+const sig = createHmac('sha256', secret).update(`${ts}${method}${path}${bodyStr}`).digest('hex');
+const res = await fetch(base+path, { method, headers: { 'X-Timestamp': ts, 'X-Signature': sig, 'Content-Type': 'application/json' }, body: bodyStr || undefined });
+console.log(res.status, await res.text());
