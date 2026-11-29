@@ -20,6 +20,14 @@ const planSchema = z.object({
 const plansSchema = z.array(planSchema)
 type Plan = z.infer<typeof planSchema>
 
+const controlPlaneStatusSchema = z.object({
+  configured: z.boolean(),
+  reachable: z.boolean(),
+  provisioningEnabled: z.boolean(),
+  checkedAt: z.string(),
+  message: z.string(),
+})
+
 const instanceSchema = z.object({
   id: z.string(),
   hostname: z.string().optional().nullable(),
@@ -88,6 +96,7 @@ export function ManagedInstancesPanel() {
   const [plans, setPlans] = React.useState<Plan[]>([])
   const [instances, setInstances] = React.useState<ManagedInstance[]>([])
   const [usage, setUsage] = React.useState<z.infer<typeof usageSchema> | null>(null)
+  const [controlPlane, setControlPlane] = React.useState<z.infer<typeof controlPlaneStatusSchema> | null>(null)
   const [planId, setPlanId] = React.useState("")
   const [image, setImage] = React.useState("ubuntu-24.04")
   const [hostname, setHostname] = React.useState("")
@@ -104,14 +113,16 @@ export function ManagedInstancesPanel() {
     setLoading(true)
     setError(null)
     try {
-      const [availablePlans, listed, reconciled] = await Promise.all([
+      const [availablePlans, listed, reconciled, connection] = await Promise.all([
         apiFetch("/v1/infrastructure/instances/plans", { method: "GET", schema: plansSchema }),
         apiFetch("/v1/infrastructure/instances", { method: "GET", schema: listSchema }),
         apiFetch("/v1/infrastructure/instances/usage", { method: "GET", schema: usageSchema }),
+        apiFetch("/v1/infrastructure/control-plane/status", { method: "GET", schema: controlPlaneStatusSchema }),
       ])
       setPlans(availablePlans)
       setInstances(listed.items)
       setUsage(reconciled)
+      setControlPlane(connection)
       setPlanId((current) => current || availablePlans[0]?._id || "")
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Couldn't load managed compute.")
@@ -122,9 +133,11 @@ export function ManagedInstancesPanel() {
 
   React.useEffect(() => { void load() }, [load])
 
+  const provisioningReady = Boolean(controlPlane?.configured && controlPlane.reachable && controlPlane.provisioningEnabled)
+
   const create = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!planId) return
+    if (!planId || !provisioningReady) return
     setCreating(true)
     setError(null)
     setOneTimeCredentials(null)
@@ -246,17 +259,24 @@ export function ManagedInstancesPanel() {
           </>
         )}
 
+        {!provisioningReady && (
+          <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+            {controlPlane?.message || "Checking managed compute provisioning availability…"}
+            {controlPlane?.reachable && !controlPlane.provisioningEnabled && " An operator must enable provisioning after the billing rollout is approved."}
+          </div>
+        )}
+
         <form onSubmit={create} className="surface-raised grid gap-3 rounded-xl border border-border/60 p-4 sm:grid-cols-2">
           <label className="grid gap-1.5 text-sm font-medium">
             Compute plan
-            <select value={planId} onChange={(event) => setPlanId(event.target.value)} required disabled={loading || creating || plans.length === 0} className="h-10 rounded-lg border border-border bg-background px-3 font-normal">
+            <select value={planId} onChange={(event) => setPlanId(event.target.value)} required disabled={loading || creating || !provisioningReady || plans.length === 0} className="h-10 rounded-lg border border-border bg-background px-3 font-normal">
               {plans.length === 0 && <option value="">No plans available</option>}
               {plans.map((plan) => <option key={plan._id} value={plan._id}>{plan.name} · {plan.cpu} vCPU · {Math.round(plan.ramMb / 1024 * 10) / 10} GB RAM · {money(plan.priceNgn)}/mo</option>)}
             </select>
           </label>
           <label className="grid gap-1.5 text-sm font-medium">
             Operating system image
-            <select value={image} onChange={(event) => setImage(event.target.value)} className="h-10 rounded-lg border border-border bg-background px-3 font-normal">
+            <select value={image} onChange={(event) => setImage(event.target.value)} disabled={!provisioningReady || creating} className="h-10 rounded-lg border border-border bg-background px-3 font-normal">
               <option value="ubuntu-24.04">Ubuntu 24.04</option>
               <option value="ubuntu-22.04">Ubuntu 22.04</option>
               <option value="debian-12">Debian 12</option>
@@ -265,16 +285,16 @@ export function ManagedInstancesPanel() {
           </label>
           <label className="grid gap-1.5 text-sm font-medium">
             Hostname (optional)
-            <input value={hostname} onChange={(event) => setHostname(event.target.value)} minLength={3} maxLength={32} placeholder="api-prod-01" className="h-10 rounded-lg border border-border bg-background px-3 font-normal" />
+            <input value={hostname} onChange={(event) => setHostname(event.target.value)} disabled={!provisioningReady || creating} minLength={3} maxLength={32} placeholder="api-prod-01" className="h-10 rounded-lg border border-border bg-background px-3 font-normal" />
           </label>
           <label className="grid gap-1.5 text-sm font-medium">
             Root password (optional)
-            <input value={rootPassword} onChange={(event) => setRootPassword(event.target.value)} type="password" minLength={8} maxLength={128} placeholder="Generate one automatically" className="h-10 rounded-lg border border-border bg-background px-3 font-normal" />
+            <input value={rootPassword} onChange={(event) => setRootPassword(event.target.value)} disabled={!provisioningReady || creating} type="password" minLength={8} maxLength={128} placeholder="Generate one automatically" className="h-10 rounded-lg border border-border bg-background px-3 font-normal" />
           </label>
           <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
             <p className="text-xs text-muted-foreground">If omitted, a strong password is generated and shown once after creation.</p>
-            <Button type="submit" size="sm" loading={creating} disabled={loading || creating || !planId}>
-              <Icon name="plus" size="xs" /> Create instance
+            <Button type="submit" size="sm" loading={creating} disabled={loading || creating || !provisioningReady || !planId}>
+              <Icon name="plus" size="xs" /> {provisioningReady ? "Create instance" : "Provisioning disabled"}
             </Button>
           </div>
         </form>
