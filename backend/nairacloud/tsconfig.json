@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "declaration": true,
+    "removeComments": true,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "allowSyntheticDefaultImports": true,
+    "target": "ES2022",
+    "sourceMap": true,
+    "outDir": "./dist",
+    "baseUrl": "./",
+    "incremental": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "strictNullChecks": true,
+    "noImplicitAny": true,
+    "strictBindCallApply": true,
+    "forceConsistentCasingInFileNames": true,
+    "noFallthroughCasesInSwitch": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "paths": {
+      "@nairacloud/common": ["packages/common/src"],
+      "@nairacloud/common/*": ["packages/common/src/*"],
+      "@nairacloud/mongoose": ["packages/mongoose/src"],
+      "@nairacloud/mongoose/*": ["packages/mongoose/src/*"],
+      "@nairacloud/provider-adapter": ["packages/provider-adapter/src"],
+      "@nairacloud/provider-adapter/*": ["packages/provider-adapter/src/*"],
+      "@nairacloud/domain": ["packages/domain/src"],
+      "@nairacloud/domain/*": ["packages/domain/src/*"],
+      "@nairacloud/instance-platform": ["packages/instance-platform/src"],
+      "@nairacloud/instance-platform/*": ["packages/instance-platform/src/*"]
+    }
+  },
+  "exclude": ["node_modules", "dist", "apps/node-agent"]
+}
