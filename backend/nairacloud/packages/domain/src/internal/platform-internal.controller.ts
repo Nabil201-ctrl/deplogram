@@ -112,6 +112,9 @@ export class PlatformInternalController {
     @Body() dto: CreateInstanceDto,
   ) {
     const context = await this.context(workspaceId, organizationId);
+    if (!this.config.get<boolean>('DEPLOGRAM_PLATFORM_PROVISIONING_ENABLED', false)) {
+      throw new ServiceUnavailableException('New Deplogram compute provisioning is disabled until the billing rollout is approved.');
+    }
     // Deplogram owns the customer-facing billing relationship. NairaCloud
     // bills the single platform partner principal and returns a one-time
     // password only to the authenticated Deplogram control plane.
