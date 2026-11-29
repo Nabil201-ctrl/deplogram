@@ -143,6 +143,7 @@ interface ProjectDoc {
   envCount: number;
   config: DeploymentConfigSnapshot;
   env: ProjectEnvVar[];
+  target?: import('../types.js').ProjectDeploymentTarget | null;
 }
 
 interface DeploymentDoc {
@@ -870,6 +871,7 @@ export class MongoDatabase implements Database {
         rootDirectory: string | null;
       };
       env: { key: string; value: string }[];
+      target?: import('../types.js').ProjectDeploymentTarget | null;
     },
     id?: string,
   ): Promise<Project> {
@@ -898,6 +900,7 @@ export class MongoDatabase implements Database {
         rootDirectory: input.config.rootDirectory,
       },
       env: input.env.map((e: { key: string; value: string }) => ({ key: e.key, value: e.value, updatedAt: now })),
+      target: input.target ?? null,
     };
     if (this.useMongo()) {
       await this.collection('projects').insertOne(project);
@@ -921,6 +924,7 @@ export class MongoDatabase implements Database {
       envCount: project.envCount,
       config: project.config,
       env: project.env,
+      target: project.target ?? null,
       workspaceId,
     };
   }
@@ -954,6 +958,7 @@ export class MongoDatabase implements Database {
       envCount: doc.envCount,
       config: doc.config,
       env: doc.env,
+      target: doc.target ?? null,
       workspaceId,
     };
   }
