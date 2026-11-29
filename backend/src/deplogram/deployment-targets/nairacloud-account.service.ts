@@ -12,7 +12,7 @@ import { DatabaseService } from '../database/database.service.js';
 const CIPHER = 'aes-256-gcm';
 const KEY_PREFIX = 'nc_live_';
 
-interface NairaCloudInstanceSummary {
+export interface NairaCloudInstanceSummary {
   id: string;
   hostname: string;
   status: string;
