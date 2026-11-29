@@ -1,0 +1,34 @@
+# Incus host initialization preseed
+# Applied with: incus admin init --preseed < deploy/incus/preseed.yaml
+
+config:
+  core.https_address: "127.0.0.1:8443"
+
+networks:
+- name: incusbr0
+  type: bridge
+  config:
+    ipv4.address: "10.100.100.1/24"
+    ipv4.nat: "true"
+    ipv6.address: "fd42:6a4d:835e:9001::1/64"
+    ipv6.nat: "true"
+    dns.mode: managed
+
+storage_pools:
+- name: default
+  driver: zfs
+  config:
+    volume.zfs.use_refquota: "true"
+
+profiles:
+- name: default
+  devices:
+    eth0:
+      name: eth0
+      network: incusbr0
+      type: nic
+    root:
+      path: /
+      pool: default
+      size: 20GB
+      type: disk
