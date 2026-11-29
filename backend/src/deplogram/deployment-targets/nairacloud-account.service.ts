@@ -118,8 +118,8 @@ export class NairaCloudAccountService {
     const hostname = input.hostname?.trim() ?? '';
     const image = input.image?.trim() ?? '';
     const sshKeyId = input.sshKeyId?.trim() ?? '';
-    if (!/^plan_[a-zA-Z0-9_-]{2,80}$/.test(planId)) throw new BadRequestException('Choose a valid compute plan.');
-    if (!/^ssh_[a-zA-Z0-9_-]{2,100}$/.test(sshKeyId)) throw new BadRequestException('Choose an SSH key from your NairaCloud account.');
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(planId)) throw new BadRequestException('Choose a valid compute plan.');
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(sshKeyId)) throw new BadRequestException('Choose an SSH key from your NairaCloud account.');
     if (!['ubuntu-22.04', 'ubuntu-24.04', 'debian-12', 'almalinux-9'].includes(image)) {
       throw new BadRequestException('Choose a supported operating system image.');
     }
@@ -142,7 +142,7 @@ export class NairaCloudAccountService {
     const result = payload as any;
     const instance = result?.instance ?? result;
     const id = typeof instance?.id === 'string' ? instance.id : '';
-    if (!/^inst_[a-zA-Z0-9_-]+$/.test(id)) {
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(id)) {
       throw new ServiceUnavailableException('NairaCloud did not return a valid instance identifier.');
     }
     return {
@@ -162,7 +162,7 @@ export class NairaCloudAccountService {
   async createCheckout(userId: string, instanceId: string) {
     const connection = await this.db.getNairaCloudConnection(userId);
     if (!connection) throw new BadRequestException('Connect your NairaCloud account first.');
-    if (!/^inst_[a-zA-Z0-9_-]+$/.test(instanceId)) throw new BadRequestException('Invalid instance identifier.');
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(instanceId)) throw new BadRequestException('Invalid instance identifier.');
     const payload = this.responseData(await this.authenticatedRequest(connection, '/v1/billing/checkout', {
       method: 'POST',
       body: { instanceId },
