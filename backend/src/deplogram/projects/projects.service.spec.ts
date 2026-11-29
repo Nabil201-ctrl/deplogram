@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ProjectsService } from './projects.service.js';
@@ -47,6 +47,78 @@ describe('ProjectsService workspace access', () => {
       commitSha: 'abc123',
       commitMessage: 'initial commit',
     }));
+  });
+
+  it('binds only a running instance owned by the linked NairaCloud account', async () => {
+    const project = {
+      id: 'project_1',
+      name: 'my-app',
+      runtime: 'node',
+      state: 'QUEUED',
+      url: null,
+      repository: 'owner/my-app',
+      branch: 'main',
+      updatedAt: new Date().toISOString(),
+      latest: null,
+      recent: [],
+      createdAt: new Date().toISOString(),
+      liveDeploymentId: null,
+      envCount: 0,
+      config: { runtimeVersion: '22', buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
+      env: [],
+      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'api-prod' },
+      workspaceId: 'workspace_a',
+    };
+    const db = {
+      getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
+      getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
+      createProject: vi.fn().mockResolvedValue(project),
+      createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
+      deploymentsOfProject: vi.fn().mockResolvedValue([]),
+    };
+    const nairaCloud = {
+      listInstances: vi.fn().mockResolvedValue({
+        items: [{ id: 'inst_123', hostname: 'api-prod', status: 'RUNNING' }],
+      }),
+    };
+    const service = new ProjectsService(db as never, nairaCloud as never);
+
+    await service.createProject('user_a', {
+      name: 'my-app',
+      repositoryId: 'repo_1',
+      branch: 'main',
+      runtime: 'node',
+      config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
+      env: [],
+      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'client-supplied-label' },
+    });
+
+    expect(db.createProject).toHaveBeenCalledWith('user_a', expect.objectContaining({
+      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'api-prod' },
+    }));
+  });
+
+  it('rejects a stopped or foreign NairaCloud instance as a project target', async () => {
+    const db = {
+      getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
+      getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
+      createProject: vi.fn(),
+    };
+    const nairaCloud = {
+      listInstances: vi.fn().mockResolvedValue({ items: [{ id: 'inst_123', hostname: 'api-prod', status: 'STOPPED' }] }),
+    };
+    const service = new ProjectsService(db as never, nairaCloud as never);
+
+    await expect(service.createProject('user_a', {
+      name: 'my-app',
+      repositoryId: 'repo_1',
+      branch: 'main',
+      runtime: 'node',
+      config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
+      env: [],
+      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'api-prod' },
+    })).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(db.createProject).not.toHaveBeenCalled();
   });
 
   it('returns a project owned by the current workspace', async () => {
