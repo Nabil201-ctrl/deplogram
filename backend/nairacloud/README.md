@@ -17,7 +17,9 @@ Deplogram is the only customer-facing product. The source here is not a second c
 
 ## Important status
 
-This is a partial source transfer, not an activated backend integration. The source tree is incomplete and must not be imported into the Deplogram NestJS module yet. Its package imports, runtime dependencies, database models, worker jobs, and node-agent files still need to be transferred and reconciled. Deplogram CI does not currently compile this staged directory.
+This remains a partial source transfer, not an activated NairaCloud backend integration. The original source tree is not imported into Deplogram's runtime because its package imports, runtime dependencies, Mongoose models, worker jobs, and node-agent processes still need reconciliation. Deplogram CI does not compile this staged directory.
+
+A separate first-party Deplogram infrastructure inventory boundary is now implemented outside this staged tree. It persists workspace-scoped instance/cluster/node resource summaries in Deplogram's native in-memory, MongoDB, and PostgreSQL adapters, exposes a read-only workspace inventory endpoint, and provides an internal legacy-resource import method that resolves ownership only through the immutable legacy identity mapping. This does not yet provision, start, stop, rebuild, or monitor compute resources.
 
 Before activation:
 1. Complete the required source transfer and dependency manifests.
