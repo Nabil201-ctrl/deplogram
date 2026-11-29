@@ -109,7 +109,26 @@ describe('InfrastructureTenantMigrationService', () => {
     await expect(service.resolveCurrentWorkspace(userId)).resolves.toEqual({
       workspaceId: workspace.id,
       legacyOrganizationId: 'legacy-org-9',
-      legacyUserId: 'legacy-user-42',
+    });
+  });
+
+
+  it('creates and persists a NairaCloud organization mapping for a new workspace', async () => {
+    const workspace = await db.currentWorkspace(userId);
+    const ensureOrganization = async (workspaceId: string) => {
+      expect(workspaceId).toBe(workspace.id);
+      return 'nairacloud-org-created';
+    };
+    const mapping = await service.resolveCurrentWorkspace(userId, ensureOrganization);
+
+    expect(mapping).toEqual({
+      workspaceId: workspace.id,
+      legacyOrganizationId: 'nairacloud-org-created',
+    });
+    expect(await db.getInfrastructureOrganizationMappingByWorkspaceId(workspace.id)).toEqual({
+      legacyOrganizationId: 'nairacloud-org-created',
+      workspaceId: workspace.id,
+      mappedAt: expect.any(String),
     });
   });
 
