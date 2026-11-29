@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { ApiBody, ApiCookieAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
@@ -30,6 +30,15 @@ export class InfrastructureSshKeysController {
   @ApiResponse({ status: 200, description: 'Workspace SSH public keys' })
   list(@Req() request: Request) {
     return this.keys.list(requireUser(request).id);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Delete an SSH public key from the current Deplogram workspace' })
+  @ApiResponse({ status: 204, description: 'SSH public key deleted' })
+  @ApiResponse({ status: 404, description: 'SSH key not found in the current workspace' })
+  remove(@Req() request: Request, @Param('id') id: string) {
+    return this.keys.remove(requireUser(request).id, id);
   }
 
   @Post()
