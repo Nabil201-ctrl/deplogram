@@ -24,6 +24,31 @@ export class InfrastructureResourcesService {
     return resource;
   }
 
+  /** Register an upstream instance against the authenticated Deplogram workspace. */
+  async registerManagedInstance(userId: string, input: {
+    legacyResourceId: string;
+    name: string;
+    status: InfrastructureResourceStatus;
+    region?: string | null;
+    cpu?: number | null;
+    memoryMb?: number | null;
+    diskGb?: number | null;
+  }): Promise<InfrastructureResource> {
+    const workspace = await this.db.currentWorkspace(userId);
+    return this.db.createInfrastructureResource({
+      workspaceId: workspace.id,
+      kind: 'instance',
+      name: input.name.trim() || input.legacyResourceId,
+      status: input.status,
+      provider: 'nairacloud',
+      region: input.region ?? null,
+      legacyResourceId: input.legacyResourceId,
+      cpu: input.cpu ?? null,
+      memoryMb: input.memoryMb ?? null,
+      diskGb: input.diskGb ?? null,
+    });
+  }
+
   /** Internal migration entry point. Workspace ownership comes only from the immutable identity map. */
   async importLegacyResource(input: {
     legacyUserId: string;
