@@ -106,6 +106,14 @@ export class InfrastructureInstancesController {
     private readonly controlPlane: NairaCloudControlPlaneClient,
   ) {}
 
+
+  @Get('plans')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'List available NairaCloud compute plans for the current workspace' })
+  plans(@Req() request: Request) {
+    return this.call(request, 'GET', '/plans');
+  }
+
   @Get('usage')
   @HttpCode(200)
   @ApiOperation({ summary: 'Reconcile managed compute usage and monthly wholesale estimate for this workspace' })
