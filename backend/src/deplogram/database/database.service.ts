@@ -527,6 +527,12 @@ export class DatabaseService implements OnModuleInit {
   getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
     return this.db.getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId);
   }
+  createInfrastructureOrganizationMapping(mapping: import('./database.js').InfrastructureOrganizationMapping): Promise<void> {
+    return this.db.createInfrastructureOrganizationMapping(mapping);
+  }
+  getInfrastructureOrganizationMapping(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    return this.db.getInfrastructureOrganizationMapping(legacyOrganizationId);
+  }
   deleteNairaCloudConnection(userId: string): Promise<void> {
     return this.db.deleteNairaCloudConnection(userId);
   }
