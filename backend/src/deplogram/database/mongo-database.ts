@@ -315,6 +315,7 @@ export class MongoDatabase implements Database {
   private pads = new Map<string, PadDoc>();
   private apiKeys: ApiKeyDoc[] = [];
   private infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
+  private infrastructureOrganizationMappings = new Map<string, import('./database.js').InfrastructureOrganizationMapping>();
   private infrastructureSshKeys = new Map<string, import('./database.js').InfrastructureSshKey>();
   private infrastructureResources = new Map<string, import('./database.js').InfrastructureResource>();
   private nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
