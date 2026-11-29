@@ -1,0 +1,35 @@
+[Unit]
+Description=NairaCloud Falco Watchdog
+After=falco.service
+Requires=falco.service
+
+[Service]
+Type=simple
+ExecStart=/opt/nairacloud/falco/watchdog.sh
+# systemd has no ExecStopPre; MFA gate runs as ExecStop= before SIGTERM.
+ExecStop=/opt/nairacloud/falco/mfa-gate.sh nairacloud-watchdog
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+Environment=NAIRACLOUD_API_URL=https://api.nairacloud.xyz
+# NODE_ID + NAIRACLOUD_HMAC_SECRET + NAIRACLOUD_MFA_SECRET are injected into
+# /var/lib/nairacloud/watchdog.env during onboarding (install.sh). Never
+# hardcode the control-plane secret in a shipped unit file.
+EnvironmentFile=-/var/lib/nairacloud/watchdog.env
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# /run is a tmpfs: empty on every boot. ReadWritePaths=/run/nairacloud without
+# RuntimeDirectory= made systemd fail namespace setup (status=226/NAMESPACE)
+# and the watchdog restart-looped forever. Let systemd own the directory.
+RuntimeDirectory=nairacloud
+RuntimeDirectoryMode=0700
+ReadWritePaths=/var/lib/nairacloud /run/nairacloud /var/log/falco
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+
+[Install]
+WantedBy=multi-user.target
