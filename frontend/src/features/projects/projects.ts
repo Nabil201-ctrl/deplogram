@@ -32,6 +32,7 @@ export const projectSummarySchema = z.object({
   repository: z.string(),
   /** The branch it deploys from. */
   branch: z.string(),
+  target: z.object({ provider: z.enum(['nairacloud', 'ssh']), resourceId: z.string(), label: z.string() }).nullable().optional(),
   /** Last activity (latest deployment, or creation). */
   updatedAt: z.string(),
   latest: z
