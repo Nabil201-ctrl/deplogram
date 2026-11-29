@@ -11,6 +11,19 @@ The platform must support two deployment targets:
 
 These are two targets behind one deployment workflow, not two unrelated products.
 
+## Implementation progress
+
+The integration branch currently includes the first backend foundation:
+
+- Authenticated `GET /v1/deployment-targets/providers` reports provider readiness.
+- The NairaCloud readiness probe calls only the configured API origin's `/health` endpoint, rejects insecure remote URLs, uses a three-second timeout, and never accepts a caller-supplied URL.
+- Provider readiness is informational only. Neither SSH deploy nor NairaCloud provisioning is enabled by this endpoint.
+- Project reads and project-scoped mutations now verify that the project belongs to the authenticated user's current workspace.
+- Deployment detail, logs, redeploy and rollback operations now verify workspace ownership through the parent project.
+- Unit tests cover provider readiness and cross-workspace access denial.
+
+The repository connector can commit changes and open pull requests, but it cannot execute the repository's build/test commands. CI or a local checkout must run `npm test`, `npm run lint`, and `npm run build` before this branch is considered merge-ready.
+
 ## What the repositories currently contain
 
 ### Deplogram
