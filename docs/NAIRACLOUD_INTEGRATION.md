@@ -18,7 +18,7 @@ The integration branch currently includes the first backend foundation:
 - Authenticated `GET /v1/deployment-targets/providers` reports provider readiness.
 - The NairaCloud readiness probe calls only the configured API origin's `/health` endpoint, rejects insecure remote URLs, uses a three-second timeout, and never accepts a caller-supplied URL.
 - Provider readiness is informational only. Neither SSH deploy nor NairaCloud provisioning is enabled by this endpoint.
-- Project reads and project-scoped mutations now verify that the project belongs to the authenticated user's current workspace.
+- Project reads and project-scoped mutations now verify that the project belongs to the authenticated user's current workspace. The Postgres project mapper now includes `workspace_id`, so the check works with persistent storage as well as the in-memory and Mongo stores.
 - Deployment detail, logs, redeploy and rollback operations now verify workspace ownership through the parent project.
 - Unit tests cover provider readiness and cross-workspace access denial.
 
