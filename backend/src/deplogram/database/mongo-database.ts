@@ -538,6 +538,7 @@ export class MongoDatabase implements Database {
       const workspaceId = this.workspaceOfUser.get(userId);
       await this.collection('users').deleteOne({ id: userId });
       await this.collection('sessions').deleteMany({ userId });
+      await this.collection('nairaCloudConnections').deleteOne({ userId });
       if (workspaceId) {
         await this.collection('workspaces').deleteOne({ id: workspaceId });
         await this.collection('projects').deleteMany({ workspaceId });
@@ -547,6 +548,7 @@ export class MongoDatabase implements Database {
       return;
     }
     this.users.delete(userId);
+    this.nairaCloudConnections.delete(userId);
     const workspaceId = this.workspaceOfUser.get(userId);
     this.workspaceOfUser.delete(userId);
     if (workspaceId) {
