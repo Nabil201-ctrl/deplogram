@@ -316,6 +316,7 @@ export class MongoDatabase implements Database {
   private apiKeys: ApiKeyDoc[] = [];
   private infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
   private infrastructureSshKeys = new Map<string, import('./database.js').InfrastructureSshKey>();
+  private infrastructureResources = new Map<string, import('./database.js').InfrastructureResource>();
   private nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
   private apiRequests: ApiRequestDoc[] = [];
   private webhookRequests: WebhookRequestDoc[] = [];
@@ -357,6 +358,7 @@ export class MongoDatabase implements Database {
     this.db = this.client.db();
     await this.collection('infrastructureTenantMappings').createIndex({ legacyUserId: 1 }, { unique: true });
     await this.collection('infrastructureSshKeys').createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true });    this.db = this.client.db();
+    await this.collection('infrastructureResources').createIndex({ workspaceId: 1, kind: 1, legacyResourceId: 1 }, { unique: true, partialFilterExpression: { legacyResourceId: { $type: 'string' } } });
     this.connected = true;
     this.logger.log('Connected to MongoDB');
   }
@@ -1446,6 +1448,49 @@ export class MongoDatabase implements Database {
       return rows.map((row: any) => ({ id: row.id, workspaceId: row.workspaceId, name: row.name, publicKey: row.publicKey, fingerprint: row.fingerprint, createdAt: row.createdAt }));
     }
     return [...this.infrastructureSshKeys.values()].filter((key) => key.workspaceId === workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((key) => ({ ...key }));
+  }
+
+  async createInfrastructureResource(input: Omit<import('./database.js').InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<import('./database.js').InfrastructureResource> {
+    const collection = this.useMongo() ? this.collection('infrastructureResources') : null;
+    if (input.legacyResourceId) {
+      const existing = collection ? await collection.findOne({ workspaceId: input.workspaceId, kind: input.kind, legacyResourceId: input.legacyResourceId }) : [...this.infrastructureResources.values()].find((item) => item.workspaceId === input.workspaceId && item.kind === input.kind && item.legacyResourceId === input.legacyResourceId);
+      if (existing) return this.mapInfrastructureResource(existing);
+    }
+    const now = isoNow();
+    const resource = { ...input, id: newId('infra'), createdAt: now, updatedAt: now };
+    if (collection) {
+      try { await collection.insertOne({ _id: resource.id, ...resource }); }
+      catch (error) {
+        if (input.legacyResourceId) {
+          const existing = await collection.findOne({ workspaceId: input.workspaceId, kind: input.kind, legacyResourceId: input.legacyResourceId });
+          if (existing) return this.mapInfrastructureResource(existing);
+        }
+        throw error;
+      }
+    } else this.infrastructureResources.set(resource.id, resource);
+    return resource;
+  }
+
+  private mapInfrastructureResource(row: any): import('./database.js').InfrastructureResource {
+    return { id: row.id ?? row._id, workspaceId: row.workspaceId, kind: row.kind, name: row.name, status: row.status, provider: row.provider, region: row.region ?? null, legacyResourceId: row.legacyResourceId ?? null, cpu: row.cpu ?? null, memoryMb: row.memoryMb ?? null, diskGb: row.diskGb ?? null, createdAt: row.createdAt, updatedAt: row.updatedAt };
+  }
+
+  async listInfrastructureResources(workspaceId: string, kind?: import('./database.js').InfrastructureResourceKind): Promise<import('./database.js').InfrastructureResource[]> {
+    if (this.useMongo()) {
+      const query = kind ? { workspaceId, kind } : { workspaceId };
+      const rows = await this.collection('infrastructureResources').find(query).sort({ createdAt: -1 }).toArray();
+      return rows.map((row: any) => this.mapInfrastructureResource(row));
+    }
+    return [...this.infrastructureResources.values()].filter((item) => item.workspaceId === workspaceId && (!kind || item.kind === kind)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((item) => ({ ...item }));
+  }
+
+  async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+    if (this.useMongo()) {
+      const row = await this.collection('infrastructureResources').findOne({ _id: id, workspaceId });
+      return row ? this.mapInfrastructureResource(row) : undefined;
+    }
+    const item = this.infrastructureResources.get(id);
+    return item?.workspaceId === workspaceId ? { ...item } : undefined;
   }
 
   async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
