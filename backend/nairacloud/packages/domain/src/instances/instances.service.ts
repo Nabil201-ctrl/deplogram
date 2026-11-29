@@ -516,7 +516,7 @@ export class InstancesService {
 
   async listForPlatform(
     userId: string,
-    scope: { workspaceId: string; organizationId: string },
+    scope: { workspaceId: string; organizationId: string; partnerId: string },
     page: number,
     limit: number,
   ) {
@@ -525,7 +525,7 @@ export class InstancesService {
 
   async getForPlatform(
     userId: string,
-    scope: { workspaceId: string; organizationId: string },
+    scope: { workspaceId: string; organizationId: string; partnerId: string },
     id: string,
   ) {
     return this.get(userId, id, undefined, { platformScope: scope });
@@ -533,21 +533,52 @@ export class InstancesService {
 
   async actionForPlatform(
     userId: string,
-    scope: { workspaceId: string; organizationId: string },
+    scope: { workspaceId: string; organizationId: string; partnerId: string },
     id: string,
     action: 'START' | 'STOP' | 'REBOOT',
   ) {
-    await this.getForPlatform(userId, scope, id);
-    return this.action(userId, id, action);
+    const allowed =
+      action === 'START'
+        ? [InstanceStatus.STOPPED, InstanceStatus.ERROR, InstanceStatus.DEGRADED, InstanceStatus.STOPPING]
+        : [InstanceStatus.RUNNING];
+    const instance = await this.requireRunningCapable(userId, id, undefined, allowed, scope);
+    const operation = action === 'START' ? 'start' : action === 'STOP' ? 'stop' : 'restart';
+    const next = action === 'STOP' ? InstanceStatus.STOPPED : InstanceStatus.RUNNING;
+    await this.lifecycle(instance, operation, next);
+    return { message: action === 'REBOOT' ? 'Restart requested' : `${action[0]}${action.slice(1).toLowerCase()} requested`, id };
   }
 
   async removeForPlatform(
     userId: string,
-    scope: { workspaceId: string; organizationId: string },
+    scope: { workspaceId: string; organizationId: string; partnerId: string },
     id: string,
   ) {
-    await this.getForPlatform(userId, scope, id);
-    return this.remove(userId, id);
+    const filter = {
+      _id: id,
+      userId,
+      platformWorkspaceId: scope.workspaceId,
+      platformLegacyOrganizationId: scope.organizationId,
+      partnerId: scope.partnerId,
+      deletedAt: null,
+    };
+    const instance = await InstanceModel.findOne(filter);
+    if (!instance) throw new AppError('NOT_FOUND', 'Instance not found', 404);
+    if (instance.status === InstanceStatus.DELETED || instance.status === InstanceStatus.DELETING) {
+      throw new AppError('ALREADY_DELETED', 'Instance is already deleted or being deleted', 409);
+    }
+    const updated = await InstanceModel.updateOne(
+      { ...filter, status: instance.status },
+      { $set: { status: InstanceStatus.DELETING } },
+    );
+    if (updated.modifiedCount !== 1) {
+      throw new AppError('INVALID_STATE', 'Instance state changed; refresh and try again.', 409);
+    }
+    await this.provisioning.add(
+      JOBS.DELETE_INSTANCE,
+      { instanceId: id },
+      { attempts: 3, backoff: { type: 'exponential', delay: 2000 } },
+    );
+    return { message: 'Deletion queued', id };
   }
 
   async list(
@@ -563,6 +594,7 @@ export class InstancesService {
       ...(platformScope ? {
         platformWorkspaceId: platformScope.workspaceId,
         platformLegacyOrganizationId: platformScope.organizationId,
+        partnerId: platformScope.partnerId,
       } : {}),
     };
     const [total, rows] = await Promise.all([
@@ -629,13 +661,14 @@ export class InstancesService {
     userId: string,
     id: string,
     role?: string,
-    opts?: { revealSecrets?: boolean; platformScope?: { workspaceId: string; organizationId: string } },
+    opts?: { revealSecrets?: boolean; platformScope?: { workspaceId: string; organizationId: string; partnerId: string } },
   ) {
     const instance = await InstanceModel.findOne({ _id: id });
     if (!instance || instance.deletedAt) throw new AppError('NOT_FOUND', 'Instance not found', 404);
     if (opts?.platformScope && (
       instance.platformWorkspaceId !== opts.platformScope.workspaceId ||
-      instance.platformLegacyOrganizationId !== opts.platformScope.organizationId
+      instance.platformLegacyOrganizationId !== opts.platformScope.organizationId ||
+      instance.partnerId !== opts.platformScope.partnerId
     )) {
       throw new AppError('NOT_FOUND', 'Instance not found', 404);
     }
@@ -1513,8 +1546,14 @@ export class InstancesService {
     id: string,
     role: string | undefined,
     allowed: InstanceStatus[],
+    platformScope?: { workspaceId: string; organizationId: string; partnerId: string },
   ) {
-    const instance = await this.get(userId, id, role);
+    const instance = await this.get(
+      userId,
+      id,
+      role,
+      platformScope ? { platformScope } : undefined,
+    );
     const status = String(instance.status ?? '').toUpperCase();
     if (status === InstanceStatus.SUSPENDED) {
       throw new AppError('SUSPENDED', 'Instance is suspended', 409);
