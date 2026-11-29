@@ -16,6 +16,7 @@ export const REDIS_KEYS = {
   signupIp: (ip: string) => `signup:ip:${ip}`,
   passwordReset: (token: string) => `pwdreset:${token}`,
   webhookLock: (reference: string) => `lock:webhook:${reference}`,
+  idempotent: (key: string) => `idem:${key}`,
   consoleToken: (token: string) => `console:token:${token}`,
   identitySession: (sessionId: string) => `identity:session:${sessionId}`,
   identityOtp: (email: string) => `identity:otp:${email.toLowerCase()}`,
@@ -43,6 +44,7 @@ export const QUEUES = {
   CLUSTERS: 'clusters',
   BACKUPS: 'backups',
   MIGRATIONS: 'migrations',
+  NAMESPACE_CLEANUP: 'namespace.cleanup',
 } as const;
 
 export const JOBS = {
@@ -75,6 +77,7 @@ export const JOBS = {
   AUTO_BACKUP_SWEEP: 'auto-backup-sweep',
   MIGRATION_DISCOVER: 'migration-discover',
   MIGRATION_EXECUTE: 'migration-execute',
+  NAMESPACE_CLEANUP: 'namespace-cleanup',
 } as const;
 
 /** Migration limits (overridable via env). */
