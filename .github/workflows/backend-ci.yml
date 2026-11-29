@@ -49,3 +49,28 @@ jobs:
 
       - name: Build backend
         run: npm run build
+
+  nairacloud:
+    name: NairaCloud control-plane typecheck and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend/nairacloud
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install NairaCloud dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck NairaCloud
+        run: npm run typecheck
+
+      - name: Build NairaCloud API
+        run: npm run build:api
