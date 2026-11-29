@@ -167,7 +167,14 @@ export class InfrastructureInstancesController {
     payload?: unknown,
   ) {
     const user = requireUser(request);
-    const mapping = await this.migration.resolveCurrentWorkspace(user.id);
+    const mapping = await this.migration.resolveCurrentWorkspace(user.id, async (workspaceId) => {
+      const result = await this.controlPlane.request<{ organizationId: string }>(
+        'POST',
+        `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organization`,
+        {},
+      );
+      return result.organizationId;
+    });
     const prefix =
       `/internal/v1/platform/workspaces/${encodeURIComponent(mapping.workspaceId)}` +
       `/organizations/${encodeURIComponent(mapping.legacyOrganizationId)}`;
