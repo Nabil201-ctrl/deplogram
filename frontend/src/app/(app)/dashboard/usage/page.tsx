@@ -31,6 +31,11 @@ const usageDestinations = [
     description: "Inspect API products, credentials and request activity.",
   },
   {
+    href: "/dashboard/infrastructure/instances",
+    title: "Managed instances",
+    description: "Create, inspect, start, stop, restart and delete workspace compute.",
+  },
+  {
     href: "/dashboard/infrastructure/resources",
     title: "Compute resources",
     description: "View instances, clusters and nodes assigned to your workspace.",
