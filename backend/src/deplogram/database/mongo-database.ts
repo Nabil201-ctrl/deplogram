@@ -1590,6 +1590,16 @@ export class MongoDatabase implements Database {
     return row ? { ...row } : undefined;
   }
 
+
+  async getInfrastructureOrganizationMappingByWorkspaceId(workspaceId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    if (this.useMongo()) {
+      const row = await this.collection('infrastructureOrganizationMappings').findOne({ workspaceId });
+      return row ? { legacyOrganizationId: row.legacyOrganizationId, workspaceId: row.workspaceId, mappedAt: row.mappedAt } : undefined;
+    }
+    const row = [...this.infrastructureOrganizationMappings.values()].find((item) => item.workspaceId === workspaceId);
+    return row ? { ...row } : undefined;
+  }
+
   async getConnection(userId: string): Promise<GitConnection> {
     if (this.useMongo()) {
       const doc = await this.collection('gitConnections').findOne({ userId });
