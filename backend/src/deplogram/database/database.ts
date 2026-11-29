@@ -34,6 +34,7 @@ import type {
   GitRepository,
   NewApiKey,
   Project,
+  ProjectDeploymentTarget,
   ProjectEnvVar,
   ProjectSummary,
   RuntimeLogLevel,
@@ -255,6 +256,7 @@ export abstract class Database {
         rootDirectory: string | null;
       };
       env: { key: string; value: string }[];
+      target?: ProjectDeploymentTarget | null;
     },
     id?: string,
   ): Promise<Project>;
