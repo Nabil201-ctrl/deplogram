@@ -203,6 +203,15 @@ CREATE TABLE IF NOT EXISTS git_connections (
   access_token TEXT
 );
 
+CREATE TABLE IF NOT EXISTS nairacloud_connections (
+  user_id TEXT PRIMARY KEY,
+  ciphertext TEXT NOT NULL,
+  iv TEXT NOT NULL,
+  auth_tag TEXT NOT NULL,
+  key_hint TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS git_repositories (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -1150,6 +1159,29 @@ export class PostgresDatabase implements Database {
   }
 
   // ── git ──────────────────────────────────────────────────────────────────────
+
+  async saveNairaCloudConnection(connection: import('./database.js').EncryptedProviderConnection): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO nairacloud_connections (user_id, ciphertext, iv, auth_tag, key_hint, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (user_id) DO UPDATE SET ciphertext=EXCLUDED.ciphertext, iv=EXCLUDED.iv,
+         auth_tag=EXCLUDED.auth_tag, key_hint=EXCLUDED.key_hint, updated_at=EXCLUDED.updated_at`,
+      [connection.userId, connection.ciphertext, connection.iv, connection.authTag, connection.keyHint, connection.updatedAt],
+    );
+  }
+
+  async getNairaCloudConnection(userId: string): Promise<import('./database.js').EncryptedProviderConnection | undefined> {
+    const { rows } = await this.pool.query(
+      'SELECT user_id, ciphertext, iv, auth_tag, key_hint, updated_at FROM nairacloud_connections WHERE user_id = $1 LIMIT 1',
+      [userId],
+    );
+    const row = rows[0];
+    return row ? { userId: row.user_id, ciphertext: row.ciphertext, iv: row.iv, authTag: row.auth_tag, keyHint: row.key_hint, updatedAt: row.updated_at } : undefined;
+  }
+
+  async deleteNairaCloudConnection(userId: string): Promise<void> {
+    await this.pool.query('DELETE FROM nairacloud_connections WHERE user_id = $1', [userId]);
+  }
 
   async getConnection(userId: string): Promise<GitConnection> {
     const { rows } = await this.pool.query('SELECT connected, account FROM git_connections WHERE user_id = $1 LIMIT 1', [userId]);
