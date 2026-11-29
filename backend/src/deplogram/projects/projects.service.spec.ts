@@ -43,7 +43,7 @@ describe('ProjectsService workspace access', () => {
       runtime: 'node',
       config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
       env: [],
-      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'api-prod' },
+      target: { provider: 'nairacloud', resourceId: 'inst_123' },
     });
 
     expect(db.createDeployment).toHaveBeenCalledWith('project_1', expect.objectContaining({
@@ -93,7 +93,7 @@ describe('ProjectsService workspace access', () => {
       runtime: 'node',
       config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
       env: [],
-      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'client-supplied-label' },
+      target: { provider: 'nairacloud', resourceId: 'inst_123' },
     });
 
     expect(db.createProject).toHaveBeenCalledWith('user_a', expect.objectContaining({
