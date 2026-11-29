@@ -191,7 +191,7 @@ export class InfrastructureInstancesController {
       await this.resources.workspaceId(userId),
     );
     const resourceState = await this.resources.markManagedInstanceDeleting(userId, id);
-    return { ...result, resource: resourceState };
+    return { result, resource: resourceState };
   }
 
   private assertManagedInstance(resource: { kind: string; provider: string; legacyResourceId: string | null }): asserts resource is { kind: 'instance'; provider: 'nairacloud'; legacyResourceId: string } {
