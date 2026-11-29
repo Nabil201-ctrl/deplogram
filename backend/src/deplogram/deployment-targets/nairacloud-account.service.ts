@@ -32,6 +32,7 @@ export class NairaCloudAccountService {
       throw new BadRequestException('Enter a valid NairaCloud live API key.');
     }
 
+    const encryptionKey = this.encryptionKey();
     const origin = this.apiOrigin();
     const response = await fetch(new URL('/v1/instances?page=1&limit=1', origin), {
       method: 'GET',
@@ -52,7 +53,7 @@ export class NairaCloudAccountService {
       throw new ServiceUnavailableException('NairaCloud could not verify the account connection right now.');
     }
 
-    const encrypted = this.encrypt(rawKey);
+    const encrypted = this.encrypt(rawKey, encryptionKey);
     await this.db.saveNairaCloudConnection({
       userId,
       ...encrypted,
@@ -98,25 +99,14 @@ export class NairaCloudAccountService {
     return Buffer.from(configured, 'hex');
   }
 
-  private encrypt(plaintext: string) {
+  private encrypt(plaintext: string, key: Buffer) {
     const iv = randomBytes(12);
-    const cipher = createCipheriv(CIPHER, this.encryptionKey(), iv);
+    const cipher = createCipheriv(CIPHER, key, iv);
     const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
     return {
       ciphertext: ciphertext.toString('base64'),
       iv: iv.toString('base64'),
       authTag: cipher.getAuthTag().toString('base64'),
     };
-  }
-
-  // Kept private until an authorized deployment adapter needs the linked key.
-  // Decryption is never exposed through an HTTP response.
-  private decrypt(connection: { ciphertext: string; iv: string; authTag: string }): string {
-    const decipher = createDecipheriv(CIPHER, this.encryptionKey(), Buffer.from(connection.iv, 'base64'));
-    decipher.setAuthTag(Buffer.from(connection.authTag, 'base64'));
-    return Buffer.concat([
-      decipher.update(Buffer.from(connection.ciphertext, 'base64')),
-      decipher.final(),
-    ]).toString('utf8');
   }
 }
