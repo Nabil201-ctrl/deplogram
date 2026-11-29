@@ -28,6 +28,10 @@ import { InstancesService } from '../instances/instances.service';
 import { UsageService } from '../usage/usage.service';
 import { PlatformServiceHmacGuard } from './platform-service-hmac.guard';
 
+export function platformOrganizationIdForWorkspace(workspaceId: string): string {
+  return `dplg_${createHash('sha256').update(workspaceId).digest('hex').slice(0, 40)}`;
+}
+
 class PlatformActionDto {
   @IsString()
   @IsIn(['start', 'stop', 'restart'])
@@ -165,8 +169,7 @@ export class PlatformInternalController {
       throw new BadRequestException('Invalid platform workspace identity.');
     }
     const { userId } = await this.principal();
-    const digest = createHash('sha256').update(workspaceId).digest('hex').slice(0, 40);
-    const organizationId = `dplg_${digest}`;
+    const organizationId = platformOrganizationIdForWorkspace(workspaceId);
     await OrganizationModel.updateOne(
       { _id: organizationId },
       {
@@ -195,7 +198,7 @@ export class PlatformInternalController {
     // both the derived ID and service-principal owner prevents a valid HMAC
     // caller from accidentally (or deliberately) pairing one workspace with
     // another workspace's organization.
-    const expectedOrganizationId = `dplg_${createHash('sha256').update(workspaceId).digest('hex').slice(0, 40)}`;
+    const expectedOrganizationId = platformOrganizationIdForWorkspace(workspaceId);
     if (organizationId !== expectedOrganizationId) {
       throw new NotFoundException('Workspace organization mapping does not match this workspace.');
     }
