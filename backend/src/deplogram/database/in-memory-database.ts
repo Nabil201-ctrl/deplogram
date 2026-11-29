@@ -142,6 +142,7 @@ export class InMemoryDatabase implements Database {
   readonly workspaceOwner = new Map<string, string>();
   /** userId -> GitHub OAuth connection */
   readonly gitConnections = new Map<string, { connected: boolean; account: string | null; accessToken: string | null }>();
+  readonly nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
   readonly projects = new Map<string, ProjectExt>();
   /** projectId -> workspaceId */
   readonly projectWorkspace = new Map<string, string>();
@@ -1040,6 +1041,19 @@ export class InMemoryDatabase implements Database {
   }
 
   // ── git ──────────────────────────────────────────────────────────────────────
+
+  async saveNairaCloudConnection(connection: import('./database.js').EncryptedProviderConnection): Promise<void> {
+    this.nairaCloudConnections.set(connection.userId, { ...connection });
+  }
+
+  async getNairaCloudConnection(userId: string): Promise<import('./database.js').EncryptedProviderConnection | undefined> {
+    const connection = this.nairaCloudConnections.get(userId);
+    return connection ? { ...connection } : undefined;
+  }
+
+  async deleteNairaCloudConnection(userId: string): Promise<void> {
+    this.nairaCloudConnections.delete(userId);
+  }
 
   async getConnection(userId: string): Promise<GitConnection> {
     const connection = this.gitConnections.get(userId);
