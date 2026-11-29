@@ -1,27 +1,57 @@
-import { describe, expect, it } from 'vitest';
-import { signNairaCloudRequest } from './nairacloud-control-plane.client.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ServiceUnavailableException } from '@nestjs/common';
+import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
 
-describe('NairaCloudControlPlaneClient request signing', () => {
-  const request = {
-    serviceId: 'deplogram-platform',
-    secret: 'test-only-secret',
-    timestamp: '1795939200000',
-    nonce: 'nonce-1',
-    method: 'POST',
-    pathAndQuery: '/internal/v1/workspaces/ws_123/instances?limit=10',
-    body: JSON.stringify({ image: 'ubuntu-24.04', planId: 'plan-1' }),
-  };
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
-  it('produces a SHA-256 HMAC signature', () => {
-    const signature = signNairaCloudRequest(request);
-    expect(signature).toMatch(/^[a-f0-9]{64}$/);
+describe('NairaCloudControlPlaneClient partner authentication', () => {
+  it('uses the NairaCloud partner bearer token against the versioned API', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
+    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ items: [] }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.request('GET', '/v1/instances')).resolves.toEqual({ items: [] });
+
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(String(url)).toBe('https://api.nairacloud.test/v1/instances');
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer nc_partner_test-secret');
+    expect(new Headers(init.headers).get('x-nairacloud-signature')).toBeNull();
   });
 
-  it('binds the signature to the method, path, nonce and body', () => {
-    const signature = signNairaCloudRequest(request);
-    expect(signNairaCloudRequest({ ...request, method: 'GET' })).not.toBe(signature);
-    expect(signNairaCloudRequest({ ...request, pathAndQuery: '/internal/v1/other' })).not.toBe(signature);
-    expect(signNairaCloudRequest({ ...request, nonce: 'nonce-2' })).not.toBe(signature);
-    expect(signNairaCloudRequest({ ...request, body: '{}' })).not.toBe(signature);
+  it('rejects missing or non-partner credentials before making a request', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
+    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'not-a-partner-token');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.request('GET', '/v1/instances')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects paths outside the NairaCloud versioned API', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
+    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.request('GET', '/internal/v1/platform/health')).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('does not follow redirects from the provider API', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
+    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
+    const fetchMock = vi.fn().mockRejectedValue(new Error('redirect blocked'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.request('GET', '/v1/instances')).rejects.toThrow('Unable to reach the NairaCloud API.');
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: 'error' });
   });
 });
