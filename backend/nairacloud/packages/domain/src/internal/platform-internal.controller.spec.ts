@@ -1,4 +1,4 @@
-import { platformOrganizationIdForWorkspace } from './platform-internal.controller';
+import { PlatformInternalController, platformOrganizationIdForWorkspace } from './platform-internal.controller';
 
 describe('platformOrganizationIdForWorkspace', () => {
   it('derives a stable NairaCloud organization id from a Deplogram workspace id', () => {
@@ -12,5 +12,16 @@ describe('platformOrganizationIdForWorkspace', () => {
     expect(platformOrganizationIdForWorkspace('workspace-alpha')).not.toBe(
       platformOrganizationIdForWorkspace('workspace-beta'),
     );
+  });
+});
+
+describe('PlatformInternalController health', () => {
+  it('returns a health response behind the platform HMAC guard', () => {
+    const controller = new PlatformInternalController({} as any, {} as any, {} as any);
+    const result = controller.health();
+
+    expect(result.ok).toBe(true);
+    expect(result.service).toBe('nairacloud-platform-control-plane');
+    expect(Number.isNaN(Date.parse(result.checkedAt))).toBe(false);
   });
 });
