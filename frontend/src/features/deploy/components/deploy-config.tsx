@@ -136,7 +136,7 @@ function NameStatus() {
 }
 
 function DeploymentTargetSelector() {
-  const { control, setValue } = useFormContext<NewDeploymentValues>()
+  const { control, register, setValue } = useFormContext<NewDeploymentValues>()
   const selectedId = useWatch({ control, name: "targetInstanceId" })
   const connection = useNairaCloudConnection()
   const instances = useNairaCloudInstances(connection.data?.connected === true)
