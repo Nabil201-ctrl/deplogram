@@ -35,6 +35,7 @@ import { InfrastructureSshKeysController } from './infrastructure/infrastructure
 import { InfrastructureSshKeysService } from './infrastructure/infrastructure-ssh-keys.service.js';
 import { InfrastructureResourcesController } from './infrastructure/infrastructure-resources.controller.js';
 import { InfrastructureResourcesService } from './infrastructure/infrastructure-resources.service.js';
+import { InfrastructureInstancesController } from './infrastructure/infrastructure-instances.controller.js';
 import { InfrastructureControlPlaneController } from './infrastructure/infrastructure-control-plane.controller.js';
 import { NairaCloudControlPlaneClient } from './infrastructure/nairacloud-control-plane.client.js';
 
@@ -68,6 +69,7 @@ import { NairaCloudControlPlaneClient } from './infrastructure/nairacloud-contro
     ApiKeysController,
     InfrastructureSshKeysController,
     InfrastructureResourcesController,
+    InfrastructureInstancesController,
     InfrastructureControlPlaneController,
   ],
   providers: [
