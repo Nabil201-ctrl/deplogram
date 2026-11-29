@@ -77,10 +77,10 @@ export class ProjectsService {
     let deploymentTarget: ProjectDeploymentTarget | null = null;
     if (input.target) {
       if (input.target.provider !== 'nairacloud') {
-        throw new UnprocessableEntityException('External SSH deployment is not enabled yet. Choose a NairaCloud instance for now.');
+        throw new UnprocessableEntityException('External SSH deployment is not enabled yet. Choose a managed compute instance for now.');
       }
       if (typeof input.target.resourceId !== 'string' || input.target.resourceId.length > 128) {
-        throw new UnprocessableEntityException('Choose a valid NairaCloud instance.');
+        throw new UnprocessableEntityException('Choose a valid managed compute instance.');
       }
       const workspace = await this.db.currentWorkspace(userId);
       const targetInstance = await this.db.getInfrastructureResource(workspace.id, input.target.resourceId);
