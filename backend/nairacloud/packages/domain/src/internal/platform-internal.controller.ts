@@ -145,7 +145,7 @@ export class PlatformInternalController {
       context.userId,
       context.partnerId,
       context.scope,
-      { ...dto, authMethod: 'password', rootPassword: password },
+      { ...dto, rootPassword: password },
     );
     return {
       ...result,
