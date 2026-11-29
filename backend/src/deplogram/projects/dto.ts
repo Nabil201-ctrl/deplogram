@@ -55,6 +55,11 @@ export class ProjectDeploymentTargetDto {
   @IsString()
   @IsNotEmpty()
   resourceId: string;
+
+  @ApiPropertyOptional({ example: 'api-prod' })
+  @IsOptional()
+  @IsString()
+  label?: string;
 }
 
 export class CreateProjectDto {
