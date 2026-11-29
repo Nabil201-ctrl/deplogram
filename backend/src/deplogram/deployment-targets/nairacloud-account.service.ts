@@ -12,6 +12,18 @@ import { DatabaseService } from '../database/database.service.js';
 const CIPHER = 'aes-256-gcm';
 const KEY_PREFIX = 'nc_live_';
 
+interface NairaCloudInstanceSummary {
+  id: string;
+  hostname: string;
+  status: string;
+  ip: string | null;
+  sshPort: number | null;
+  image: string | null;
+  plan: { id: string; name: string; cpu: number | null; ramMb: number | null; storageGb: number | null; priceNgn: number | null } | null;
+  region: string | null;
+  createdAt: string | null;
+}
+
 @Injectable()
 export class NairaCloudAccountService {
   private readonly logger = new Logger(NairaCloudAccountService.name);
@@ -64,14 +76,14 @@ export class NairaCloudAccountService {
     return this.status(userId);
   }
 
-  async listInstances(userId: string) {
+  async listInstances(userId: string): Promise<{ items: NairaCloudInstanceSummary[] }> {
     const connection = await this.db.getNairaCloudConnection(userId);
     if (!connection) throw new BadRequestException('Connect your NairaCloud account first.');
     const payload = await this.authenticatedGet(connection, '/v1/instances?page=1&limit=100');
     const data = this.responseData(payload);
     const items = Array.isArray(data) ? data : Array.isArray((data as any)?.items) ? (data as any).items : [];
     return {
-      items: items.map((item: any) => ({
+      items: items.map((item: any): NairaCloudInstanceSummary => ({
         id: String(item.id ?? ''),
         hostname: String(item.hostname ?? ''),
         status: String(item.status ?? 'UNKNOWN'),
@@ -88,7 +100,7 @@ export class NairaCloudAccountService {
         } : null,
         region: typeof item.node?.region === 'string' ? item.node.region : null,
         createdAt: typeof item.createdAt === 'string' ? item.createdAt : null,
-      })).filter((item: any) => item.id),
+      })).filter((item: NairaCloudInstanceSummary) => item.id),
     };
   }
 
