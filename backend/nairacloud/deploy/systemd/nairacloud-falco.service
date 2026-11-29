@@ -1,0 +1,32 @@
+[Unit]
+Description=Falco Container Security Monitor (NairaCloud Host IDS)
+Documentation=https://falco.org/docs/
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/falco \
+    -c /opt/nairacloud/falco/falco.yaml \
+    -o engine.kind=modern_ebpf \
+    --pidfile=/run/falco/falco.pid
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+LimitNOFILE=1048576
+LimitMEMLOCK=infinity
+UMask=0077
+
+EnvironmentFile=-/var/lib/nairacloud/watchdog.env
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/run/falco /var/log/falco /opt/nairacloud/falco /var/lib/nairacloud
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RESOURCE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE CAP_NET_ADMIN CAP_IPC_LOCK CAP_IPC_OWNER
+
+[Install]
+WantedBy=multi-user.target
