@@ -71,7 +71,7 @@ export function InfrastructureResourcesList() {
             <article key={resource.id} className="surface-raised grid gap-3 rounded-xl border border-border/60 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Icon name={resource.kind === "node" ? "server" : resource.kind === "cluster" ? "boxes" : "container"} className="text-muted-foreground" />
+                  <Icon name={resource.kind === "node" ? "server" : resource.kind === "cluster" ? "layers" : "container"} className="text-muted-foreground" />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{resource.name}</p>
                     <p className="text-xs capitalize text-muted-foreground">{resource.kind} · {resource.provider}{resource.region ? ` · ${resource.region}` : ""}</p>
