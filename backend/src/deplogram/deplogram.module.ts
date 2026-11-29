@@ -12,6 +12,7 @@ import { DatabaseService } from './database/database.service.js';
 import { DeploymentController } from './deployments/deployments.controller.js';
 import { DeploymentService } from './deployments/deployments.service.js';
 import { GitModule } from './git/git.module.js';
+import { DeploymentTargetsModule } from './deployment-targets/deployment-targets.module.js';
 import { ProjectsController } from './projects/projects.controller.js';
 import { ProjectsService } from './projects/projects.service.js';
 import { TrafficController } from './traffic/traffic.controller.js';
@@ -40,7 +41,7 @@ import { ApiKeysController } from './apis/apis.controller.js';
  */
 @Global()
 @Module({
-  imports: [ActivityModule, GitModule],
+  imports: [ActivityModule, GitModule, DeploymentTargetsModule],
   controllers: [
     AuthController,
     AccountController,
