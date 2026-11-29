@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   Body,
@@ -51,7 +51,7 @@ class PlatformPaginationDto {
 @Public()
 @SkipCsrf()
 @UseGuards(PlatformServiceHmacGuard)
-@Controller('internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId')
+@Controller('internal/v1/platform')
 export class PlatformInternalController {
   constructor(
     private readonly config: ConfigService,
@@ -59,7 +59,7 @@ export class PlatformInternalController {
     private readonly usage: UsageService,
   ) {}
 
-  @Get('instances')
+  @Get('workspaces/:workspaceId/organizations/:organizationId/instances')
   async list(
     @Param('workspaceId') workspaceId: string,
     @Param('organizationId') organizationId: string,
@@ -74,7 +74,7 @@ export class PlatformInternalController {
     );
   }
 
-  @Get('instances/:id')
+  @Get('workspaces/:workspaceId/organizations/:organizationId/instances/:id')
   async get(
     @Param('workspaceId') workspaceId: string,
     @Param('organizationId') organizationId: string,
@@ -84,7 +84,7 @@ export class PlatformInternalController {
     return this.instances.getForPlatform(context.userId, context.scope, id);
   }
 
-  @Post('instances')
+  @Post('workspaces/:workspaceId/organizations/:organizationId/instances')
   async create(
     @Param('workspaceId') workspaceId: string,
     @Param('organizationId') organizationId: string,
@@ -108,7 +108,7 @@ export class PlatformInternalController {
     };
   }
 
-  @Post('instances/:id/actions')
+  @Post('workspaces/:workspaceId/organizations/:organizationId/instances/:id/actions')
   async action(
     @Param('workspaceId') workspaceId: string,
     @Param('organizationId') organizationId: string,
@@ -120,7 +120,7 @@ export class PlatformInternalController {
     return this.instances.actionForPlatform(context.userId, context.scope, id, action);
   }
 
-  @Delete('instances/:id')
+  @Delete('workspaces/:workspaceId/organizations/:organizationId/instances/:id')
   @HttpCode(202)
   async remove(
     @Param('workspaceId') workspaceId: string,
@@ -131,7 +131,7 @@ export class PlatformInternalController {
     return this.instances.removeForPlatform(context.userId, context.scope, id);
   }
 
-  @Get('usage')
+  @Get('workspaces/:workspaceId/organizations/:organizationId/usage')
   async reconcileUsage(
     @Param('workspaceId') workspaceId: string,
     @Param('organizationId') organizationId: string,
@@ -144,10 +144,48 @@ export class PlatformInternalController {
     });
   }
 
+
+  @Post('workspaces/:workspaceId/organization')
+  async ensureWorkspaceOrganization(@Param('workspaceId') workspaceId: string) {
+    if (!workspaceId || workspaceId.length > 128) {
+      throw new BadRequestException('Invalid platform workspace identity.');
+    }
+    const { userId } = await this.principal();
+    const digest = createHash('sha256').update(workspaceId).digest('hex').slice(0, 40);
+    const organizationId = `dplg_${digest}`;
+    await OrganizationModel.updateOne(
+      { _id: organizationId },
+      {
+        $setOnInsert: {
+          name: 'Deplogram Workspace',
+          ownerId: userId,
+        },
+      },
+      { upsert: true },
+    );
+    const organization = await OrganizationModel.findOne({ _id: organizationId })
+      .select('ownerId')
+      .lean() as { ownerId?: string } | null;
+    if (!organization || organization.ownerId !== userId) {
+      throw new ServiceUnavailableException('Workspace organization ownership could not be verified.');
+    }
+    return { workspaceId, organizationId };
+  }
+
   private async context(workspaceId: string, organizationId: string) {
+    const principal = await this.principal();
     if (!workspaceId || !organizationId || workspaceId.length > 128 || organizationId.length > 128) {
       throw new BadRequestException('Invalid platform workspace context.');
     }
+    const organization = await OrganizationModel.findOne({ _id: organizationId }).select('_id').lean();
+    if (!organization) throw new NotFoundException('Mapped NairaCloud organization does not exist.');
+    return {
+      ...principal,
+      scope: { workspaceId, organizationId },
+    };
+  }
+
+  private async principal() {
     const userId = this.config.get<string>('DEPLOGRAM_PLATFORM_USER_ID');
     const partnerId = this.config.get<string>('DEPLOGRAM_PARTNER_PROGRAM_ID');
     const email = this.config.get<string>('DEPLOGRAM_PLATFORM_EMAIL');
@@ -191,13 +229,6 @@ export class PlatformInternalController {
       throw new ServiceUnavailableException('Deplogram platform billing principal is unavailable or inactive.');
     }
 
-    const organization = await OrganizationModel.findOne({ _id: organizationId }).select('_id').lean();
-    if (!organization) throw new NotFoundException('Mapped NairaCloud organization does not exist.');
-
-    return {
-      userId,
-      partnerId,
-      scope: { workspaceId, organizationId },
-    };
+    return { userId, partnerId };
   }
 }
