@@ -1,7 +1,6 @@
-import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
-import { NairaCloudAccountService } from '../deployment-targets/nairacloud-account.service.js';
 import {
   Deployment,
   DeploymentState,
@@ -20,10 +19,7 @@ const METRICS_RANGES: readonly MetricsRange[] = ['1h', '24h', '7d'];
 
 @Injectable()
 export class ProjectsService {
-  constructor(
-    private readonly db: DatabaseService,
-    @Optional() private readonly nairaCloudAccounts?: NairaCloudAccountService,
-  ) {}
+  constructor(private readonly db: DatabaseService) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
 
@@ -86,18 +82,15 @@ export class ProjectsService {
       if (typeof input.target.resourceId !== 'string' || input.target.resourceId.length > 128) {
         throw new UnprocessableEntityException('Choose a valid NairaCloud instance.');
       }
-      if (!this.nairaCloudAccounts) {
-        throw new ServiceUnavailableException('NairaCloud target validation is unavailable.');
-      }
-      const instances = await this.nairaCloudAccounts.listInstances(userId);
-      const targetInstance = instances.items.find((instance) => instance.id === input.target?.resourceId);
-      if (!targetInstance || targetInstance.status !== 'RUNNING') {
-        throw new UnprocessableEntityException('Choose a running instance owned by your linked NairaCloud account.');
+      const workspace = await this.db.currentWorkspace(userId);
+      const targetInstance = await this.db.getInfrastructureResource(workspace.id, input.target.resourceId);
+      if (!targetInstance || targetInstance.kind !== 'instance' || targetInstance.status !== 'running') {
+        throw new UnprocessableEntityException('Choose a running compute instance in the current workspace.');
       }
       deploymentTarget = {
         provider: 'nairacloud',
         resourceId: targetInstance.id,
-        label: targetInstance.hostname || targetInstance.id,
+        label: targetInstance.name,
       };
     }
 
