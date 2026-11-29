@@ -30,13 +30,6 @@ export class InfrastructureTenantMigrationService {
     if (!user) throw new NotFoundException('Deplogram user not found.');
 
     const workspace = await this.db.currentWorkspace(deplogramUserId);
-    if (legacyOrganizationId) {
-      const organizationMapping = await this.db.getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId);
-      if (organizationMapping && organizationMapping.workspaceId !== workspace.id) {
-        throw new ConflictException('Legacy infrastructure organization is already assigned to another Deplogram workspace.');
-      }
-    }
-
     const existing = await this.db.getInfrastructureTenantMapping(legacyUserId);
     if (existing) {
       if (
@@ -47,6 +40,31 @@ export class InfrastructureTenantMigrationService {
         throw new ConflictException('Legacy infrastructure identity is already assigned to another Deplogram tenant.');
       }
       return existing;
+    }
+
+    if (legacyOrganizationId) {
+      const [organizationMapping, legacyUserMapping] = await Promise.all([
+        this.db.getInfrastructureOrganizationMapping(legacyOrganizationId),
+        this.db.getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId),
+      ]);
+      if (
+        (organizationMapping && organizationMapping.workspaceId !== workspace.id) ||
+        (legacyUserMapping && legacyUserMapping.workspaceId !== workspace.id)
+      ) {
+        throw new ConflictException('Legacy infrastructure organization is already assigned to another Deplogram workspace.');
+      }
+      try {
+        await this.db.createInfrastructureOrganizationMapping({
+          legacyOrganizationId,
+          workspaceId: workspace.id,
+          mappedAt: organizationMapping?.mappedAt ?? new Date().toISOString(),
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('already mapped')) {
+          throw new ConflictException('Legacy infrastructure organization is already assigned to another Deplogram workspace.');
+        }
+        throw error;
+      }
     }
 
     const mapping: InfrastructureTenantMapping = {
