@@ -308,6 +308,9 @@ const instanceSchema = new Schema(
     userId: { type: String },
     organizationId: { type: String },
     partnerId: { type: String }, // partner program that this instance was provisioned for
+    /** Immutable Deplogram tenant attribution; set only by the signed platform API. */
+    platformWorkspaceId: { type: String, index: true },
+    platformLegacyOrganizationId: { type: String, index: true },
     nodeId: { type: String },
     planId: { type: String },
     deploymentId: { type: String }, // partner's deployment reference this instance serves
@@ -422,6 +425,7 @@ const instanceSchema = new Schema(
   },
   baseOpts,
 );
+instanceSchema.index({ platformWorkspaceId: 1, platformLegacyOrganizationId: 1, createdAt: -1 });
 
 /**
  * A hosting platform partnership: an external platform company that hosts its
@@ -458,6 +462,8 @@ const partnerUsageSchema = new Schema(
   {
     _id: stringId,
     partnerId: { type: String, required: true, index: true },
+    /** Workspace attribution for the Deplogram platform partner billing principal. */
+    workspaceId: { type: String, index: true },
     instanceId: { type: String },
     period: { type: String }, // daily | monthly
     periodStart: { type: Date },
@@ -474,6 +480,7 @@ const partnerUsageSchema = new Schema(
   },
   baseOpts,
 );
+partnerUsageSchema.index({ partnerId: 1, workspaceId: 1, period: 1, periodStart: 1 }, { unique: true, sparse: true });
 
 /**
  * Build / deployment logs stored for partners (hosts compute + build-logs
