@@ -82,7 +82,7 @@ Deplogram is a separate NestJS modular backend with its own session/authenticati
 
 ## Current known blockers
 
-- The existing PR branch still contains a customer API-key linking implementation. This is transitional and contradicts the target product architecture; it must be replaced, not presented as the final integration.
+- The customer-facing NairaCloud API-key linking implementation has been removed from the Deplogram API and UI. Legacy credential persistence methods remain unused pending a reviewed data-retention decision.
 - The current Deplogram deployment lifecycle includes simulated execution. Real builds and deployments are not yet implemented.
 - NairaCloud's existing data model is user-centric and uses its own auth/tenant concepts. A safe workspace mapping is required before importing resources.
 - NairaCloud's instance and cluster services depend on shared packages (common, mongoose, provider adapters, Redis, BullMQ, billing, notifications, security, and DNS). Copying isolated service files would not constitute a working backend merge.
