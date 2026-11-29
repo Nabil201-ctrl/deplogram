@@ -107,7 +107,7 @@ export class ProjectsController {
     const userId = requireUser(req).id;
     const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
-    return this.projects.updateProject(id, body);
+    return this.projects.updateProject(id, userId, body);
   }
 
   @Delete(':id')
@@ -121,7 +121,7 @@ export class ProjectsController {
     const userId = requireUser(req).id;
     const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
-    await this.projects.deleteProject(id);
+    await this.projects.deleteProject(id, userId);
   }
 
   @Get(':id/env')
@@ -135,7 +135,7 @@ export class ProjectsController {
     const userId = requireUser(req).id;
     const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
-    return this.projects.getEnvVars(id);
+    return this.projects.getEnvVars(id, userId);
   }
 
   @Put(':id/env')
@@ -150,7 +150,7 @@ export class ProjectsController {
     const userId = requireUser(req).id;
     const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
-    return this.projects.saveEnvVars(id, body);
+    return this.projects.saveEnvVars(id, userId, body);
   }
 
   @Get(':id/logs')
@@ -165,7 +165,7 @@ export class ProjectsController {
     const userId = requireUser(req).id;
     const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
-    return this.projects.getRuntimeLogs(id, Number(after ?? 0));
+    return this.projects.getRuntimeLogs(id, userId, Number(after ?? 0));
   }
 
   @Get(':id/metrics')
@@ -180,6 +180,6 @@ export class ProjectsController {
     const userId = requireUser(req).id;
     const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
-    return this.projects.getMetrics(id, range);
+    return this.projects.getMetrics(id, userId, range);
   }
 }
