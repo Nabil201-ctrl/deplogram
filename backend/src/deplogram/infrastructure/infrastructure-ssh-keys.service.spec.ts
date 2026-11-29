@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -37,6 +37,15 @@ describe('InfrastructureSshKeysService', () => {
   it('does not expose keys across workspaces', async () => {
     await service.create(firstUserId, { name: 'Laptop', publicKey: makePublicKey() });
     expect(await service.list(secondUserId)).toEqual([]);
+  });
+
+  it('deletes a key only from its owning workspace', async () => {
+    const created = await service.create(firstUserId, { name: 'Laptop', publicKey: makePublicKey() });
+    await expect(service.remove(secondUserId, created.id)).rejects.toBeInstanceOf(NotFoundException);
+    expect((await service.list(firstUserId)).map((key) => key.id)).toContain(created.id);
+    await service.remove(firstUserId, created.id);
+    expect((await service.list(firstUserId)).map((key) => key.id)).not.toContain(created.id);
+    await expect(service.remove(firstUserId, created.id)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('rejects malformed and private keys', async () => {
