@@ -1,14 +1,14 @@
 /**
- * Persistence abstraction for the NairaCloud backend.
- *
- * The default engine (`InMemoryDatabase`) keeps everything in Maps and is used
- * when no `DATABASE_URL` is provided. When `DATABASE_URL` is set (Postgres,
- * Supabase, Neon, …), `PostgresDatabase` takes over so data and sessions survive
- * deploys and cold starts.
- *
- * Every method is scoped to an authenticated user / workspace — there is no
- * shared singleton current user. The HTTP layer resolves the requesting user
- * from the session cookie on every request and passes it down.
+ * Persistence abstraction for the Deplogram backend.
+ *  *
+ *  * The default engine (`InMemoryDatabase`) keeps everything in Maps and is used
+ *  * when no `DATABASE_URL` is provided. When `DATABASE_URL` is set (Postgres,
+ *  * Supabase, Neon, …), `PostgresDatabase` takes over so data and sessions survive
+ *  * deploys and cold starts.
+ *  *
+ *  * Every method is scoped to an authenticated user / workspace — there is no
+ *  * shared singleton current user. The HTTP layer resolves the requesting user
+ *  * from the session cookie on every request and passes it down.
  */
 import type {
   AccountPreferences,
