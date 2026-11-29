@@ -98,6 +98,7 @@ export class InfrastructureInstancesController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   async list(@Req() request: Request, @Query() query: InstanceListQuery) {
     const userId = requireUser(request).id;
+    const workspaceId = await this.resources.workspaceId(userId);
     const resources = (await this.resources.list(userId, 'instance')).filter((resource) => resource.provider === 'nairacloud' && resource.legacyResourceId);
     const start = (Math.max(1, Number(query.page) || 1) - 1) * (Number(query.limit) || 20);
     const page = resources.slice(start, start + (Number(query.limit) || 20));
@@ -105,6 +106,8 @@ export class InfrastructureInstancesController {
       if (!resource.legacyResourceId) return null;
       return this.controlPlane.request<UpstreamInstance>(
         'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
+        undefined,
+        workspaceId,
       );
     }));
     return {
@@ -119,10 +122,13 @@ export class InfrastructureInstancesController {
   @ApiParam({ name: 'id', description: 'Deplogram infrastructure resource identifier' })
   @ApiResponse({ status: 404, description: 'Instance not found in the current workspace' })
   async get(@Req() request: Request, @Param('id') id: string) {
-    const resource = await this.resources.get(requireUser(request).id, id);
+    const userId = requireUser(request).id;
+    const resource = await this.resources.get(userId, id);
     this.assertManagedInstance(resource);
     return this.controlPlane.request(
       'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
+      undefined,
+      await this.resources.workspaceId(userId),
     );
   }
 
@@ -131,12 +137,13 @@ export class InfrastructureInstancesController {
   @ApiOperation({ summary: 'Provision an instance under the platform partner billing principal' })
   async create(@Req() request: Request, @Body() body: CreateManagedInstanceDto) {
     const userId = requireUser(request).id;
+    const workspaceId = await this.resources.workspaceId(userId);
     const generatedPassword = body.rootPassword ? null : `${randomBytes(24).toString('base64url')}Aa1!`;
     const response = await this.controlPlane.request<UpstreamCreateResult>('POST', '/v1/instances', {
       ...body,
       authMethod: 'password',
       rootPassword: body.rootPassword ?? generatedPassword,
-    });
+    }, workspaceId);
     const instance = response?.instance;
     const upstreamId = instance?.id ?? instance?._id;
     if (!upstreamId) {
@@ -162,20 +169,27 @@ export class InfrastructureInstancesController {
   @HttpCode(202)
   @ApiOperation({ summary: 'Start, stop, or restart a workspace-owned managed instance' })
   async action(@Req() request: Request, @Param('id') id: string, @Body() body: InstanceActionDto) {
-    const resource = await this.resources.get(requireUser(request).id, id);
+    const userId = requireUser(request).id;
+    const resource = await this.resources.get(userId, id);
     this.assertManagedInstance(resource);
     const path = `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}/${body.action}`;
-    return this.controlPlane.request('POST', path);
+    return this.controlPlane.request('POST', path, undefined, await this.resources.workspaceId(userId));
   }
 
   @Delete(':id')
   @HttpCode(202)
   @ApiOperation({ summary: 'Delete a workspace-owned managed instance' })
   async remove(@Req() request: Request, @Param('id') id: string) {
-    const resource = await this.resources.get(requireUser(request).id, id);
+    const userId = requireUser(request).id;
+    const resource = await this.resources.get(userId, id);
     this.assertManagedInstance(resource);
-    const result = await this.controlPlane.request('DELETE', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`);
-    await this.resources.removeManagedInstance(requireUser(request).id, id);
+    const result = await this.controlPlane.request(
+      'DELETE',
+      `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
+      undefined,
+      await this.resources.workspaceId(userId),
+    );
+    await this.resources.removeManagedInstance(userId, id);
     return result;
   }
 
