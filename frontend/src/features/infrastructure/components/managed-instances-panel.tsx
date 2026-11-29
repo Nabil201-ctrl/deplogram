@@ -34,6 +34,12 @@ const instanceSchema = z.object({
     storageGb: z.number().optional(),
     priceNgn: z.number().optional(),
   }).passthrough().nullable().optional(),
+  usage: z.object({
+    cpu: z.number().optional(),
+    ram: z.number().optional(),
+    disk: z.number().optional(),
+    bandwidth: z.number().optional(),
+  }).passthrough().optional(),
 }).passthrough()
 const listSchema = z.object({
   items: z.array(instanceSchema),
@@ -216,6 +222,7 @@ export function ManagedInstancesPanel() {
         </div>
 
         {usage && (
+          <>
           <div className="grid grid-cols-2 gap-3 rounded-xl border border-border/60 p-4 sm:grid-cols-4">
             <div><p className="text-xs text-muted-foreground">Instances</p><p className="mt-1 text-lg font-semibold">{usage.totals.instances}</p></div>
             <div><p className="text-xs text-muted-foreground">Running</p><p className="mt-1 text-lg font-semibold">{usage.totals.running}</p></div>
@@ -236,6 +243,7 @@ export function ManagedInstancesPanel() {
               ))}
             </div>
           )}
+          </>
         )}
 
         <form onSubmit={create} className="surface-raised grid gap-3 rounded-xl border border-border/60 p-4 sm:grid-cols-2">
