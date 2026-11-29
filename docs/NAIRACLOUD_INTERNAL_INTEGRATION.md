@@ -97,8 +97,9 @@ NairaCloud:
     DEPLOGRAM_PLATFORM_USER_ID=deplogram-platform-user
     DEPLOGRAM_PARTNER_PROGRAM_ID=deplogram-platform
     DEPLOGRAM_PLATFORM_EMAIL=platform@deplogram.internal
+    DEPLOGRAM_PLATFORM_PROVISIONING_ENABLED=false
 
-The NairaCloud API must have Redis, MongoDB, and its existing provisioning worker/node-agent infrastructure available. Keep the service secret out of frontend variables, logs, and repository commits.
+The NairaCloud API must have Redis, MongoDB, and its existing provisioning worker/node-agent infrastructure available. Keep DEPLOGRAM_PLATFORM_PROVISIONING_ENABLED=false until the wholesale billing and customer chargeback path is approved; enable it explicitly only after a non-production provisioning test. Keep the service secret out of frontend variables, logs, and repository commits.
 
 ## Remaining rollout checks
 
