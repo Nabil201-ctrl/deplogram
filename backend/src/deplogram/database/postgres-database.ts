@@ -245,6 +245,8 @@ CREATE TABLE IF NOT EXISTS infrastructure_tenant_mappings (
 );
 CREATE INDEX IF NOT EXISTS infrastructure_tenant_mappings_workspace_idx
   ON infrastructure_tenant_mappings(workspace_id);
+CREATE UNIQUE INDEX IF NOT EXISTS infrastructure_tenant_mappings_legacy_org_unique
+  ON infrastructure_tenant_mappings(legacy_organization_id) WHERE legacy_organization_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS git_repositories (
   id TEXT PRIMARY KEY,
@@ -1281,7 +1283,7 @@ export class PostgresDatabase implements Database {
   async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
     await this.pool.query(
       `INSERT INTO infrastructure_tenant_mappings (legacy_user_id, legacy_organization_id, deplogram_user_id, workspace_id, mapped_at)
-       VALUES ($1, $2, $3, $4, $5) ON CONFLICT (legacy_user_id) DO NOTHING`,
+       VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
       [mapping.legacyUserId, mapping.legacyOrganizationId, mapping.deplogramUserId, mapping.workspaceId, mapping.mappedAt],
     );
     const existing = await this.getInfrastructureTenantMapping(mapping.legacyUserId);
@@ -1295,6 +1297,21 @@ export class PostgresDatabase implements Database {
     const { rows } = await this.pool.query(
       'SELECT legacy_user_id, legacy_organization_id, deplogram_user_id, workspace_id, mapped_at FROM infrastructure_tenant_mappings WHERE legacy_user_id = $1 LIMIT 1',
       [legacyUserId],
+    );
+    const row = rows[0];
+    return row ? {
+      legacyUserId: row.legacy_user_id,
+      legacyOrganizationId: row.legacy_organization_id,
+      deplogramUserId: row.deplogram_user_id,
+      workspaceId: row.workspace_id,
+      mappedAt: row.mapped_at,
+    } : undefined;
+  }
+
+  async getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    const { rows } = await this.pool.query(
+      'SELECT legacy_user_id, legacy_organization_id, deplogram_user_id, workspace_id, mapped_at FROM infrastructure_tenant_mappings WHERE legacy_organization_id = $1 LIMIT 1',
+      [legacyOrganizationId],
     );
     const row = rows[0];
     return row ? {
