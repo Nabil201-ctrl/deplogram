@@ -74,7 +74,7 @@ function BranchTile({ branches, loading }: { branches?: Branch[]; loading: boole
 // ── Runtime segment ────────────────────────────────────────────────────────────────
 
 function RuntimeSegment({ detected }: { detected?: string | null }) {
-  const { control, setValue } = useFormContext<NewDeploymentValues>()
+  const { control, register, setValue } = useFormContext<NewDeploymentValues>()
   const runtime = useWatch({ control, name: "runtime" })
   const { errors } = useFormState({ control, name: "runtime" })
   return (
@@ -148,7 +148,8 @@ function DeploymentTargetSelector() {
       return
     }
     if (selectedId && running.some((instance) => instance.id === selectedId)) return
-    setValue("targetInstanceId", running[0].id, { shouldDirty: true, shouldValidate: true })
+    const firstRunning = running[0]
+    if (firstRunning) setValue("targetInstanceId", firstRunning.id, { shouldDirty: true, shouldValidate: true })
   }, [selectedId, running, setValue])
 
   return (
@@ -178,7 +179,7 @@ function DeploymentTargetSelector() {
           <label className="grid gap-1.5 text-xs text-muted-foreground">
             Deploy to
             <select
-              value={selectedId || running[0].id}
+              value={selectedId || running[0]?.id || ""}
               onChange={(event) => setValue("targetInstanceId", event.target.value, { shouldDirty: true, shouldValidate: true })}
               className="h-10 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
             >
