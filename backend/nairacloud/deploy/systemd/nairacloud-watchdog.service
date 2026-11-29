@@ -1,0 +1,24 @@
+[Unit]
+Description=NairaCloud Host Watchdog — auto-stops Incus containers on CRITICAL Falco events
+After=falco.service
+Requires=falco.service
+
+[Service]
+Type=simple
+ExecStart=/opt/nairacloud/falco/nairacloud-host-watchdog.sh
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+Environment=NAIRACLOUD_API_URL=https://api.nairacloud.xyz
+EnvironmentFile=-/var/lib/nairacloud/watchdog.env
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/nairacloud /run/nairacloud /var/log/falco
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+
+[Install]
+WantedBy=multi-user.target
