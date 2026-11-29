@@ -57,6 +57,41 @@ describe('InfrastructureTenantMigrationService', () => {
     })).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('allows multiple legacy users from one organization in the same workspace', async () => {
+    const first = await service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-42',
+      legacyOrganizationId: 'legacy-org-9',
+      deplogramUserId: userId,
+    });
+    const second = await service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-43',
+      legacyOrganizationId: 'legacy-org-9',
+      deplogramUserId: userId,
+    });
+
+    expect(second.workspaceId).toBe(first.workspaceId);
+    expect(await db.getInfrastructureTenantMappingByLegacyOrganizationId('legacy-org-9')).toEqual(first);
+  });
+
+  it('rejects mapping one legacy organization into different Deplogram workspaces', async () => {
+    await service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-42',
+      legacyOrganizationId: 'legacy-org-9',
+      deplogramUserId: userId,
+    });
+    const other = await db.signUp({
+      name: 'Other Owner',
+      email: 'other-owner@example.test',
+      password: 'test-password-123',
+    });
+
+    await expect(service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-43',
+      legacyOrganizationId: 'legacy-org-9',
+      deplogramUserId: other.viewer.id,
+    })).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('does not create a mapping for a missing Deplogram user', async () => {
     await expect(service.mapLegacyIdentity({
       legacyUserId: 'legacy-user-missing',
