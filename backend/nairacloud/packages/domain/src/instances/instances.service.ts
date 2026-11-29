@@ -404,7 +404,7 @@ export class InstancesService {
       const effectivePrice = rateCardPrice ?? plan.priceNgn * (1 - pp.wholesaleDiscount);
       const instance = await InstanceModel.create({
         userId,
-        organizationId: orgId,
+        organizationId: platformScope?.organizationId ?? orgId,
         partnerId: orgId,
         ...(platformScope ? {
           platformWorkspaceId: platformScope.workspaceId,
