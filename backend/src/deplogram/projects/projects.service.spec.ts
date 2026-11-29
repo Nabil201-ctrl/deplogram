@@ -119,7 +119,7 @@ describe('ProjectsService workspace access', () => {
       runtime: 'node',
       config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
       env: [],
-      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'api-prod' },
+      target: { provider: 'nairacloud', resourceId: 'inst_123' },
     })).rejects.toBeInstanceOf(UnprocessableEntityException);
     expect(db.createProject).not.toHaveBeenCalled();
   });
