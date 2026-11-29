@@ -1278,7 +1278,7 @@ export class PostgresDatabase implements Database {
     return rows.map((row) => this.mapInfrastructureResource(row));
   }
 
-  async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+  async deleteInfrastructureResource(workspaceId: string, id: string): Promise<boolean> {
     const result = await this.pool.query('DELETE FROM infrastructure_resources WHERE workspace_id = $1 AND id = $2', [workspaceId, id]);
     return (result.rowCount ?? 0) === 1;
   }
