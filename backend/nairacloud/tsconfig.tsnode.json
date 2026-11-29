@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "ES2022",
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "baseUrl": "./",
+    "paths": {
+      "@nairacloud/common": ["packages/common/src"],
+      "@nairacloud/common/*": ["packages/common/src/*"],
+      "@nairacloud/mongoose": ["packages/mongoose/src"],
+      "@nairacloud/mongoose/*": ["packages/mongoose/src/*"],
+      "@nairacloud/provider-adapter": ["packages/provider-adapter/src"],
+      "@nairacloud/provider-adapter/*": ["packages/provider-adapter/src/*"],
+      "@nairacloud/domain": ["packages/domain/src"],
+      "@nairacloud/domain/*": ["packages/domain/src/*"],
+      "@nairacloud/instance-platform": ["packages/instance-platform/src"],
+      "@nairacloud/instance-platform/*": ["packages/instance-platform/src/*"],
+      "@nairacloud/api-client": ["packages/api-client/src"],
+      "@nairacloud/api-client/*": ["packages/api-client/src/*"],
+      "@nairacloud/ui": ["packages/ui/src"],
+      "@nairacloud/ui/*": ["packages/ui/src/*"]
+    }
+  }
+}
