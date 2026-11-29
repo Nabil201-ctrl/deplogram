@@ -1,32 +1,79 @@
-# Unified Platform: Deplogram + NairaCloud
+# Deplogram Unified Platform
 
-## Purpose
+## Product decision
 
-Deplogram is the product interface and deployment experience. NairaCloud is the infrastructure and compute control plane. This integration brings them together in the existing Deplogram repository; it does not create a third application or replace either codebase wholesale.
+Deplogram and NairaCloud are being merged into **one product, one application, one user experience, and one platform backend**.
 
-The platform must support two deployment targets:
+NairaCloud is not an external provider that customers must connect to. It is the infrastructure and compute system being integrated into Deplogram. Do not build an API-key linking flow, a second customer identity, or a separate NairaCloud dashboard as the customer-facing integration.
 
-1. **External server (SSH):** a customer connects a Linux server they own or administer and deploys workloads there.
-2. **Managed NairaCloud compute:** a customer asks the platform to provision and operate compute on NairaCloud infrastructure, then deploys their application onto it.
+The repositories may remain separate during development, but the shipped product must not expose them as separate platforms.
 
-These are two targets behind one deployment workflow, not two unrelated products.
+## Non-negotiable user experience
 
-## Implementation progress
+A customer must be able to perform the complete workflow from Deplogram:
 
-The integration branch now contains a working customer-account and managed-compute setup slice:
+1. Create one Deplogram account and sign in once.
+2. Create or select a project and connect a GitHub repository.
+3. Create/manage clusters and compute instances from the same dashboard.
+4. Configure instance resources, operating system, SSH keys, networking, and access.
+5. Choose a deployment destination: managed Deplogram compute or an external Linux server over SSH.
+6. Configure build/runtime commands and environment variables, then deploy.
+7. Monitor build output, deployment events, application logs, resource metrics, and instance health.
+8. Manage instance lifecycle, backups, billing, invoices, and account settings without leaving the platform.
 
-- Authenticated `GET /v1/deployment-targets/providers` reports provider readiness. The NairaCloud readiness probe calls only the configured API origin's `/health` endpoint, rejects insecure remote URLs, uses a bounded timeout, and never accepts a caller-supplied URL.
-- Project reads and project-scoped mutations verify ownership against the authenticated user's current workspace. Deployment detail, logs, redeploy, and rollback also verify ownership through the parent project.
-- GitHub repository ownership is checked before project creation, branch listing, and runtime detection. The selected branch must exist; the initial deployment record uses the actual branch-head SHA and commit message rather than generated placeholder metadata.
-- Customers can link their own NairaCloud account through `GET/POST/DELETE /v1/deployment-targets/nairacloud`. The API key is verified against NairaCloud, encrypted at rest with AES-256-GCM, never returned to the browser, and removed when the Deplogram account is deleted. Postgres, MongoDB, and in-memory persistence are implemented.
-- The backend can list the linked customer's NairaCloud plans, SSH keys, and instances. Responses are narrowed to fields needed by Deplogram.
-- Customers can create a pending NairaCloud instance using the NairaCloud `payWith: 'checkout'` path. Payment is a separate customer action; Deplogram only accepts HTTPS checkout URLs on Paystack domains. NairaCloud remains authoritative for payment verification, instance ownership, billing, and provisioning status.
-- Project records now persist a selected deployment target. Before accepting a NairaCloud target, the backend verifies that the instance belongs to the linked customer account and is in the `RUNNING` state. The new-project UI offers the customer's running instances; external SSH is visibly unavailable until its secure runner is implemented.
-- The Settings UI supports account linking, compute plan selection, SSH-key selection, pending instance creation, checkout, and viewing existing instances.
-- Backend and frontend CI both pass on the current integration head. Backend CI runs tests, lint, and compilation; frontend CI runs a production Next.js build.
+There must be no customer-facing NairaCloud account-linking step, API key prompt, second sign-in, or requirement to visit a separate NairaCloud dashboard.
 
-**Important remaining gap:** Deplogram's deployment lifecycle is still simulated. There is not yet a real GitHub source checkout/build worker, isolated execution sandbox, SSH deployment runner, deployment-to-runtime execution, live log streaming, runtime health integration, or rollback against an actual running application. Do not treat a queued deployment record as proof that an application was built or deployed.
- 
+## Unified architecture
+
+- **Identity and tenancy:** one canonical user, workspace/organization, role, session, and authorization model. Map existing NairaCloud records to this identity model; do not create parallel customer accounts.
+- **Application/API:** Deplogram's product API exposes a unified surface for projects, deployments, clusters, instances, networking, keys, billing, logs, metrics, and account operations.
+- **Infrastructure domain:** integrate NairaCloud's existing cluster/instance lifecycle, scheduler, queue workers, node-agent protocol, Docker/Incus providers, security controls, and operational services. Preserve proven infrastructure behavior; do not replace it with a simplified mock.
+- **Deployment domain:** integrate real source checkout, isolated build execution, artifact handling, target resolution, deployment lifecycle, logs, health checks, and rollback.
+- **Frontend:** merge the NairaCloud infrastructure screens and Deplogram deployment experience into the Deplogram application navigation and design system. Reuse components where practical; do not iframe or link out to a second dashboard.
+- **Billing:** one customer billing area and one identity. Preserve NairaCloud's authoritative compute billing and Paystack verification while making invoices, subscriptions, compute charges, and deployment charges visible in the unified interface.
+
+## Internal service boundaries
+
+The first release can be a modular monolith plus the existing worker and node-agent processes. "One platform" does not require forcing every process into one executable. It does require shared identity, shared authorization, coherent APIs, and one customer-facing application.
+
+Keep infrastructure operations behind domain services. The browser must never talk directly to node agents, hosts, Docker, Incus, or privileged infrastructure endpoints.
+
+## Deployment destinations
+
+1. **Managed compute:** a customer selects or creates a cluster/instance within the unified Deplogram account. The platform provisions and operates it through the integrated NairaCloud infrastructure domain.
+2. **External SSH:** a customer registers a server they control. Use pinned host keys, encrypted credentials, restricted deploy users, tenant-scoped authorization, and auditable connection/deployment actions.
+
+These are target choices within one deployment workflow, not separate products or separate accounts.
+
+## Migration and security requirements
+
+- Define a canonical identity mapping before moving customer data or enabling production writes.
+- Preserve existing users, workspace membership, roles, projects, instance ownership, billing history, and resource IDs.
+- Resolve identity collisions explicitly; never merge accounts by email alone without a verified ownership process.
+- Enforce workspace/tenant authorization in every API and worker operation.
+- Preserve NairaCloud's node-agent HMAC authentication, queue boundaries, resource isolation, and host security controls.
+- Keep secrets encrypted at rest, redact them from logs, and never expose infrastructure credentials to the browser.
+- Make migrations idempotent, backed up, observable, and reversible.
+- Do not switch production traffic or remove either platform's existing safeguards until parity and rollback are tested.
+
+## Implementation status
+
+The earlier customer-owned NairaCloud API-key linking approach is superseded and must not be treated as the final architecture. Any temporary adapter or account-linking code on the integration branch must be removed or replaced as the unified identity and infrastructure domains are merged.
+
+The current project target selector is only a partial UI/API slice. It does not constitute a complete unified platform.
+
+The deployment engine is not production-ready while build execution is simulated. Real GitHub checkout, isolated builds, artifact delivery, managed-compute execution, external SSH execution, streaming logs, runtime health, and rollback must be implemented and tested before claiming users can deploy production workloads.
+
+## Delivery sequence
+
+1. **Repository and domain audit:** map Deplogram and NairaCloud modules, schemas, queues, workers, auth, billing, APIs, frontend routes, and node-agent contracts. Identify duplicate concepts and choose canonical models.
+2. **Unified identity and data model:** establish shared users/workspaces/roles and map existing NairaCloud ownership without losing records.
+3. **Infrastructure backend integration:** bring cluster/instance lifecycle, scheduler, workers, networking, SSH-key management, billing, logs, metrics, and node-agent operations under the unified API and authorization layer.
+4. **Frontend consolidation:** merge all required NairaCloud infrastructure screens into Deplogram navigation and shared UI. Remove account linking and second-dashboard assumptions.
+5. **Real deployment engine:** implement source checkout, isolated build, artifact storage/delivery, managed compute and SSH runners, environment secrets, logs, health checks, cancellation, and rollback.
+6. **Billing and operational parity:** verify payment, invoices, resource metering, quotas, alerts, backups, audit events, and support workflows.
+7. **Migration, tests, and launch:** run unit/integration/security/e2e tests, migrate data in staging, validate rollback, then progressively move production traffic.
+
 ## What the repositories currently contain
 
 ### Deplogram
