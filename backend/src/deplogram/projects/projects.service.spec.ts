@@ -23,18 +23,18 @@ describe('ProjectsService workspace access', () => {
     expect(db.createProject).not.toHaveBeenCalled();
   });
 
-  it('uses the selected branch head instead of generating a placeholder commit', async () => {
+  it('uses the selected branch head and workspace-owned compute resource', async () => {
     const project = { id: 'project_1', name: 'my-app', runtime: 'node', updatedAt: new Date().toISOString(), repository: 'owner/my-app', branch: 'main' };
     const db = {
       getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
       getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getInfrastructureResource: vi.fn().mockResolvedValue({ id: 'infra_123', workspaceId: 'workspace_a', kind: 'instance', name: 'api-prod', status: 'running', provider: 'contabo', region: 'eu-central', legacyResourceId: 'inst_123', cpu: 4, memoryMb: 8192, diskGb: 80, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }),
       createProject: vi.fn().mockResolvedValue(project),
       createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
       deploymentsOfProject: vi.fn().mockResolvedValue([]),
     };
-    const service = new ProjectsService(db as never, {
-      listInstances: vi.fn().mockResolvedValue({ items: [{ id: 'inst_123', hostname: 'api-prod', status: 'RUNNING' }] }),
-    } as never);
+    const service = new ProjectsService(db as never);
 
     await service.createProject('user_a', {
       name: 'my-app',
@@ -43,7 +43,7 @@ describe('ProjectsService workspace access', () => {
       runtime: 'node',
       config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
       env: [],
-      target: { provider: 'nairacloud', resourceId: 'inst_123' },
+      target: { provider: 'nairacloud', resourceId: 'infra_123' },
     });
 
     expect(db.createDeployment).toHaveBeenCalledWith('project_1', expect.objectContaining({
@@ -52,7 +52,7 @@ describe('ProjectsService workspace access', () => {
     }));
   });
 
-  it('binds only a running instance owned by the linked NairaCloud account', async () => {
+  it('binds only a running compute resource owned by the current workspace', async () => {
     const project = {
       id: 'project_1',
       name: 'my-app',
@@ -69,22 +69,23 @@ describe('ProjectsService workspace access', () => {
       envCount: 0,
       config: { runtimeVersion: '22', buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
       env: [],
-      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'api-prod' },
+      target: { provider: 'nairacloud', resourceId: 'infra_123', label: 'api-prod' },
       workspaceId: 'workspace_a',
     };
     const db = {
       getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
       getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getInfrastructureResource: vi.fn().mockResolvedValue({
+        id: 'infra_123', workspaceId: 'workspace_a', kind: 'instance', name: 'api-prod',
+        status: 'running', provider: 'contabo', region: 'eu-central', legacyResourceId: null,
+        cpu: 4, memoryMb: 8192, diskGb: 80, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      }),
       createProject: vi.fn().mockResolvedValue(project),
       createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
       deploymentsOfProject: vi.fn().mockResolvedValue([]),
     };
-    const nairaCloud = {
-      listInstances: vi.fn().mockResolvedValue({
-        items: [{ id: 'inst_123', hostname: 'api-prod', status: 'RUNNING' }],
-      }),
-    };
-    const service = new ProjectsService(db as never, nairaCloud as never);
+    const service = new ProjectsService(db as never);
 
     await service.createProject('user_a', {
       name: 'my-app',
@@ -93,24 +94,28 @@ describe('ProjectsService workspace access', () => {
       runtime: 'node',
       config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
       env: [],
-      target: { provider: 'nairacloud', resourceId: 'inst_123' },
+      target: { provider: 'nairacloud', resourceId: 'infra_123' },
     });
 
+    expect(db.getInfrastructureResource).toHaveBeenCalledWith('workspace_a', 'infra_123');
     expect(db.createProject).toHaveBeenCalledWith('user_a', expect.objectContaining({
-      target: { provider: 'nairacloud', resourceId: 'inst_123', label: 'api-prod' },
+      target: { provider: 'nairacloud', resourceId: 'infra_123', label: 'api-prod' },
     }));
   });
 
-  it('rejects a stopped or foreign NairaCloud instance as a project target', async () => {
+  it('rejects stopped, non-instance, or foreign workspace compute resources', async () => {
     const db = {
       getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
       getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getInfrastructureResource: vi.fn().mockResolvedValue({
+        id: 'infra_123', workspaceId: 'workspace_a', kind: 'instance', name: 'api-prod',
+        status: 'stopped', provider: 'contabo', region: null, legacyResourceId: null,
+        cpu: null, memoryMb: null, diskGb: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      }),
       createProject: vi.fn(),
     };
-    const nairaCloud = {
-      listInstances: vi.fn().mockResolvedValue({ items: [{ id: 'inst_123', hostname: 'api-prod', status: 'STOPPED' }] }),
-    };
-    const service = new ProjectsService(db as never, nairaCloud as never);
+    const service = new ProjectsService(db as never);
 
     await expect(service.createProject('user_a', {
       name: 'my-app',
@@ -119,7 +124,7 @@ describe('ProjectsService workspace access', () => {
       runtime: 'node',
       config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
       env: [],
-      target: { provider: 'nairacloud', resourceId: 'inst_123' },
+      target: { provider: 'nairacloud', resourceId: 'infra_123' },
     })).rejects.toBeInstanceOf(UnprocessableEntityException);
     expect(db.createProject).not.toHaveBeenCalled();
   });
