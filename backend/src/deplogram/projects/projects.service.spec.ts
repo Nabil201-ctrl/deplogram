@@ -24,12 +24,13 @@ describe('ProjectsService workspace access', () => {
   });
 
   it('uses the selected branch head instead of generating a placeholder commit', async () => {
-    const project = { id: 'project_1', name: 'my-app' };
+    const project = { id: 'project_1', name: 'my-app', runtime: 'node', updatedAt: new Date().toISOString(), repository: 'owner/my-app', branch: 'main' };
     const db = {
       getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
       getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
       createProject: vi.fn().mockResolvedValue(project),
       createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
+      deploymentsOfProject: vi.fn().mockResolvedValue([]),
     };
     const service = new ProjectsService(db as never);
 
