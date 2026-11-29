@@ -14,7 +14,7 @@ import { SectionHeader } from "@/components/marketing/section-header"
 
 export const metadata = createMetadata({
   title: "Product roadmap",
-  description: "Where NairaCloud Deplogram is right now: what's done, what's being built, and what comes with early access and launch.",
+  description: "Where NairaCloud is right now: what's done, what's being built, and what comes with early access and launch.",
   path: "/roadmap",
 })
 

@@ -37,7 +37,7 @@ type NodeGraphProps = {
 const LOADING_STEP_MS = 420
 
 /**
- * The NairaCloud Deplogram brand motif. The one and only node-graph renderer — see docs/design-system.md.
+ * The NairaCloud brand motif. The one and only node-graph renderer — see docs/design-system.md.
  */
 export function NodeGraph({
   layout: layoutName = "mark",

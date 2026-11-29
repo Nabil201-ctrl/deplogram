@@ -36,7 +36,7 @@ export function DeleteAccount() {
       action: () => deleteAccount.mutateAsync(),
     })
     if (confirmed) {
-      notify.success("Your account has been deleted", { description: "Thanks for trying NairaCloud Deplogram." })
+      notify.success("Your account has been deleted", { description: "Thanks for trying NairaCloud." })
       router.replace("/")
     }
   }

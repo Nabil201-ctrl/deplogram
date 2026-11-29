@@ -1,7 +1,7 @@
 /** Site-wide constants. Swap URLs here, not in components. */
 export const siteConfig = {
-  name: "NairaCloud Deplogram",
-  /** The company NairaCloud Deplogram operates under. */
+  name: "NairaCloud",
+  /** The company NairaCloud operates under. */
   operator: "NairaCloud",
   /** Hero line — the brand personality (see docs/product-blueprint.md "Brand"). */
   tagline: "Deploy code. Ship fast.",

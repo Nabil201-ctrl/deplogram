@@ -16,7 +16,7 @@ export type BlogPost = {
 export const posts: readonly BlogPost[] = [
   {
     slug: "introducing-nairacloud-deplogram",
-    title: "Introducing NairaCloud Deplogram: a lightweight developer cloud",
+    title: "Introducing NairaCloud: a lightweight developer cloud",
     excerpt:
       "Deployment at the core, a compact kit around it, and nothing you'll have to ignore. Here's what we're building and why.",
     date: "2026-10-10",
@@ -26,7 +26,7 @@ export const posts: readonly BlogPost[] = [
     blocks: [
       {
         type: "p",
-        text: "NairaCloud Deplogram is a lightweight developer cloud. It's built to take you from code to a working deployment with as little friction as possible — and to give you a small, useful set of tools around that workflow.",
+        text: "NairaCloud is a lightweight developer cloud. It's built to take you from code to a working deployment with as little friction as possible — and to give you a small, useful set of tools around that workflow.",
       },
       { type: "h2", text: "What's in the first release" },
       {

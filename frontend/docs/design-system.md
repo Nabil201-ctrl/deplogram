@@ -1,4 +1,4 @@
-# NairaCloud Deplogram Design System
+# NairaCloud Design System
 
 Read this whole file before touching any UI in this repo. Reference implementation:
 whatever page/component was built most recently — check its patterns before inventing a new one.

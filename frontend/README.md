@@ -1,4 +1,4 @@
-# Deplogram
+# NairaCloud
 
 A lightweight developer cloud: the marketing site (`/`) and the product app, **Your Galley** (`/dashboard`).
 

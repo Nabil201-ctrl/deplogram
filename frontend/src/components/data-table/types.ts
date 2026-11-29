@@ -3,7 +3,7 @@ import type * as React from "react"
 import type { IconName } from "@/components/shared/icon"
 
 /**
- * A column, in NairaCloud Deplogram's terms. The table engine (TanStack Table) stays an implementation
+ * A column, in NairaCloud's terms. The table engine (TanStack Table) stays an implementation
  * detail of <DataTable>; features only describe what to show.
  */
 export type DataTableColumn<T> = {

@@ -5,7 +5,7 @@ import { apiFetch } from "@/lib/api-client"
 import { gitKeys } from "@/features/deploy/deploy"
 
 /**
- * Settings › Git connections: the GitHub account behind deploys, and where the Deplogram GitHub
+ * Settings › Git connections: the GitHub account behind deploys, and where the NairaCloud GitHub
  * App is installed (your account, organisations) with the repositories it can see. Changing which
  * repositories happens on GitHub. Proposed contract.
  *

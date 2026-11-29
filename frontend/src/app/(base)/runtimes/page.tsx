@@ -17,7 +17,7 @@ import { SpecRows } from "@/components/marketing/spec-rows"
 export const metadata = createMetadata({
   title: "Runtimes: Next.js, Node.js, Python, PHP, Go, Docker",
     description:
-      "Vite, Next.js, Node.js, Python, PHP, Go, Static Sites and Docker — how each of NairaCloud Deplogram's eight runtimes builds and runs.",
+      "Vite, Next.js, Node.js, Python, PHP, Go, Static Sites and Docker — how each of NairaCloud's eight runtimes builds and runs.",
   path: "/runtimes",
 })
 

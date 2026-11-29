@@ -1,4 +1,4 @@
-# Deplogram: how the "Your Galley" UI was designed and built
+# NairaCloud: how the "Your Galley" UI was designed and built
 
 A handover for an agent rebuilding this feel in another codebase. It covers the product app
 **Your Galley** (`/dashboard`). The marketing site has its own rules in `docs/design-system.md`,
@@ -538,7 +538,7 @@ workspace name only. **Everything else is plain, serious and technical.**
 | Confirm titles are the question with the object | "Redeploy orders-api?" · "Roll back orders-api to 72c32b8?" · "Delete your account?" |
 | Confirm descriptions state the consequence | "The live deployment keeps serving traffic until the new one is running." · "This can't be undone. All 3 of your projects go offline immediately…" |
 | Toasts are short and past-tense | "Variables saved" · "Commit SHA copied" · "Imported 3 variables" |
-| Errors: no blame, one way forward | "This didn't load." / "Something went wrong on our side. Try again — if it keeps happening, contact support." · "Can't reach Deplogram. Check your connection." · "Something changed in the meantime. Refresh and try again." |
+| Errors: no blame, one way forward | "This didn't load." / "Something went wrong on our side. Try again — if it keeps happening, contact support." · "Can't reach NairaCloud. Check your connection." · "Something changed in the meantime. Refresh and try again." |
 | Empty vs no-match | "No deployments yet." vs "No deployments match." / "Try a different search, or remove some filters." |
 | Calm "all good" states | "All quiet — nothing deploying, nothing failing." |
 | Activity is sentences | "Ngozi Eze deployed admin-dashboard", "orders-api is live" |

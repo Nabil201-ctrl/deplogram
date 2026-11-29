@@ -10,8 +10,8 @@ import { SectionHeader } from "@/components/marketing/section-header"
 import { StoryBlock } from "@/components/marketing/story-block"
 
 export const metadata = createMetadata({
-  title: "About NairaCloud Deplogram",
-  description: "NairaCloud Deplogram is a lightweight developer cloud, operated by NairaCloud — deployment at the core, a compact kit around it.",
+  title: "About NairaCloud",
+  description: "NairaCloud is a lightweight developer cloud, operated by NairaCloud — deployment at the core, a compact kit around it.",
   path: "/about",
 })
 

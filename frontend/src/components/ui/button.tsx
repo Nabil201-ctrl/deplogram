@@ -4,7 +4,7 @@ import { cn } from "cn";
 
 import { Spinner } from "@/components/ui/spinner";
 
-// NairaCloud Deplogram: pill radius, team sizing (px-4.5), `inverted` variant, brand-ink link — see docs/design-system.md "Button".
+// NairaCloud: pill radius, team sizing (px-4.5), `inverted` variant, brand-ink link — see docs/design-system.md "Button".
 // Emphasis rule: `default` (brand orange) is the one action that moves the user forward on a
 // screen — deploy, create, save, continue; at most one per view. `inverted` is strong but neutral
 // (marketing, global error pages). Everything else is `outline` or `ghost`.

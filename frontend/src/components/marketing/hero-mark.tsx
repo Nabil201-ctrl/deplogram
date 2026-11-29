@@ -12,7 +12,7 @@ const glowX = liveNode ? ((BACKLIGHT_INSET + liveNode.x / layout.viewBox[0]) / (
 const glowY = liveNode ? ((BACKLIGHT_INSET + liveNode.y / layout.viewBox[1]) / (1 + 2 * BACKLIGHT_INSET)) * 100 : 50
 
 /**
- * The logo mark at hero scale — NairaCloud Deplogram's answer to Vercel's triangle. The mark draws itself in,
+ * The logo mark at hero scale — NairaCloud's answer to Vercel's triangle. The mark draws itself in,
  * the live node lights, and a soft backlight from that node breathes behind it.
  */
 export function HeroMark({ className }: { className?: string }) {
@@ -23,7 +23,7 @@ export function HeroMark({ className }: { className?: string }) {
         className="absolute -inset-[45%] hero-backlight animate-breathe motion-reduce:animate-none"
         style={{ "--glow-x": `${glowX}%`, "--glow-y": `${glowY}%` } as React.CSSProperties}
       />
-      <NodeGraph layout="mark" size="mark" state="live" animated flow title="Deplogram mark" className="relative size-full" />
+      <NodeGraph layout="mark" size="mark" state="live" animated flow title="NairaCloud mark" className="relative size-full" />
     </div>
   )
 }

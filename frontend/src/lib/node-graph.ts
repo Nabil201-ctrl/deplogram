@@ -1,5 +1,5 @@
 /**
- * NodeGraph — the NairaCloud Deplogram brand motif. This file is the single source of truth for its geometry.
+ * NodeGraph — the NairaCloud brand motif. This file is the single source of truth for its geometry.
  * Spec and rules: "Brand Motif — NodeGraph" in docs/design-system.md.
  * Add new *layouts* here when needed; never a new node or edge style.
  */

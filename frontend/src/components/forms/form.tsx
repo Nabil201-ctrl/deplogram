@@ -43,7 +43,7 @@ type FormProps<TFieldValues extends FieldValues, TTransformed> = Omit<React.Comp
 }
 
 /**
- * The form element for every Deplogram form: provides the form context, validates, submits, and
+ * The form element for every NairaCloud form: provides the form context, validates, submits, and
  * maps backend errors onto fields (see applyServerErrors). Pair with FormRootError + FormActions.
  */
 export function Form<TFieldValues extends FieldValues, TTransformed>({ form, onSubmit, className, children, ...props }: FormProps<TFieldValues, TTransformed>) {

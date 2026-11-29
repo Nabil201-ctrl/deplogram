@@ -1,4 +1,4 @@
-# Deplogram: project guide for AI assistants
+# NairaCloud: project guide for AI assistants
 
 **Paste this whole file at the start of every AI chat about this project**
 (Claude in the browser, ChatGPT and so on). The AI can't see the repo. Without
@@ -39,7 +39,7 @@ exist here.
 
 ---
 
-## 2. What Deplogram is
+## 2. What NairaCloud is
 
 A lightweight **developer cloud**: connect a GitHub repo, pick a runtime,
 get a live URL. It's built in Nigeria (`en_NG`) and operated by REKTINA.
@@ -371,7 +371,7 @@ The backend owns the session (a cookie). The sign-in page reads
   then a code step when two-factor is on (authenticator code or recovery code).
   Only same-site `callbackUrl`s are followed.
 - `/signout` (`src/features/auth/components/sign-out.tsx`).
-- There is no sign-up: Deplogram is in early access, so new people go to
+- There is no sign-up: NairaCloud is in early access, so new people go to
   `/waitlist`. The old `/login`, `/signup` and `src/components/auth/*` were
   removed — don't bring them back.
 - Google and GitHub sign-in need backend endpoints that don't exist yet. Ask

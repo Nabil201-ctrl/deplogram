@@ -11,12 +11,12 @@ type LogoProps = {
   variant?: "text" | "signature"
 }
 
-/** The brand lockup: the NodeGraph mark + the "NairaCloud Deplogram" wordmark (typeset or hand-signed). */
+/** The brand lockup: the NodeGraph mark + the "NairaCloud" wordmark (typeset or hand-signed). */
 export function Logo({ className, wordmark = true, variant = "text" }: LogoProps) {
   return (
     <Link
       href="/"
-      aria-label="NairaCloud Deplogram home"
+      aria-label="NairaCloud home"
       className={cn(
         "inline-flex items-center gap-2 rounded-md text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
         className

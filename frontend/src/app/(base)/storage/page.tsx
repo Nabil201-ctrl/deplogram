@@ -18,7 +18,7 @@ import { ScreenSwitch } from "@/components/shared/screen-switch"
 
 export const metadata = createMetadata({
   title: "File storage for developers",
-  description: "Simple, developer-oriented file and object storage beside your NairaCloud Deplogram projects: usage, folders, upload, search, sort and delete.",
+  description: "Simple, developer-oriented file and object storage beside your NairaCloud projects: usage, folders, upload, search, sort and delete.",
   path: "/storage",
 })
 

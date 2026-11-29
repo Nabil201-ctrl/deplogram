@@ -1,13 +1,13 @@
-# Deplogram — Product & Technical Brief (summary)
+# NairaCloud — Product & Technical Brief (summary)
 
-Source of truth for marketing copy and site structure. Summarised from the *Deplogram Product &
+Source of truth for marketing copy and site structure. Summarised from the *NairaCloud Product &
 Technical Alignment Brief* (received 2026-10). When copy in `src/content/` disagrees with this file,
 this file wins — update the copy, or update this file if the product direction has changed.
 
 ## Definition
 
 A **lightweight developer cloud** focused on deployment, development utilities, APIs, storage and a
-clean developer workspace. Operated by REKTINA. Not positioned as a giant cloud provider, and not a
+clean developer workspace. Operated by NairaCloud. Not positioned as a giant cloud provider, and not a
 general-purpose website host — deployment is the core.
 
 ## MVP surface

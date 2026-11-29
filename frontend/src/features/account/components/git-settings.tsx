@@ -22,7 +22,7 @@ export function GitSettings() {
 
   return (
     <>
-      <PageSection title="GitHub" description="Pushes to a project's branch deploy it. NairaCloud Deplogram only reads code and posts deploy statuses.">
+      <PageSection title="GitHub" description="Pushes to a project's branch deploy it. NairaCloud only reads code and posts deploy statuses.">
         {connection.isPending ? (
           <Skeleton className="h-14 rounded-xl" />
         ) : connection.isError ? (
@@ -115,7 +115,7 @@ function Installations() {
   return (
     <PageSection
       title="Where the app is installed"
-      description="Which accounts and organisations NairaCloud Deplogram can see. Pick repositories on GitHub."
+      description="Which accounts and organisations NairaCloud can see. Pick repositories on GitHub."
       actions={
         <a href={GITHUB_APP_INSTALL_URL} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
           <Icon name="plus" /> Add an organisation

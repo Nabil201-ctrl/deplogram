@@ -1,5 +1,5 @@
 /**
- * NairaCloud Deplogram's data tables: server-driven lists with URL state (search, filter chips, sort, page),
+ * NairaCloud's data tables: server-driven lists with URL state (search, filter chips, sort, page),
  * built-in loading/refetching/error/empty states, row links and ⋯ menus, responsive columns.
  * The Deployments page (features/deployments) is the reference implementation.
  */

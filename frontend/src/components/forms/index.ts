@@ -1,5 +1,5 @@
 /**
- * Deplogram's form system — react-hook-form + Zod, with typed fields, server-error mapping,
+ * NairaCloud's form system — react-hook-form + Zod, with typed fields, server-error mapping,
  * drafts, an unsaved-changes guard and multi-step wizards. See docs in each file; the
  * /dashboard/dev/forms page shows every piece working (development only).
  */

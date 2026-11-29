@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { byteLength, CodeArea, CopyButton, Fact, Pane, StatusLine } from "@/features/utilities/components/utility-shell"
 
-const SAMPLES = { encode: "NairaCloud Deplogram — deploy across eight runtimes. ✓", decode: "RGVwbG9ncmFtIOKAlCBkZXBsb3kgYWNyb3NzIGVpZ2h0IHJ1bnRpbWVzLiDinJM=" }
+const SAMPLES = { encode: "NairaCloud — deploy across eight runtimes. ✓", decode: "RGVwbG9ncmFtIOKAlCBkZXBsb3kgYWNyb3NzIGVpZ2h0IHJ1bnRpbWVzLiDinJM=" }
 
 /** Text ⇄ Base64 (standard or URL-safe), and files to Base64 or a data URL. */
 export function Base64Tool() {

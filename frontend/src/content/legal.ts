@@ -17,7 +17,7 @@ const placeholderNotice: ContentBlock = {
 
 export const privacyPolicy: LegalDocument = {
   title: "Privacy policy",
-  description: "How NairaCloud Deplogram collects, uses and protects information about you and your projects.",
+  description: "How NairaCloud collects, uses and protects information about you and your projects.",
   updated: "2026-10-12",
   blocks: [
     placeholderNotice,
@@ -29,7 +29,7 @@ export const privacyPolicy: LegalDocument = {
     { type: "h2", text: "Information we collect" },
     {
       type: "p",
-      text: "NairaCloud Deplogram is operated by NairaCloud. We collect the information you give us when you create an account (such as your name, email address and GitHub username), and information generated when you use the service (such as deployment metadata, build logs and usage metrics).",
+      text: "NairaCloud is operated by NairaCloud. We collect the information you give us when you create an account (such as your name, email address and GitHub username), and information generated when you use the service (such as deployment metadata, build logs and usage metrics).",
     },
     { type: "h2", text: "How we use information" },
     {
@@ -48,7 +48,7 @@ export const privacyPolicy: LegalDocument = {
     { type: "h2", text: "Sharing" },
     {
       type: "p",
-      text: "We do not sell personal information. We share it only with service providers who help us run NairaCloud Deplogram, under agreements that require them to protect it.",
+      text: "We do not sell personal information. We share it only with service providers who help us run NairaCloud, under agreements that require them to protect it.",
     },
     { type: "h2", text: "Your rights" },
     {
@@ -62,14 +62,14 @@ export const privacyPolicy: LegalDocument = {
 
 export const termsOfService: LegalDocument = {
   title: "Terms of service",
-  description: "The rules for using NairaCloud Deplogram's deployments, workspace, CodePad, storage, utilities and APIs.",
+  description: "The rules for using NairaCloud's deployments, workspace, CodePad, storage, utilities and APIs.",
   updated: "2026-10-12",
   blocks: [
     placeholderNotice,
-    { type: "h2", text: "Using NairaCloud Deplogram" },
+    { type: "h2", text: "Using NairaCloud" },
     {
       type: "p",
-      text: "NairaCloud Deplogram is operated by NairaCloud. By creating an account you agree to these terms. You must be old enough to form a binding contract and provide accurate account information.",
+      text: "NairaCloud is operated by NairaCloud. By creating an account you agree to these terms. You must be old enough to form a binding contract and provide accurate account information.",
     },
     { type: "h2", text: "Acceptable use" },
     {
