@@ -6,7 +6,6 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useWatch } from "react-hook-form"
 
 import { runtimes } from "@/content/runtimes"
-import { useNairaCloudConnection, useNairaCloudInstances } from "@/features/account/nairacloud"
 import { nameAvailabilityQuery, staticRuntimes, useBranches, useCreateProject, useDetection, useRepositories, type Repository } from "@/features/deploy/deploy"
 import { newDeploymentDefaults, newDeploymentSchema, toProjectName, type NewDeploymentValues } from "@/features/deploy/components/schema"
 import { RepoList } from "@/features/deploy/components/repo-list"
