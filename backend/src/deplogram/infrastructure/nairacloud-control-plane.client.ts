@@ -11,6 +11,7 @@ type ControlPlaneConfig = {
 export type NairaCloudControlPlaneStatus = {
   configured: boolean;
   reachable: boolean;
+  provisioningEnabled: boolean;
   checkedAt: string;
   message: string;
 };
@@ -121,15 +122,33 @@ export class NairaCloudControlPlaneClient {
       return {
         configured: false,
         reachable: false,
+        provisioningEnabled: false,
         checkedAt,
         message: 'Managed compute connection has not been configured.',
       };
     }
     try {
-      await this.request('GET', '/internal/v1/platform/health');
-      return { configured: true, reachable: true, checkedAt, message: 'Managed compute control plane is reachable.' };
+      const health = await this.request<{ provisioningEnabled?: boolean }>(
+        'GET',
+        '/internal/v1/platform/health',
+      );
+      return {
+        configured: true,
+        reachable: true,
+        provisioningEnabled: health?.provisioningEnabled === true,
+        checkedAt,
+        message: health?.provisioningEnabled === true
+          ? 'Managed compute control plane is reachable and provisioning is enabled.'
+          : 'Managed compute control plane is reachable; new provisioning is disabled by the operator.',
+      };
     } catch {
-      return { configured: true, reachable: false, checkedAt, message: 'Managed compute control plane is not reachable or has rejected service authentication.' };
+      return {
+        configured: true,
+        reachable: false,
+        provisioningEnabled: false,
+        checkedAt,
+        message: 'Managed compute control plane is not reachable or has rejected service authentication.',
+      };
     }
   }
 }
