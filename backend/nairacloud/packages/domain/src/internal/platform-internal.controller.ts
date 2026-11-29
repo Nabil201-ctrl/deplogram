@@ -34,6 +34,17 @@ export function platformOrganizationIdForWorkspace(workspaceId: string): string 
   return `dplg_${createHash('sha256').update(workspaceId).digest('hex').slice(0, 40)}`;
 }
 
+export function platformPrincipalUserIdForWorkspace(workspaceId: string, baseUserId: string): string {
+  const digest = createHash('sha256').update(workspaceId).digest('hex').slice(0, 24);
+  return `${baseUserId}-${digest}`;
+}
+
+export function platformPrincipalEmailForWorkspace(workspaceId: string, baseEmail: string): string {
+  const digest = createHash('sha256').update(workspaceId).digest('hex').slice(0, 16);
+  const [local, domain] = baseEmail.split('@');
+  return `${local}+${digest}@${domain}`;
+}
+
 class PlatformActionDto {
   @IsString()
   @IsIn(['start', 'stop', 'restart'])
@@ -185,7 +196,7 @@ export class PlatformInternalController {
     if (!workspaceId || workspaceId.length > 128) {
       throw new BadRequestException('Invalid platform workspace identity.');
     }
-    const { userId } = await this.principal();
+    const { userId } = await this.principal(workspaceId);
     const organizationId = platformOrganizationIdForWorkspace(workspaceId);
     await OrganizationModel.updateOne(
       { _id: organizationId },
@@ -207,7 +218,7 @@ export class PlatformInternalController {
   }
 
   private async context(workspaceId: string, organizationId: string) {
-    const principal = await this.principal();
+    const principal = await this.principal(workspaceId);
     if (!workspaceId || !organizationId || workspaceId.length > 128 || organizationId.length > 128) {
       throw new BadRequestException('Invalid platform workspace context.');
     }
@@ -230,20 +241,22 @@ export class PlatformInternalController {
     };
   }
 
-  private async principal() {
-    const userId = this.config.get<string>('DEPLOGRAM_PLATFORM_USER_ID');
+  private async principal(workspaceId: string) {
+    const baseUserId = this.config.get<string>('DEPLOGRAM_PLATFORM_USER_ID');
     const partnerId = this.config.get<string>('DEPLOGRAM_PARTNER_PROGRAM_ID');
-    const email = this.config.get<string>('DEPLOGRAM_PLATFORM_EMAIL');
-    if (!userId || !partnerId || !email) {
+    const baseEmail = this.config.get<string>('DEPLOGRAM_PLATFORM_EMAIL');
+    if (!baseUserId || !partnerId || !baseEmail || !workspaceId) {
       throw new ServiceUnavailableException('Deplogram platform billing principal is not configured.');
     }
 
-    // Bootstrap a non-login service user and its single NairaCloud partner
-    // account. The partner API token is deliberately unusable: all calls must
-    // pass the HMAC guard above.
+    // Each workspace gets a distinct non-login service user so NairaCloud's
+    // user/org quotas and ownership checks remain tenant-isolated. The single
+    // partner program below remains the unified wholesale billing principal.
+    const userId = platformPrincipalUserIdForWorkspace(workspaceId, baseUserId);
+    const email = platformPrincipalEmailForWorkspace(workspaceId, baseEmail);
     await UserModel.updateOne(
       { _id: userId },
-      { $setOnInsert: { email, name: 'Deplogram Platform', role: 'PARTNER' } },
+      { $setOnInsert: { email, name: 'Deplogram Workspace Principal', role: 'PARTNER' } },
       { upsert: true },
     );
     const user = await UserModel.findOne({ _id: userId }).select('role').lean() as { role?: string } | null;
