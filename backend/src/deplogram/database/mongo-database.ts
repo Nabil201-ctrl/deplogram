@@ -1506,6 +1506,22 @@ export class MongoDatabase implements Database {
     return this.infrastructureResources.delete(id);
   }
 
+  async updateInfrastructureResourceStatus(workspaceId: string, id: string, status: import('./database.js').InfrastructureResourceStatus): Promise<import('./database.js').InfrastructureResource | undefined> {
+    const updatedAt = isoNow();
+    if (this.useMongo()) {
+      await this.collection('infrastructureResources').updateOne(
+        { _id: id, workspaceId },
+        { $set: { status, updatedAt } },
+      );
+      return this.getInfrastructureResource(workspaceId, id);
+    }
+    const item = this.infrastructureResources.get(id);
+    if (!item || item.workspaceId !== workspaceId) return undefined;
+    const updated = { ...item, status, updatedAt };
+    this.infrastructureResources.set(id, updated);
+    return { ...updated };
+  }
+
   async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
     if (this.useMongo()) {
       const row = await this.collection('infrastructureResources').findOne({ _id: id, workspaceId });
