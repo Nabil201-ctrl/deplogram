@@ -22,6 +22,21 @@ describe('InfrastructureResourcesService', () => {
     expect(await service.get(auth.viewer.id, first.id)).toEqual(first);
   });
 
+  it('marks a managed instance as deleting without dropping its workspace mapping', async () => {
+    const db = new InMemoryDatabase();
+    const owner = await db.signUp({ name: 'Owner', email: 'deleting-owner@example.com', password: 'strong-password-123' });
+    const service = new InfrastructureResourcesService(db as never);
+    const resource = await service.registerManagedInstance(owner.viewer.id, {
+      legacyResourceId: 'nc-instance-delete',
+      name: 'api-to-delete',
+      status: 'running',
+    });
+
+    const deleting = await service.markManagedInstanceDeleting(owner.viewer.id, resource.id);
+    expect(deleting.status).toBe('deleting');
+    expect(await service.get(owner.viewer.id, resource.id)).toEqual(deleting);
+  });
+
   it('does not import a resource without an immutable tenant mapping', async () => {
     const db = new InMemoryDatabase();
     const service = new InfrastructureResourcesService(db as never);
