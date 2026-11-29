@@ -39,10 +39,10 @@ describe('PlatformServiceHmacGuard', () => {
     DEPLOGRAM_SERVICE_ID: serviceId,
     DEPLOGRAM_SERVICE_SECRET: secret,
   })[key] };
-  let redis: { set: jest.Mock };
+  let redis: { set: jest.Mock; status: string };
 
   beforeEach(() => {
-    redis = { set: jest.fn().mockResolvedValue('OK') };
+    redis = { set: jest.fn().mockResolvedValue('OK'), status: 'ready' };
   });
 
   it('accepts a valid signed request and atomically consumes its nonce', async () => {
@@ -114,6 +114,16 @@ describe('PlatformServiceHmacGuard', () => {
     await expect(guard.canActivate(executionContext(pathRequest))).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  it('fails closed before issuing a nonce write when Redis is not ready', async () => {
+    redis.status = 'end';
+    const guard = new PlatformServiceHmacGuard(config as any, redis as any);
+
+    await expect(guard.canActivate(executionContext(makeRequest()))).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(redis.set).not.toHaveBeenCalled();
   });
 
   it('rejects a request whose signature does not match', async () => {
