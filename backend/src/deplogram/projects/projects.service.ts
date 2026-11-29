@@ -10,6 +10,7 @@ import {
   MetricsRange,
   Project,
   ProjectDeploymentTarget,
+  ProjectDeploymentTargetInput,
   ProjectSummary,
   ProjectUpdate,
   RuntimeLogs,
@@ -58,7 +59,7 @@ export class ProjectsService {
       rootDirectory: string | null;
     };
     env: { key: string; value: string }[];
-    target?: ProjectDeploymentTarget | null;
+    target?: ProjectDeploymentTargetInput | null;
   }): Promise<{ project: ProjectSummary; deployment: Deployment }> {
     // Repository IDs are untrusted client input. Resolve them against the
     // authenticated user's GitHub connection before creating any resources.
