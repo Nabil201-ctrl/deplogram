@@ -101,16 +101,19 @@ Use the existing NairaCloud instance service, scheduler, and provisioning queue 
 
 ## Current implementation boundary
 
-Implemented in Deplogram:
-- HMAC request signing with method, path/query, nonce, timestamp, and body hash.
+Implemented:
+- Deplogram HMAC request signing with method, path/query, nonce, timestamp, and body hash.
 - HTTPS enforcement for non-local origins, same-origin path validation, bounded timeout, and redirect rejection.
+- NairaCloud `PlatformServiceHmacGuard`: service ID/secret validation, timestamp window, constant-time signature comparison, and Redis `SET NX PX` nonce replay protection.
+- NairaCloud authenticated `GET /internal/v1/platform/health` endpoint.
+- NairaCloud environment schema entries for `DEPLOGRAM_SERVICE_ID` and `DEPLOGRAM_SERVICE_SECRET`.
 - A Deplogram status endpoint that does not expose credentials.
 
 Not implemented:
-- NairaCloud HMAC verification, timestamp checks, and Redis nonce replay protection.
-- Authenticated NairaCloud internal health route; workspace-scoped list/create/action routes remain pending.
 - Workspace-to-NairaCloud organization lookup at the internal API boundary.
+- Workspace-scoped instance list/detail endpoints.
 - Platform billing principal and billing reconciliation.
-- Live end-to-end provisioning through this connection.
+- Create, action, delete, or other live provisioning operations through this connection.
+- Full end-to-end integration tests against a running NairaCloud API and Redis instance.
 
 This distinction is intentional: a signed outbound client is not proof that the remote control plane is ready or that a compute resource exists.
