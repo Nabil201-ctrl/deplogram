@@ -46,7 +46,7 @@ export class EnvVarValueDto {
   value: string | null;
 }
 
-export class ProjectDeploymentTargetDto {
+export class ProjectDeploymentTargetInputDto {
   @ApiProperty({ enum: ['nairacloud', 'ssh'] })
   @IsIn(['nairacloud', 'ssh'])
   provider: 'nairacloud' | 'ssh';
@@ -56,10 +56,12 @@ export class ProjectDeploymentTargetDto {
   @IsNotEmpty()
   resourceId: string;
 
-  @ApiPropertyOptional({ example: 'api-prod' })
-  @IsOptional()
+}
+
+export class ProjectDeploymentTargetDto extends ProjectDeploymentTargetInputDto {
+  @ApiProperty({ example: 'api-prod' })
   @IsString()
-  label?: string;
+  label: string;
 }
 
 export class CreateProjectDto {
@@ -94,10 +96,10 @@ export class CreateProjectDto {
   @ApiProperty({ type: [EnvVarValueDto], example: [{ key: 'SECRET', value: 'value' }] })
   env: { key: string; value: string }[];
 
-  @ApiProperty({ type: ProjectDeploymentTargetDto })
+  @ApiProperty({ type: ProjectDeploymentTargetInputDto })
   @ValidateNested()
-  @Type(() => ProjectDeploymentTargetDto)
-  target: ProjectDeploymentTargetDto;
+  @Type(() => ProjectDeploymentTargetInputDto)
+  target: ProjectDeploymentTargetInputDto;
 }
 
 export class ProjectUpdateDto {
