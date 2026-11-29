@@ -135,9 +135,10 @@ export type ProjectDeploymentTarget =
   | { provider: 'nairacloud'; resourceId: string; label: string }
   | { provider: 'ssh'; resourceId: string; label: string };
 
-export type ProjectDeploymentTargetInput =
-  | { provider: 'nairacloud'; resourceId: string }
-  | { provider: 'ssh'; resourceId: string };
+export interface ProjectDeploymentTargetInput {
+  provider: 'nairacloud' | 'ssh';
+  resourceId: string;
+}
 
 export interface ProjectSummary {
   id: string;
