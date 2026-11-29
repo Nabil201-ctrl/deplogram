@@ -81,6 +81,15 @@ export interface CodePadSummary {
   projectId: string | null;
 }
 
+export interface EncryptedProviderConnection {
+  userId: string;
+  ciphertext: string;
+  iv: string;
+  authTag: string;
+  keyHint: string;
+  updatedAt: string;
+}
+
 export interface SessionInfo {
   browser: string;
   os: string;
@@ -436,6 +445,11 @@ export abstract class Database {
     request: Omit<WebhookRequest, 'id' | 'receivedAt'>,
   ): Promise<WebhookRequest>;
   abstract getWebhookRequest(id: string): Promise<WebhookRequest | undefined>;
+
+  // ── linked infrastructure providers ──────────────────────────────────────────
+  abstract saveNairaCloudConnection(connection: EncryptedProviderConnection): Promise<void>;
+  abstract getNairaCloudConnection(userId: string): Promise<EncryptedProviderConnection | undefined>;
+  abstract deleteNairaCloudConnection(userId: string): Promise<void>;
 
   // ── APIs ─────────────────────────────────────────────────────────────────────
 
