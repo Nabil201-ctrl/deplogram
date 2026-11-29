@@ -357,6 +357,7 @@ export class MongoDatabase implements Database {
     this.client = await Promise.race([MongoClient.connect(uri), timeout]);
     this.db = this.client.db();
     await this.collection('infrastructureTenantMappings').createIndex({ legacyUserId: 1 }, { unique: true });
+    await this.collection('infrastructureTenantMappings').createIndex({ legacyOrganizationId: 1 }, { unique: true, partialFilterExpression: { legacyOrganizationId: { $type: 'string' } } });
     await this.collection('infrastructureSshKeys').createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true });    this.db = this.client.db();
     await this.collection('infrastructureResources').createIndex({ workspaceId: 1, kind: 1, legacyResourceId: 1 }, { unique: true, partialFilterExpression: { legacyResourceId: { $type: 'string' } } });
     this.connected = true;
@@ -1538,6 +1539,22 @@ export class MongoDatabase implements Database {
       };
     }
     const row = this.infrastructureTenantMappings.get(legacyUserId);
+    return row ? { ...row } : undefined;
+  }
+
+  async getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    if (this.useMongo()) {
+      const row = await this.collection('infrastructureTenantMappings').findOne({ legacyOrganizationId });
+      if (!row) return undefined;
+      return {
+        legacyUserId: row.legacyUserId,
+        legacyOrganizationId: row.legacyOrganizationId ?? null,
+        deplogramUserId: row.deplogramUserId,
+        workspaceId: row.workspaceId,
+        mappedAt: row.mappedAt,
+      };
+    }
+    const row = [...this.infrastructureTenantMappings.values()].find((item) => item.legacyOrganizationId === legacyOrganizationId);
     return row ? { ...row } : undefined;
   }
 
