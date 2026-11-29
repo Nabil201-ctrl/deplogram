@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/app-shell/error-state"
 import {
   useConnectNairaCloud,
-  useCreateNairaCloudCheckout,
+  useNairaCloudCheckout,
   useCreateNairaCloudInstance,
   useDisconnectNairaCloud,
   useNairaCloudConnection,
@@ -128,7 +128,7 @@ function NairaCloudCompute() {
   const sshKeys = useNairaCloudSshKeys(connection.data?.connected === true)
   const instances = useNairaCloudInstances(connection.data?.connected === true)
   const create = useCreateNairaCloudInstance()
-  const checkout = useCreateNairaCloudCheckout()
+  const checkout = useNairaCloudCheckout()
   const confirm = useConfirm()
 
   const [planId, setPlanId] = React.useState("")
