@@ -121,6 +121,17 @@ Before implementing each operation, inspect the actual NairaCloud controller, DT
 
 Use service credentials with least privilege, request IDs, idempotency keys for create/billing operations, bounded timeouts, and structured audit logs. Never put NairaCloud admin credentials or node-agent HMAC secrets in frontend variables.
 
+### NairaCloud authentication finding
+
+The current NairaCloud API accepts `nc_live_` API keys and authenticates each key as its owning NairaCloud user. The instance-create endpoint uses that authenticated user for ownership and billing. This means a single platform-owner API key must **not** be used for every Deplogram customer: it would centralize ownership and charges under the wrong account.
+
+The integration must choose one of these explicit models before provisioning is enabled:
+
+1. **Linked customer account:** each Deplogram customer links their own NairaCloud account, and Deplogram stores a revocable credential encrypted server-side. This requires a safe credential-linking and rotation flow.
+2. **First-party delegated integration:** add a NairaCloud service identity/token with narrowly scoped, auditable customer delegation for instance provisioning and lifecycle operations. This is preferable long term and requires a corresponding NairaCloud API capability.
+
+Do not treat the existing broad `nc_live_` key as a least-privilege service token. Do not store it in browser storage or return it after initial submission. Managed provisioning stays disabled until ownership, billing consent, revocation, and audit semantics are implemented.
+
 ## Data model direction
 
 This is a target model, not a migration script. Map it to the actual Deplogram schema before changing tables.
