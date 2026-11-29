@@ -25,6 +25,7 @@ export function InfrastructureSshKeysManager() {
   const [publicKey, setPublicKey] = React.useState("")
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
+  const [deletingId, setDeletingId] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
 
   const load = React.useCallback(async () => {
@@ -41,6 +42,24 @@ export function InfrastructureSshKeysManager() {
   }, [])
 
   React.useEffect(() => { void load() }, [load])
+
+  const remove = async (key: SshKey) => {
+    if (!window.confirm(`Remove the SSH key “${key.name}” from this workspace?`)) return
+    setDeletingId(key.id)
+    setError(null)
+    try {
+      await apiFetch(`/v1/infrastructure/ssh-keys/${encodeURIComponent(key.id)}`, {
+        schema: z.null(),
+        method: "DELETE",
+      })
+      setKeys((current) => current.filter((item) => item.id !== key.id))
+      notify.success("SSH key removed from this workspace.")
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Couldn't remove this SSH key.")
+    } finally {
+      setDeletingId(null)
+    }
+  }
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -129,6 +148,9 @@ export function InfrastructureSshKeysManager() {
                     void navigator.clipboard.writeText(key.publicKey).then(() => notify.success("Public key copied.")).catch(() => notify.error("Clipboard access was blocked."))
                   }}>
                     <Icon name="copy" size="xs" />
+                  </Button>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Remove ${key.name}`} disabled={deletingId !== null} loading={deletingId === key.id} onClick={() => void remove(key)}>
+                    <Icon name="trash-2" size="xs" />
                   </Button>
                 </div>
               </article>
