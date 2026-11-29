@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NotFoundException } from '@nestjs/common';
 import { InMemoryDatabase } from '../database/in-memory-database.js';
 import { InfrastructureResourcesService } from './infrastructure-resources.service.js';
 
@@ -18,6 +19,7 @@ describe('InfrastructureResourcesService', () => {
     expect(first).toEqual(retry);
     expect(first.workspaceId).toBe(workspace.id);
     expect((await service.list(auth.viewer.id, 'instance'))).toEqual([first]);
+    expect(await service.get(auth.viewer.id, first.id)).toEqual(first);
   });
 
   it('does not import a resource without an immutable tenant mapping', async () => {
@@ -34,6 +36,8 @@ describe('InfrastructureResourcesService', () => {
     const firstWorkspace = await db.currentWorkspace(first.viewer.id);
     const secondWorkspace = await db.currentWorkspace(second.viewer.id);
     const resource = await db.createInfrastructureResource({ workspaceId: firstWorkspace.id, kind: 'node', name: 'node-1', status: 'running', provider: 'manual', region: null, legacyResourceId: null, cpu: null, memoryMb: null, diskGb: null });
+    const service = new InfrastructureResourcesService(db as never);
+    await expect(service.get(second.viewer.id, resource.id)).rejects.toBeInstanceOf(NotFoundException);
     expect(await db.getInfrastructureResource(secondWorkspace.id, resource.id)).toBeUndefined();
   });
 });
