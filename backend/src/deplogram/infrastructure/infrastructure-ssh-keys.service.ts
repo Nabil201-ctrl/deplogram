@@ -73,7 +73,7 @@ export class InfrastructureSshKeysService {
       });
     } catch (error) {
       const candidate = error as { code?: string; message?: string };
-      if (candidate.code === '23505' || candidate.code === 11000 || candidate.message?.includes('fingerprint already exists')) {
+      if (candidate.code === '23505' || String(candidate.code) === '11000' || candidate.message?.includes('fingerprint already exists')) {
         throw new ConflictException('This SSH key is already registered in this workspace.');
       }
       throw error;
