@@ -7,7 +7,10 @@ import {
   IsNotEmpty,
   IsOptional,
   IsNumber,
+  IsIn,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 class ProjectConfigDto {
   @ApiPropertyOptional({ example: 'npm run build' })
@@ -43,6 +46,17 @@ export class EnvVarValueDto {
   value: string | null;
 }
 
+export class ProjectDeploymentTargetDto {
+  @ApiProperty({ enum: ['nairacloud', 'ssh'] })
+  @IsIn(['nairacloud', 'ssh'])
+  provider: 'nairacloud' | 'ssh';
+
+  @ApiProperty({ example: 'inst_123' })
+  @IsString()
+  @IsNotEmpty()
+  resourceId: string;
+}
+
 export class CreateProjectDto {
   @ApiProperty({ example: 'storefront' })
   @IsString()
@@ -74,6 +88,11 @@ export class CreateProjectDto {
 
   @ApiProperty({ type: [EnvVarValueDto], example: [{ key: 'SECRET', value: 'value' }] })
   env: { key: string; value: string }[];
+
+  @ApiProperty({ type: ProjectDeploymentTargetDto })
+  @ValidateNested()
+  @Type(() => ProjectDeploymentTargetDto)
+  target: ProjectDeploymentTargetDto;
 }
 
 export class ProjectUpdateDto {
@@ -157,6 +176,9 @@ export class ProjectSummaryDto {
 
   @ApiProperty({ example: 'main' })
   branch: string;
+
+  @ApiPropertyOptional({ type: ProjectDeploymentTargetDto, nullable: true })
+  target: ProjectDeploymentTargetDto | null;
 
   @ApiProperty({ example: '2026-10-20T04:11:53.680Z' })
   updatedAt: string;
