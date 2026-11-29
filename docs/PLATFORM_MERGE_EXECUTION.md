@@ -90,3 +90,31 @@ Deplogram is a separate NestJS modular backend with its own session/authenticati
 ## Current branch safety
 
 All implementation belongs in Nabil201-ctrl/deplogram on feat/nairacloud-platform-integration and PR #1. Keep master untouched and keep the PR in draft until the implementation and security checks are complete.
+
+## Latest continuation — 2026-11-29
+
+### Completed in this continuation
+- Updated `/dashboard/usage` with direct workspace-scoped links to Projects, Deployments, Storage, and API usage. These links lead to the existing Deplogram resource pages rather than a separate NairaCloud dashboard.
+- Confirmed the frontend CI workflow was triggered for the usage-page change; its final result is still pending at the time of this update.
+- Confirmed backend CI passed for the same branch head before the frontend-only change.
+
+### Backend composition finding
+
+A direct import of NairaCloud's existing `CoreModule` into Deplogram would be unsafe and is not the backend merge:
+
+- NairaCloud's `CoreModule` configures its own global `APP_GUARD` chain, including `CombinedAuthGuard`, `RolesGuard`, `MfaGuard`, `CsrfGuard`, `AgentMutationGuard`, and throttling.
+- It imports NairaCloud's own `MongooseModule`, Redis, BullMQ queues, provider registry, and the complete customer-facing domain module graph.
+- Deplogram already owns the canonical session middleware, user identity, workspace authorization, and persistence abstraction. Importing the full module would reintroduce a second customer auth/tenant boundary and a separate persistence authority.
+- NairaCloud's instance-platform bridge also reads and writes Mongoose models directly and resolves ownership through NairaCloud `userId` / `organizationId`; it is not yet workspace-aware.
+
+The correct one-backend implementation is a Deplogram NestJS modular composition: extract the compute domain services from NairaCloud's customer auth and global module wiring, replace user-centric persistence access with a Deplogram workspace-scoped repository/adapter, then register those compute modules in the existing Deplogram application. Internal worker and node-agent processes can remain separate operational processes, but they must consume authenticated, workspace-scoped jobs from this same platform control plane.
+
+### Remaining blockers before the backend can be called merged
+1. Complete a model-by-model mapping for NairaCloud users, organizations, instances, clusters, plans, nodes, SSH keys, subscriptions, invoices, usage metrics, and audit events to Deplogram workspace ownership.
+2. Replace the Mongoose-specific bridge with a repository boundary that supports Deplogram's selected persistent database engine; preserve stable resource IDs and legacy data.
+3. Remove NairaCloud's customer authentication and global guards from the extracted compute module graph. Keep node-agent HMAC authentication and internal service authorization.
+4. Register the workspace-aware compute modules in Deplogram's existing `DeplogramModule` and expose first-party instance/cluster/SSH-key/usage APIs.
+5. Migrate the NairaCloud compute UI into Deplogram routes and connect all pages to those first-party APIs.
+6. Replace the current customer API-key connection UI only when the first-party resource APIs and migration path are operational; do not strand existing customers or resources.
+
+No claim is made that managed compute provisioning, cluster management, or unified compute usage is live in Deplogram yet. The usage-page links added above navigate to existing Deplogram pages only; compute usage will be added to the same usage contract after the workspace-aware compute repository is available.
