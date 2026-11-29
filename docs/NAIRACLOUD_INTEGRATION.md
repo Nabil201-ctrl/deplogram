@@ -20,9 +20,11 @@ The integration branch currently includes the first backend foundation:
 - Provider readiness is informational only. Neither SSH deploy nor NairaCloud provisioning is enabled by this endpoint.
 - Project reads and project-scoped mutations now verify that the project belongs to the authenticated user's current workspace. The Postgres project mapper now includes `workspace_id`, so the check works with persistent storage as well as the in-memory and Mongo stores.
 - Deployment detail, logs, redeploy and rollback operations now verify workspace ownership through the parent project.
-- Unit tests cover provider readiness and cross-workspace access denial.
+- Unit tests cover provider readiness, cross-workspace access denial, repository ownership, and use of the selected branch's real head commit.
+- Project creation rejects repositories that are not connected to the authenticated user. Branch listing and runtime detection apply the same repository ownership check.
+- Added backend CI. The latest run for the current integration head completed tests, lint, and build successfully.
 
-The repository connector can commit changes and open pull requests, but it cannot execute the repository's build/test commands. CI or a local checkout must run `npm test`, `npm run lint`, and `npm run build` before this branch is considered merge-ready.
+This is still a foundation, not a completed deployment platform: the deployment lifecycle currently has simulated execution, and neither provider has a real deploy runner.
 
 ## What the repositories currently contain
 
@@ -123,11 +125,11 @@ Use service credentials with least privilege, request IDs, idempotency keys for 
 
 ### NairaCloud authentication finding
 
-The current NairaCloud API accepts `nc_live_` API keys and authenticates each key as its owning NairaCloud user. The instance-create endpoint uses that authenticated user for ownership and billing. This means a single platform-owner API key must **not** be used for every Deplogram customer: it would centralize ownership and charges under the wrong account.
+The current NairaCloud API accepts `nc_live_` API keys and authenticates each key as its owning NairaCloud user. `POST /v1/instances` uses that authenticated user for instance ownership and billing; `GET /v1/instances` lists that user's instances, and `GET /v1/instances/capacity/check` checks capacity for that account. API keys are created from the authenticated account's `/api-keys` endpoint and returned once. This means a single platform-owner API key must **not** be used for every Deplogram customer: it would centralize ownership and charges under the wrong account.
 
 The integration must choose one of these explicit models before provisioning is enabled:
 
-1. **Linked customer account:** each Deplogram customer links their own NairaCloud account, and Deplogram stores a revocable credential encrypted server-side. This requires a safe credential-linking and rotation flow.
+1. **Linked customer account (practical first release):** each Deplogram customer creates an API key in their own NairaCloud account, then links it to Deplogram. Deplogram stores a revocable credential encrypted server-side and uses it only for that customer's NairaCloud API calls. This requires a safe credential-linking, validation, rotation, deletion, and billing-consent flow.
 2. **First-party delegated integration:** add a NairaCloud service identity/token with narrowly scoped, auditable customer delegation for instance provisioning and lifecycle operations. This is preferable long term and requires a corresponding NairaCloud API capability.
 
 Do not treat the existing broad `nc_live_` key as a least-privilege service token. Do not store it in browser storage or return it after initial submission. Managed provisioning stays disabled until ownership, billing consent, revocation, and audit semantics are implemented.
