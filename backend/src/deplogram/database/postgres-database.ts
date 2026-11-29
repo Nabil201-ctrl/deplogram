@@ -818,6 +818,7 @@ export class PostgresDatabase implements Database {
       envCount: env.length,
       config: typeof row.config === 'string' ? JSON.parse(row.config) : row.config,
       env,
+      workspaceId: row.workspace_id,
     };
   }
 
