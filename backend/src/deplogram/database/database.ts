@@ -489,6 +489,7 @@ export abstract class Database {
   /** Immutable mapping used during the legacy infrastructure migration. */
   abstract createInfrastructureSshKey(input: Omit<InfrastructureSshKey, 'id' | 'createdAt'>): Promise<InfrastructureSshKey>;
   abstract listInfrastructureSshKeys(workspaceId: string): Promise<InfrastructureSshKey[]>;
+  abstract deleteInfrastructureSshKey(workspaceId: string, id: string): Promise<boolean>;
   abstract createInfrastructureResource(input: Omit<InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<InfrastructureResource>;
   abstract listInfrastructureResources(workspaceId: string, kind?: InfrastructureResourceKind): Promise<InfrastructureResource[]>;
   abstract getInfrastructureResource(workspaceId: string, id: string): Promise<InfrastructureResource | undefined>;
