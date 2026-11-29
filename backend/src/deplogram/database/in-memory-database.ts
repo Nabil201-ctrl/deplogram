@@ -603,6 +603,7 @@ export class InMemoryDatabase implements Database {
         rootDirectory: input.config.rootDirectory,
       },
       env: this.applyEnv(input.env),
+      target: input.target ?? null,
       workspaceId,
     };
     this.projects.set(project.id, project);
