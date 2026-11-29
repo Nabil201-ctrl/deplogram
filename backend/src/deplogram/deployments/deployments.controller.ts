@@ -63,8 +63,8 @@ export class DeploymentController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Deployment not found' })
   async getDeployment(@Req() req: Request, @Param('id') id: string) {
-    requireUser(req);
-    const deployment = await this.deployments.getDeployment(id);
+    const userId = requireUser(req).id;
+    const deployment = await this.deployments.getDeployment(id, userId);
     if (!deployment) throw new NotFoundException('That deployment does not exist.');
     return deployment;
   }
@@ -92,8 +92,8 @@ export class DeploymentController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Deployment not found' })
   async redeploy(@Req() req: Request, @Param('id') id: string) {
-    requireUser(req);
-    return this.deployments.redeploy(id);
+    const userId = requireUser(req).id;
+    return this.deployments.redeploy(id, userId);
   }
 
   @Post(':id/rollback')
@@ -105,8 +105,8 @@ export class DeploymentController {
   @ApiResponse({ status: 404, description: 'Deployment not found' })
   @ApiResponse({ status: 409, description: 'No earlier deployment to roll back to' })
   async rollback(@Req() req: Request, @Param('id') id: string) {
-    requireUser(req);
-    return this.deployments.rollback(id);
+    const userId = requireUser(req).id;
+    return this.deployments.rollback(id, userId);
   }
 }
 
