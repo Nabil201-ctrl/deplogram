@@ -102,6 +102,8 @@ function sanitizeInstance(doc: unknown): unknown {
   const out = { ...(json as Record<string, unknown>) };
   delete out.rootPasswordEnc;
   delete out.rootPassword;
+  delete out.envEnc;
+  delete out.env;
   const installed = out.installedApp as
     { routeLabel?: string; installId?: string } | null | undefined;
   const appLabel = installed?.routeLabel || installed?.installId;
@@ -647,6 +649,8 @@ export class InstancesService {
       const usage = usageById.get(i.id) ?? EMPTY_USAGE;
       const row = i.toJSON() as any;
       delete row.rootPasswordEnc;
+      delete row.envEnc;
+      delete row.env;
       const lifecycleStatus = row.status as string;
       const displayStatus = effectiveInstanceStatus(lifecycleStatus, node);
       const routes = publicizeRoutes(instanceRoutesOf(row), row.hostname, node?.ip, node?.ipv6);
@@ -708,6 +712,8 @@ export class InstancesService {
     // never return plaintext on GET (opts.revealSecrets ignored for passwords).
     delete json.rootPasswordEnc;
     delete json.rootPassword;
+    delete json.envEnc;
+    delete json.env;
     const lifecycleStatus = instance.status as string;
     const displayStatus = effectiveInstanceStatus(lifecycleStatus, node);
     const uptimeSeconds =
