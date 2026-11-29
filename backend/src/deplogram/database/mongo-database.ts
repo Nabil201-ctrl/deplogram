@@ -1506,7 +1506,7 @@ export class MongoDatabase implements Database {
     return this.infrastructureResources.delete(id);
   }
 
-  async __getInfrastructureResourceAnchor(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+  async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
     if (this.useMongo()) {
       const row = await this.collection('infrastructureResources').findOne({ _id: id, workspaceId });
       return row ? this.mapInfrastructureResource(row) : undefined;
