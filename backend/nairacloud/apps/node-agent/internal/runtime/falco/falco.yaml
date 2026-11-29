@@ -1,0 +1,55 @@
+# NairaCloud Falco Configuration (Falco >= 0.44 / modern_ebpf)
+#
+# Legacy eBPF was removed in Falco 0.44. On Ubuntu 26.04+ (and any host with
+# BTF + BPF JIT) we run engine.kind=modern_ebpf. install.sh may still fall
+# back to Falco 0.38 + a clang-14-built legacy probe on older kernels only.
+#
+# EVENTS: JSON lines to /var/log/falco/falco.log (keep_alive). The watchdog
+# tails that file; gRPC stays off.
+
+rules_files:
+  - /etc/falco/falco_rules.yaml
+  - /opt/nairacloud/falco/nairacloud-rules.yaml
+
+# Container metadata plugin (required by Falco >= 0.41 for container.* fields).
+plugins:
+  - name: container
+    library_path: libcontainer.so
+    init_config:
+      label_max_len: 100
+      with_size: false
+
+load_plugins: [container]
+
+engine:
+  kind: modern_ebpf
+
+# Activate the full syscall set so nairacloud rules that match high-volume
+# events (e.g. write/mount) are not silently skipped on Falco >= 0.45.
+base_syscalls:
+  all: true
+
+# Rules already scope to nairacloud instances; no global filter key (removed in 0.45 schema).
+priority: warning
+
+json_output: true
+json_include_output_property: true
+json_include_tags_property: true
+json_include_message_property: true
+json_include_output_fields: true
+
+stdout_output:
+  enabled: true
+
+file_output:
+  enabled: true
+  keep_alive: true
+  filename: /var/log/falco/falco.log
+
+grpc_output:
+  enabled: false
+grpc:
+  enabled: false
+
+webserver:
+  enabled: false
