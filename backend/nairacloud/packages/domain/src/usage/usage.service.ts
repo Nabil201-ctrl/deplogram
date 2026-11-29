@@ -7,6 +7,8 @@ import {
   InstanceStatus,
   NodeModel,
   PlanModel,
+  PartnerProgramModel,
+  PartnerUsageModel,
   SubscriptionModel,
   UsageMetricModel,
   UsageRollupModel,
@@ -227,6 +229,115 @@ export class UsageService {
         pids: Math.round(avgOf((p) => p.pids ?? 0)),
       },
       points,
+    };
+  }
+
+
+  /**
+   * Reconcile a Deplogram workspace against the single platform partner
+   * billing principal. The monthly row is an idempotent snapshot keyed by
+   * partner + workspace + month; it is a chargeback record, not a payment.
+   */
+  async reconcilePlatformWorkspace(input: {
+    workspaceId: string;
+    organizationId: string;
+    partnerId: string;
+  }) {
+    const periodStart = new Date();
+    periodStart.setUTCDate(1);
+    periodStart.setUTCHours(0, 0, 0, 0);
+
+    const instances = await InstanceModel.find({
+      platformWorkspaceId: input.workspaceId,
+      platformLegacyOrganizationId: input.organizationId,
+      partnerId: input.partnerId,
+      deletedAt: null,
+      status: { $ne: InstanceStatus.DELETED },
+    }).select('_id planId status');
+
+    const ids = instances.map((instance) => String(instance.id));
+    const [plans, metrics, partner] = await Promise.all([
+      instances.length
+        ? PlanModel.find({ _id: { $in: [...new Set(instances.map((item) => item.planId))] } })
+        : [],
+      ids.length
+        ? UsageMetricModel.aggregate([
+            { $match: { instanceId: { $in: ids }, timestamp: { $gte: periodStart } } },
+            {
+              $group: {
+                _id: '$instanceId',
+                cpuPct: { $avg: '$cpuPct' },
+                ramMb: { $max: '$ramMb' },
+                diskGb: { $max: '$diskGb' },
+                networkMb: { $max: '$networkMb' },
+                samples: { $sum: 1 },
+              },
+            },
+          ])
+        : [],
+      PartnerProgramModel.findOne({ _id: input.partnerId, isActive: true }),
+    ]);
+    if (!partner) throw new AppError('PLATFORM_BILLING_UNAVAILABLE', 'Deplogram billing principal is not active.', 503);
+
+    const planById = new Map(plans.map((plan) => [String(plan.id), plan]));
+    const metricById = new Map(metrics.map((metric: any) => [String(metric._id), metric]));
+    const items = instances.map((instance) => {
+      const plan = planById.get(String(instance.planId));
+      const metric = metricById.get(String(instance.id));
+      const rateCard = partner.rateCard as unknown as Map<string, number> | undefined;
+      const unitPriceNgn = plan
+        ? (rateCard?.get?.(String(plan.slug)) ?? Math.round(plan.priceNgn * (1 - partner.wholesaleDiscount)))
+        : 0;
+      return {
+        instanceId: String(instance.id),
+        status: instance.status,
+        planId: String(instance.planId),
+        plan: plan?.name ?? plan?.slug ?? 'Unknown plan',
+        unitPriceNgn,
+        usage: metric ? {
+          averageCpuPct: Math.round((metric.cpuPct ?? 0) * 100) / 100,
+          peakRamMb: Math.round(metric.ramMb ?? 0),
+          peakDiskGb: Math.round((metric.diskGb ?? 0) * 100) / 100,
+          latestNetworkMb: Math.round((metric.networkMb ?? 0) * 100) / 100,
+          samples: metric.samples ?? 0,
+        } : { averageCpuPct: 0, peakRamMb: 0, peakDiskGb: 0, latestNetworkMb: 0, samples: 0 },
+      };
+    });
+    const totals = {
+      instances: items.length,
+      running: items.filter((item) => item.status === InstanceStatus.RUNNING).length,
+      samples: items.reduce((sum, item) => sum + item.usage.samples, 0),
+      estimatedMonthlyNgn: items.reduce((sum, item) => sum + item.unitPriceNgn, 0),
+    };
+    await PartnerUsageModel.findOneAndUpdate(
+      {
+        partnerId: input.partnerId,
+        workspaceId: input.workspaceId,
+        period: 'monthly',
+        periodStart,
+      },
+      {
+        $set: {
+          instanceCount: totals.instances,
+          instancesBilled: totals.instances,
+          cpuPct: items.length ? items.reduce((sum, item) => sum + item.usage.averageCpuPct, 0) / items.length : 0,
+          ramMb: items.reduce((max, item) => Math.max(max, item.usage.peakRamMb), 0),
+          diskGb: items.reduce((max, item) => Math.max(max, item.usage.peakDiskGb), 0),
+          networkMb: items.reduce((max, item) => Math.max(max, item.usage.latestNetworkMb), 0),
+          samples: totals.samples,
+          totalNgn: totals.estimatedMonthlyNgn,
+          updatedAt: new Date(),
+        },
+        $setOnInsert: { partnerId: input.partnerId, workspaceId: input.workspaceId, period: 'monthly', periodStart },
+      },
+      { upsert: true, new: true },
+    );
+    return {
+      workspaceId: input.workspaceId,
+      billingPrincipalId: input.partnerId,
+      period: { start: periodStart.toISOString(), asOf: new Date().toISOString() },
+      totals,
+      items,
     };
   }
 
