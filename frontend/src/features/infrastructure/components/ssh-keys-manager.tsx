@@ -102,7 +102,7 @@ export function InfrastructureSshKeysManager() {
             <p className="text-sm text-muted-foreground">Only members of this workspace can use these registered keys.</p>
           </div>
           <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <Icon name="refresh-cw" size="xs" /> Refresh
+            <Icon name="refresh" size="xs" /> Refresh
           </Button>
         </div>
 
