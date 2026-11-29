@@ -499,6 +499,7 @@ export abstract class Database {
   abstract createInfrastructureResource(input: Omit<InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<InfrastructureResource>;
   abstract listInfrastructureResources(workspaceId: string, kind?: InfrastructureResourceKind): Promise<InfrastructureResource[]>;
   abstract getInfrastructureResource(workspaceId: string, id: string): Promise<InfrastructureResource | undefined>;
+  abstract deleteInfrastructureResource(workspaceId: string, id: string): Promise<boolean>;
   abstract createInfrastructureTenantMapping(mapping: InfrastructureTenantMapping): Promise<void>;
   abstract getInfrastructureTenantMapping(legacyUserId: string): Promise<InfrastructureTenantMapping | undefined>;
   abstract getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<InfrastructureTenantMapping | undefined>;
