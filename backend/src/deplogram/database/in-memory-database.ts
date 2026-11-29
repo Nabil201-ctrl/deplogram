@@ -314,6 +314,7 @@ export class InMemoryDatabase implements Database {
 
   async deleteAccount(userId: string): Promise<void> {
     this.users.delete(userId);
+    this.nairaCloudConnections.delete(userId);
     const workspaceId = this.workspaceOfUser.get(userId);
     this.workspaceOfUser.delete(userId);
     if (workspaceId) {
