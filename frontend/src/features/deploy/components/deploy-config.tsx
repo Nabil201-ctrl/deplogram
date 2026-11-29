@@ -35,7 +35,7 @@ function Tile({ label, icon, children, className }: { label: string; icon: IconN
 }
 
 function BranchTile({ branches, loading }: { branches?: Branch[]; loading: boolean }) {
-  const { control, setValue } = useFormContext<NewDeploymentValues>()
+  const { control, register, setValue } = useFormContext<NewDeploymentValues>()
   const branch = useWatch({ control, name: "branch" })
   return (
     <DropdownMenu>
@@ -153,6 +153,7 @@ function DeploymentTargetSelector() {
 
   return (
     <div className="grid gap-3">
+      <input type="hidden" {...register("targetInstanceId")} />
       <div className="surface-raised grid gap-2 rounded-xl border border-border/60 p-3.5">
         <div className="flex items-center gap-2 text-sm font-medium">
           <Icon name="server" size="sm" />
