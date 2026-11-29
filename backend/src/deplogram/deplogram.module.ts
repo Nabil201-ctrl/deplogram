@@ -30,6 +30,7 @@ import { WebhooksService } from './webhooks/webhooks.service.js';
 import { ApisController } from './apis/apis.controller.js';
 import { ApisService } from './apis/apis.service.js';
 import { ApiKeysController } from './apis/apis.controller.js';
+import { InfrastructureTenantMigrationService } from './infrastructure/infrastructure-tenant-migration.service.js';
 
 /**
  * Everything the web frontend needs under `/v1/*` — the product's API.
@@ -72,6 +73,7 @@ import { ApiKeysController } from './apis/apis.controller.js';
     WebhooksService,
     ApisService,
     DatabaseService,
+    InfrastructureTenantMigrationService,
   ],
   exports: [DatabaseService],
 })

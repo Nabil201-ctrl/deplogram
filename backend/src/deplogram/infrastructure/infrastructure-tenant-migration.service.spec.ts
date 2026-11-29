@@ -1,0 +1,66 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { DatabaseService } from '../database/database.service.js';
+import { InfrastructureTenantMigrationService } from './infrastructure-tenant-migration.service.js';
+
+describe('InfrastructureTenantMigrationService', () => {
+  let db: DatabaseService;
+  let service: InfrastructureTenantMigrationService;
+  let userId: string;
+
+  beforeEach(async () => {
+    db = new DatabaseService();
+    service = new InfrastructureTenantMigrationService(db);
+    const result = await db.signUp({
+      name: 'Compute Owner',
+      email: 'compute-owner@example.test',
+      password: 'test-password-123',
+    });
+    userId = result.viewer.id;
+  });
+
+  it('maps a legacy identity to the authenticated platform user workspace', async () => {
+    const workspace = await db.currentWorkspace(userId);
+    const mapping = await service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-42',
+      legacyOrganizationId: 'legacy-org-9',
+      deplogramUserId: userId,
+    });
+
+    expect(mapping.workspaceId).toBe(workspace.id);
+    expect(mapping.deplogramUserId).toBe(userId);
+    expect(await service.resolveLegacyWorkspace('legacy-user-42')).toEqual(mapping);
+  });
+
+  it('is idempotent for the same legacy identity and tenant', async () => {
+    const input = { legacyUserId: 'legacy-user-42', deplogramUserId: userId };
+    const first = await service.mapLegacyIdentity(input);
+    const retry = await service.mapLegacyIdentity(input);
+    expect(retry).toEqual(first);
+  });
+
+  it('rejects a remap to a different Deplogram tenant', async () => {
+    await service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-42',
+      deplogramUserId: userId,
+    });
+    const other = await db.signUp({
+      name: 'Other Owner',
+      email: 'other-owner@example.test',
+      password: 'test-password-123',
+    });
+
+    await expect(service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-42',
+      deplogramUserId: other.viewer.id,
+    })).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('does not create a mapping for a missing Deplogram user', async () => {
+    await expect(service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-missing',
+      deplogramUserId: 'missing-user',
+    })).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
