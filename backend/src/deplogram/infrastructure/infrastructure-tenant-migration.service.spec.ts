@@ -97,6 +97,39 @@ describe('InfrastructureTenantMigrationService', () => {
     })).rejects.toBeInstanceOf(ConflictException);
   });
 
+
+  it('resolves the current workspace through its immutable organization mapping', async () => {
+    const workspace = await db.currentWorkspace(userId);
+    await service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-42',
+      legacyOrganizationId: 'legacy-org-9',
+      deplogramUserId: userId,
+    });
+
+    await expect(service.resolveCurrentWorkspace(userId)).resolves.toEqual({
+      workspaceId: workspace.id,
+      legacyOrganizationId: 'legacy-org-9',
+      legacyUserId: 'legacy-user-42',
+    });
+  });
+
+  it('rejects a workspace with no NairaCloud organization mapping', async () => {
+    await expect(service.resolveCurrentWorkspace(userId)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('rejects mapping a second legacy organization to the same workspace', async () => {
+    await service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-42',
+      legacyOrganizationId: 'legacy-org-9',
+      deplogramUserId: userId,
+    });
+    await expect(service.mapLegacyIdentity({
+      legacyUserId: 'legacy-user-43',
+      legacyOrganizationId: 'legacy-org-10',
+      deplogramUserId: userId,
+    })).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('does not create a mapping for a missing Deplogram user', async () => {
     await expect(service.mapLegacyIdentity({
       legacyUserId: 'legacy-user-missing',
