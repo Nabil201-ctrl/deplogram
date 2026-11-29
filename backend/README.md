@@ -58,7 +58,8 @@ next to the frontend, keep `PORT=3001` and set
 | `GITHUB_CALLBACK_URL` / `FRONTEND_ORIGIN` | OAuth redirect target and where the callback sends the browser afterwards. |
 | `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | SMTP settings for `/email/send`. Auth is skipped when user/pass are unset (Mailpit, local relays). |
 | `SIGN_IN_ENABLED` | Whether `/v1/auth/sign-in` accepts credentials (default `true`). |
-| `CORS_ORIGIN` | Comma-separated frontend origins allowed to send the session cookie. Defaults to reflecting the request origin. |\n| `NAIRACLOUD_API_URL` | Optional HTTPS origin for the read-only NairaCloud `/health` check. HTTP localhost is accepted outside production. No provisioning is performed by this integration check. |
+| `CORS_ORIGIN` | Comma-separated frontend origins allowed to send the session cookie. Defaults to reflecting the request origin. |
+| `NAIRACLOUD_API_URL` | Optional HTTPS origin for the read-only NairaCloud `/health` check. HTTP localhost is accepted outside production. No provisioning is performed by this integration check. |
 
 ## The `/v1/*` API
 
@@ -113,7 +114,15 @@ fields are `null` when they do not apply.
 Deployments move through `QUEUED → BUILDING → (BUILD_FAILED \| DEPLOY_FAILED) → RUNNING`, or end in
 `CRASHED`. A running build is simulated with timers, so the frontend can watch it happen.
 
-### Deployment providers (integration foundation)\n\n| Method & path | Description |\n| --- | --- |\n| `GET /v1/deployment-targets/providers` | Authenticated, read-only readiness status for external SSH and managed NairaCloud targets. |\n\nSet `NAIRACLOUD_API_URL` to the NairaCloud API origin (for example `https://api.nairacloud.xyz`). The backend checks only the configured origin's `/health` endpoint with a three-second timeout. It rejects non-HTTPS remote URLs and does not accept a URL from the request, so this endpoint is not an arbitrary URL fetcher. A healthy response means only that the control plane is reachable; provisioning and deployment remain disabled until service authentication, tenant/resource ownership mapping, and real deployment runners are implemented. SSH is reported as not implemented until host-key verification, credential protection, and an isolated runner are available.\n\n### Git (simulated)
+### Deployment providers (integration foundation)
+
+| Method & path | Description |
+| --- | --- |
+| `GET /v1/deployment-targets/providers` | Authenticated, read-only readiness status for external SSH and managed NairaCloud targets. |
+
+Set `NAIRACLOUD_API_URL` to the NairaCloud API origin (for example `https://api.nairacloud.xyz`). The backend checks only the configured origin's `/health` endpoint with a three-second timeout. It rejects non-HTTPS remote URLs and does not accept a URL from the request, so this endpoint is not an arbitrary URL fetcher. A healthy response means only that the control plane is reachable; provisioning and deployment remain disabled until service authentication, tenant/resource ownership mapping, and real deployment runners are implemented. SSH is reported as not implemented until host-key verification, credential protection, and an isolated runner are available.
+
+### Git (simulated)
 
 The UI offers a Git account to connect and repositories to import. These endpoints behave as
 if they talked to GitHub; in this build they are driven by the seeded store.
