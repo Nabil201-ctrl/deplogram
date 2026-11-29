@@ -30,8 +30,15 @@ export class ProjectsService {
     return summaries;
   }
 
-  async getProject(id: string): Promise<Project | undefined> {
-    return this.db.getProject(id);
+  async getProject(id: string, userId: string): Promise<Project | undefined> {
+    const project = await this.db.getProject(id);
+    if (!project) return undefined;
+
+    // Never authorize access by project ID alone. A project must belong to the
+    // authenticated user's current workspace before it can be read or mutated.
+    const workspace = await this.db.currentWorkspace(userId);
+    if (!project.workspaceId || project.workspaceId !== workspace.id) return undefined;
+    return project;
   }
 
   async createProject(userId: string, input: {
