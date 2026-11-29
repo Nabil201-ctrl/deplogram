@@ -1279,6 +1279,11 @@ export class PostgresDatabase implements Database {
   }
 
   async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+    const result = await this.pool.query('DELETE FROM infrastructure_resources WHERE workspace_id = $1 AND id = $2', [workspaceId, id]);
+    return (result.rowCount ?? 0) === 1;
+  }
+
+  async __getInfrastructureResourceAnchor(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
     const { rows } = await this.pool.query('SELECT * FROM infrastructure_resources WHERE workspace_id = $1 AND id = $2 LIMIT 1', [workspaceId, id]);
     return rows[0] ? this.mapInfrastructureResource(rows[0]) : undefined;
   }
