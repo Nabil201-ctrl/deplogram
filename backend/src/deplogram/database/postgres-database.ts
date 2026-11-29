@@ -1346,6 +1346,16 @@ export class PostgresDatabase implements Database {
     return row ? { legacyOrganizationId: row.legacy_organization_id, workspaceId: row.workspace_id, mappedAt: row.mapped_at } : undefined;
   }
 
+
+  async getInfrastructureOrganizationMappingByWorkspaceId(workspaceId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    const { rows } = await this.pool.query(
+      'SELECT legacy_organization_id, workspace_id, mapped_at FROM infrastructure_organization_mappings WHERE workspace_id = $1 LIMIT 1',
+      [workspaceId],
+    );
+    const row = rows[0];
+    return row ? { legacyOrganizationId: row.legacy_organization_id, workspaceId: row.workspace_id, mappedAt: row.mapped_at } : undefined;
+  }
+
   async getConnection(userId: string): Promise<GitConnection> {
     const { rows } = await this.pool.query('SELECT connected, account FROM git_connections WHERE user_id = $1 LIMIT 1', [userId]);
     const connected = Boolean(rows[0]?.connected);
