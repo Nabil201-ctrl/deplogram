@@ -1,20 +1,203 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+  ServiceUnavailableException,
+  UseGuards,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiExcludeController } from '@nestjs/swagger';
+import { IsIn, IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { Public, SkipCsrf } from '@nairacloud/common';
+import {
+  OrganizationModel,
+  PartnerProgramModel,
+  UserModel,
+} from '@nairacloud/mongoose';
+import { CreateInstanceDto } from '../instances/dto/instance.dto';
+import { InstancesService } from '../instances/instances.service';
+import { UsageService } from '../usage/usage.service';
 import { PlatformServiceHmacGuard } from './platform-service-hmac.guard';
+
+class PlatformActionDto {
+  @IsString()
+  @IsIn(['start', 'stop', 'restart'])
+  action!: 'start' | 'stop' | 'restart';
+}
+
+class PlatformPaginationDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10_000)
+  page = 1;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit = 20;
+}
 
 @ApiExcludeController()
 @Public()
 @SkipCsrf()
 @UseGuards(PlatformServiceHmacGuard)
-@Controller('internal/v1/platform')
+@Controller('internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId')
 export class PlatformInternalController {
-  @Get('health')
-  health() {
+  constructor(
+    private readonly config: ConfigService,
+    private readonly instances: InstancesService,
+    private readonly usage: UsageService,
+  ) {}
+
+  @Get('instances')
+  async list(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Query() query: PlatformPaginationDto,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.instances.listForPlatform(
+      context.userId,
+      context.scope,
+      Number(query.page) || 1,
+      Number(query.limit) || 20,
+    );
+  }
+
+  @Get('instances/:id')
+  async get(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('id') id: string,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.instances.getForPlatform(context.userId, context.scope, id);
+  }
+
+  @Post('instances')
+  async create(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Body() dto: CreateInstanceDto,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    // Deplogram owns the customer-facing billing relationship. NairaCloud
+    // bills the single platform partner principal and returns a one-time
+    // password only to the authenticated Deplogram control plane.
+    const password = dto.rootPassword || randomBytes(24).toString('base64url') + 'A1!';
+    const result = await this.instances.createForPlatform(
+      context.userId,
+      context.partnerId,
+      context.scope,
+      { ...dto, authMethod: 'password', rootPassword: password },
+    );
     return {
-      status: 'ok',
-      service: 'nairacloud-control-plane',
-      timestamp: new Date().toISOString(),
+      ...result,
+      credentials: { username: 'root', password },
+      billing: { principal: 'deplogram-platform', mode: 'partner-wholesale' },
+    };
+  }
+
+  @Post('instances/:id/actions')
+  async action(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('id') id: string,
+    @Body() body: PlatformActionDto,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    const action = body.action === 'restart' ? 'REBOOT' : body.action.toUpperCase() as 'START' | 'STOP';
+    return this.instances.actionForPlatform(context.userId, context.scope, id, action);
+  }
+
+  @Delete('instances/:id')
+  @HttpCode(202)
+  async remove(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('id') id: string,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.instances.removeForPlatform(context.userId, context.scope, id);
+  }
+
+  @Get('usage')
+  async reconcileUsage(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.usage.reconcilePlatformWorkspace({
+      workspaceId: context.scope.workspaceId,
+      organizationId: context.scope.organizationId,
+      partnerId: context.partnerId,
+    });
+  }
+
+  private async context(workspaceId: string, organizationId: string) {
+    if (!workspaceId || !organizationId || workspaceId.length > 128 || organizationId.length > 128) {
+      throw new BadRequestException('Invalid platform workspace context.');
+    }
+    const userId = this.config.get<string>('DEPLOGRAM_PLATFORM_USER_ID');
+    const partnerId = this.config.get<string>('DEPLOGRAM_PARTNER_PROGRAM_ID');
+    const email = this.config.get<string>('DEPLOGRAM_PLATFORM_EMAIL');
+    if (!userId || !partnerId || !email) {
+      throw new ServiceUnavailableException('Deplogram platform billing principal is not configured.');
+    }
+
+    // Bootstrap a non-login service user and its single NairaCloud partner
+    // account. The partner API token is deliberately unusable: all calls must
+    // pass the HMAC guard above.
+    await UserModel.updateOne(
+      { _id: userId },
+      { $setOnInsert: { email, name: 'Deplogram Platform', role: 'PARTNER' } },
+      { upsert: true },
+    );
+    const user = await UserModel.findOne({ _id: userId }).select('role').lean() as { role?: string } | null;
+    if (user?.role !== 'PARTNER') {
+      throw new ServiceUnavailableException('Configured Deplogram platform user is not a partner principal.');
+    }
+
+    await PartnerProgramModel.updateOne(
+      { _id: partnerId },
+      {
+        $setOnInsert: {
+          companyName: 'Deplogram Platform',
+          contactEmail: email,
+          tier: 'enterprise',
+          wholesaleDiscount: 0,
+          isActive: true,
+          apiTokenPrefix: 'deplogram-internal',
+          apiToken: '!disabled-hmac-only!',
+        },
+      },
+      { upsert: true },
+    );
+    const partner = await PartnerProgramModel.findOne({ _id: partnerId }).select('companyName isActive').lean() as {
+      companyName?: string;
+      isActive?: boolean;
+    } | null;
+    if (!partner || partner.companyName !== 'Deplogram Platform' || partner.isActive !== true) {
+      throw new ServiceUnavailableException('Deplogram platform billing principal is unavailable or inactive.');
+    }
+
+    const organization = await OrganizationModel.findOne({ _id: organizationId }).select('_id').lean();
+    if (!organization) throw new NotFoundException('Mapped NairaCloud organization does not exist.');
+
+    return {
+      userId,
+      partnerId,
+      scope: { workspaceId, organizationId },
     };
   }
 }
