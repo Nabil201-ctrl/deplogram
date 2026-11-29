@@ -70,6 +70,65 @@ describe('NairaCloudAccountService', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('creates a customer-owned pending instance using checkout rather than charging immediately', async () => {
+    const key = 'nc_live_' + 'x'.repeat(40);
+    const stored = new Map<string, any>();
+    const db = {
+      saveNairaCloudConnection: vi.fn(async (value) => stored.set(value.userId, value)),
+      getNairaCloudConnection: vi.fn(async (userId: string) => stored.get(userId)),
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { items: [] } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        success: true,
+        data: { instance: { id: 'inst_123', hostname: 'api-prod', status: 'CREATING', userId: 'should-not-leak' }, next: { action: 'checkout' } },
+      }), { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new NairaCloudAccountService(db as never);
+    await service.connect('user_1', key);
+
+    const result = await service.createInstance('user_1', {
+      planId: 'plan_starter',
+      hostname: 'api-prod',
+      image: 'ubuntu-24.04',
+      region: 'eu-central',
+      sshKeyId: 'ssh_123',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1].method).toBe('POST');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+      planId: 'plan_starter',
+      hostname: 'api-prod',
+      image: 'ubuntu-24.04',
+      region: 'eu-central',
+      sshKeyId: 'ssh_123',
+      payWith: 'checkout',
+    });
+    expect(result).toEqual({
+      instance: { id: 'inst_123', hostname: 'api-prod', status: 'CREATING', planId: 'plan_starter', image: 'ubuntu-24.04' },
+      next: { action: 'checkout', message: null },
+    });
+    expect(JSON.stringify(result)).not.toContain('should-not-leak');
+  });
+
+  it('rejects checkout URLs outside Paystack HTTPS domains', async () => {
+    const key = 'nc_live_' + 'x'.repeat(40);
+    const stored = new Map<string, any>();
+    const db = {
+      saveNairaCloudConnection: vi.fn(async (value) => stored.set(value.userId, value)),
+      getNairaCloudConnection: vi.fn(async (userId: string) => stored.get(userId)),
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { items: [] } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { authorization_url: 'https://evil.example/steal', reference: 'ref_1' } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new NairaCloudAccountService(db as never);
+    await service.connect('user_1', key);
+
+    await expect(service.createCheckout('user_1', 'inst_123')).rejects.toMatchObject({ status: 503 });
+  });
+
   it('disconnects only the requesting user’s linked account', async () => {
     const db = {
       deleteNairaCloudConnection: vi.fn(),
