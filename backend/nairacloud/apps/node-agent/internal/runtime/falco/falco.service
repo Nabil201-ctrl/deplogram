@@ -1,0 +1,44 @@
+[Unit]
+Description=Falco Container Security Monitor (NairaCloud)
+Documentation=https://falco.org/docs/
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/falco \
+    -c /opt/nairacloud/falco/falco.yaml \
+    -o engine.kind=modern_ebpf \
+    --pidfile=/run/falco/falco.pid
+# systemd has no ExecStopPre; run MFA gate as the first ExecStop=, then let
+# systemd send SIGTERM to the main process after it succeeds.
+ExecStop=/opt/nairacloud/falco/mfa-gate.sh falco
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+LimitNOFILE=1048576
+LimitMEMLOCK=infinity
+UMask=0077
+
+# MFA + watchdog env (NODE_ID, HMAC, MFA secret)
+EnvironmentFile=-/var/lib/nairacloud/watchdog.env
+
+# Security hardening (aligned with falco-modern-bpf.service)
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+# /run is a tmpfs: it is empty on every boot, so ReadWritePaths=/run/falco made
+# systemd abort with `Failed to set up mount namespacing: /run/falco: No such
+# file or directory` (status=226/NAMESPACE) and falco restart-looped forever.
+# RuntimeDirectory= makes systemd (re)create /run/falco on every start, before
+# the mount namespace is built.
+RuntimeDirectory=falco
+RuntimeDirectoryMode=0755
+ReadWritePaths=/run/falco /var/log/falco /opt/nairacloud/falco /var/lib/nairacloud
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RESOURCE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE CAP_NET_ADMIN CAP_IPC_LOCK CAP_IPC_OWNER
+
+[Install]
+WantedBy=multi-user.target
