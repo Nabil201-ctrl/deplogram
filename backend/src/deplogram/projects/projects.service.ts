@@ -1,6 +1,7 @@
-import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException, ServiceUnavailableException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
+import { NairaCloudAccountService } from '../deployment-targets/nairacloud-account.service.js';
 import {
   Deployment,
   DeploymentState,
@@ -8,6 +9,7 @@ import {
   Metrics,
   MetricsRange,
   Project,
+  ProjectDeploymentTarget,
   ProjectSummary,
   ProjectUpdate,
   RuntimeLogs,
@@ -17,7 +19,10 @@ const METRICS_RANGES: readonly MetricsRange[] = ['1h', '24h', '7d'];
 
 @Injectable()
 export class ProjectsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly nairaCloudAccounts?: NairaCloudAccountService,
+  ) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
 
@@ -53,6 +58,7 @@ export class ProjectsService {
       rootDirectory: string | null;
     };
     env: { key: string; value: string }[];
+    target?: ProjectDeploymentTarget | null;
   }): Promise<{ project: ProjectSummary; deployment: Deployment }> {
     // Repository IDs are untrusted client input. Resolve them against the
     // authenticated user's GitHub connection before creating any resources.
@@ -68,6 +74,20 @@ export class ProjectsService {
       throw new UnprocessableEntityException('That branch is unavailable or has no commit to deploy.');
     }
 
+    if (input.target?.provider === 'ssh') {
+      throw new UnprocessableEntityException('External SSH deployment is not enabled yet. Choose a NairaCloud instance for now.');
+    }
+    if (input.target?.provider === 'nairacloud') {
+      if (!this.nairaCloudAccounts) {
+        throw new ServiceUnavailableException('NairaCloud target validation is unavailable.');
+      }
+      const instances = await this.nairaCloudAccounts.listInstances(userId);
+      const targetInstance = instances.items.find((instance) => instance.id === input.target?.resourceId);
+      if (!targetInstance || targetInstance.status !== 'RUNNING') {
+        throw new UnprocessableEntityException('Choose a running instance owned by your linked NairaCloud account.');
+      }
+    }
+
     const project = await this.db.createProject(userId, {
       ...input,
       config: input.config ?? {
@@ -77,6 +97,7 @@ export class ProjectsService {
         rootDirectory: null,
       },
       env: input.env ?? [],
+      target: input.target ?? null,
     });
     const deployment = await this.db.createDeployment(project.id, {
       trigger: 'git',
