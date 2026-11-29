@@ -129,6 +129,32 @@ describe('ProjectsService workspace access', () => {
     expect(db.createProject).not.toHaveBeenCalled();
   });
 
+  it('fails closed if a persistence adapter returns a resource from another workspace', async () => {
+    const db = {
+      getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
+      getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getInfrastructureResource: vi.fn().mockResolvedValue({
+        id: 'infra_foreign', workspaceId: 'workspace_b', kind: 'instance', name: 'foreign',
+        status: 'running', provider: 'contabo', region: null, legacyResourceId: null,
+        cpu: null, memoryMb: null, diskGb: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      }),
+      createProject: vi.fn(),
+    };
+    const service = new ProjectsService(db as never);
+
+    await expect(service.createProject('user_a', {
+      name: 'my-app',
+      repositoryId: 'repo_1',
+      branch: 'main',
+      runtime: 'node',
+      config: { buildCommand: null, startCommand: 'npm start', port: 3000, rootDirectory: null },
+      env: [],
+      target: { provider: 'nairacloud', resourceId: 'infra_foreign' },
+    })).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(db.createProject).not.toHaveBeenCalled();
+  });
+
   it('returns a project owned by the current workspace', async () => {
     const project = { id: 'project_1', workspaceId: 'workspace_a' };
     const db = {
