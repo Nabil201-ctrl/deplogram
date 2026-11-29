@@ -1095,7 +1095,7 @@ export class InMemoryDatabase implements Database {
     return [...this.infrastructureResources.values()].filter((item) => item.workspaceId === workspaceId && (!kind || item.kind === kind)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((item) => ({ ...item }));
   }
 
-  async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+  async deleteInfrastructureResource(workspaceId: string, id: string): Promise<boolean> {
     const item = this.infrastructureResources.get(id);
     if (!item || item.workspaceId !== workspaceId) return false;
     return this.infrastructureResources.delete(id);
