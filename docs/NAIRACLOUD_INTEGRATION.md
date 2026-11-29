@@ -13,19 +13,20 @@ These are two targets behind one deployment workflow, not two unrelated products
 
 ## Implementation progress
 
-The integration branch currently includes the first backend foundation:
+The integration branch now contains a working customer-account and managed-compute setup slice:
 
-- Authenticated `GET /v1/deployment-targets/providers` reports provider readiness.
-- The NairaCloud readiness probe calls only the configured API origin's `/health` endpoint, rejects insecure remote URLs, uses a three-second timeout, and never accepts a caller-supplied URL.
-- Provider readiness is informational only. Neither SSH deploy nor NairaCloud provisioning is enabled by this endpoint.
-- Project reads and project-scoped mutations now verify that the project belongs to the authenticated user's current workspace. The Postgres project mapper now includes `workspace_id`, so the check works with persistent storage as well as the in-memory and Mongo stores.
-- Deployment detail, logs, redeploy and rollback operations now verify workspace ownership through the parent project.
-- Unit tests cover provider readiness, cross-workspace access denial, repository ownership, and use of the selected branch's real head commit.
-- Project creation rejects repositories that are not connected to the authenticated user. Branch listing and runtime detection apply the same repository ownership check.
-- Added backend CI. The latest run for the current integration head completed tests, lint, and build successfully.
+- Authenticated `GET /v1/deployment-targets/providers` reports provider readiness. The NairaCloud readiness probe calls only the configured API origin's `/health` endpoint, rejects insecure remote URLs, uses a bounded timeout, and never accepts a caller-supplied URL.
+- Project reads and project-scoped mutations verify ownership against the authenticated user's current workspace. Deployment detail, logs, redeploy, and rollback also verify ownership through the parent project.
+- GitHub repository ownership is checked before project creation, branch listing, and runtime detection. The selected branch must exist; the initial deployment record uses the actual branch-head SHA and commit message rather than generated placeholder metadata.
+- Customers can link their own NairaCloud account through `GET/POST/DELETE /v1/deployment-targets/nairacloud`. The API key is verified against NairaCloud, encrypted at rest with AES-256-GCM, never returned to the browser, and removed when the Deplogram account is deleted. Postgres, MongoDB, and in-memory persistence are implemented.
+- The backend can list the linked customer's NairaCloud plans, SSH keys, and instances. Responses are narrowed to fields needed by Deplogram.
+- Customers can create a pending NairaCloud instance using the NairaCloud `payWith: 'checkout'` path. Payment is a separate customer action; Deplogram only accepts HTTPS checkout URLs on Paystack domains. NairaCloud remains authoritative for payment verification, instance ownership, billing, and provisioning status.
+- Project records now persist a selected deployment target. Before accepting a NairaCloud target, the backend verifies that the instance belongs to the linked customer account and is in the `RUNNING` state. The new-project UI offers the customer's running instances; external SSH is visibly unavailable until its secure runner is implemented.
+- The Settings UI supports account linking, compute plan selection, SSH-key selection, pending instance creation, checkout, and viewing existing instances.
+- Backend and frontend CI both pass on the current integration head. Backend CI runs tests, lint, and compilation; frontend CI runs a production Next.js build.
 
-This is still a foundation, not a completed deployment platform: the deployment lifecycle currently has simulated execution, and neither provider has a real deploy runner.
-
+**Important remaining gap:** Deplogram's deployment lifecycle is still simulated. There is not yet a real GitHub source checkout/build worker, isolated execution sandbox, SSH deployment runner, deployment-to-runtime execution, live log streaming, runtime health integration, or rollback against an actual running application. Do not treat a queued deployment record as proof that an application was built or deployed.
+ 
 ## What the repositories currently contain
 
 ### Deplogram
@@ -111,13 +112,14 @@ Store a reference to a server connection, not a plaintext private key. Requireme
 
 Do not couple Deplogram to NairaCloud's internal database or directly share database tables. Use a versioned, authenticated service-to-service API contract.
 
-The first integration slice should define a small NairaCloud adapter interface around capabilities that are verified to exist:
+The implemented NairaCloud adapter currently verifies linked customer credentials and supports the following account-scoped capabilities:
 
-- list eligible compute plans/regions or available capacity;
-- create or attach a managed instance;
-- inspect instance state and resource identity;
-- start, stop, restart, and delete only where the existing API supports those operations;
-- retrieve deployment-network details needed by the deploy runner.
+- list compute plans, SSH keys, and customer-owned instances;
+- create a pending customer-owned instance using checkout billing;
+- create a Paystack checkout session after an explicit customer action;
+- verify target ownership and running state before binding an instance to a Deplogram project.
+
+Instance lifecycle operations, payment-status reconciliation in Deplogram, deployment networking, and the build/deploy runner are not yet integrated.
 
 Before implementing each operation, inspect the actual NairaCloud controller, DTO, authorization guard, worker, and agent path. Documentation alone is not proof that an endpoint is implemented or safe for this integration.
 
@@ -138,7 +140,7 @@ Do not treat the existing broad `nc_live_` key as a least-privilege service toke
 
 This is a target model, not a migration script. Map it to the actual Deplogram schema before changing tables.
 
-- `Project`: tenant/workspace owner, repository and branch, build/runtime configuration.
+- `Project`: tenant/workspace owner, repository and branch, build/runtime configuration, and the selected NairaCloud deployment target (persisted as a JSONB field in Postgres and as a document field in MongoDB).
 - `DeploymentTarget`: project owner, type (`ssh` or `nairacloud`), provider-specific resource reference, status and non-secret configuration.
 - `ServerCredential`: encrypted secret material or secret-manager reference, fingerprint, scope, rotation/revocation metadata. Never return secret material from read APIs.
 - `Deployment`: project, target, immutable source revision, status, timestamps, trigger, actor, and sanitized failure metadata.
