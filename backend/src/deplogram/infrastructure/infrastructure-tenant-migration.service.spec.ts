@@ -1,5 +1,5 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DatabaseService } from '../database/database.service.js';
 import { InfrastructureTenantMigrationService } from './infrastructure-tenant-migration.service.js';
@@ -129,6 +129,19 @@ describe('InfrastructureTenantMigrationService', () => {
       legacyOrganizationId: 'nairacloud-org-created',
       workspaceId: workspace.id,
       mappedAt: expect.any(String),
+    });
+  });
+
+  it('accepts a concurrent bootstrap only when the winning mapping is identical', async () => {
+    const originalCreate = db.createInfrastructureOrganizationMapping.bind(db);
+    vi.spyOn(db, 'createInfrastructureOrganizationMapping').mockImplementationOnce(async (mapping) => {
+      await originalCreate(mapping);
+      throw new Error('already mapped');
+    });
+
+    await expect(service.resolveCurrentWorkspace(userId, async () => 'nairacloud-org-race')).resolves.toEqual({
+      workspaceId: (await db.currentWorkspace(userId)).id,
+      legacyOrganizationId: 'nairacloud-org-race',
     });
   });
 
