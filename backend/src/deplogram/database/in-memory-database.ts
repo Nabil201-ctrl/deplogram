@@ -144,6 +144,7 @@ export class InMemoryDatabase implements Database {
   readonly gitConnections = new Map<string, { connected: boolean; account: string | null; accessToken: string | null }>();
   readonly infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
   readonly infrastructureSshKeys = new Map<string, import('./database.js').InfrastructureSshKey>();
+  readonly infrastructureResources = new Map<string, import('./database.js').InfrastructureResource>();
   readonly nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
   readonly projects = new Map<string, ProjectExt>();
   /** projectId -> workspaceId */
@@ -1070,6 +1071,26 @@ export class InMemoryDatabase implements Database {
 
   async listInfrastructureSshKeys(workspaceId: string): Promise<import('./database.js').InfrastructureSshKey[]> {
     return [...this.infrastructureSshKeys.values()].filter((key) => key.workspaceId === workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((key) => ({ ...key }));
+  }
+
+  async createInfrastructureResource(input: Omit<import('./database.js').InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<import('./database.js').InfrastructureResource> {
+    if (input.legacyResourceId) {
+      const existing = [...this.infrastructureResources.values()].find((item) => item.workspaceId === input.workspaceId && item.kind === input.kind && item.legacyResourceId === input.legacyResourceId);
+      if (existing) return { ...existing };
+    }
+    const now = isoNow();
+    const resource = { ...input, id: newId('infra'), createdAt: now, updatedAt: now };
+    this.infrastructureResources.set(resource.id, resource);
+    return { ...resource };
+  }
+
+  async listInfrastructureResources(workspaceId: string, kind?: import('./database.js').InfrastructureResourceKind): Promise<import('./database.js').InfrastructureResource[]> {
+    return [...this.infrastructureResources.values()].filter((item) => item.workspaceId === workspaceId && (!kind || item.kind === kind)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((item) => ({ ...item }));
+  }
+
+  async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+    const item = this.infrastructureResources.get(id);
+    return item?.workspaceId === workspaceId ? { ...item } : undefined;
   }
 
   async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
