@@ -506,6 +506,15 @@ export class DatabaseService implements OnModuleInit {
   listInfrastructureSshKeys(workspaceId: string): Promise<import('./database.js').InfrastructureSshKey[]> {
     return this.db.listInfrastructureSshKeys(workspaceId);
   }
+  createInfrastructureResource(input: Omit<import('./database.js').InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<import('./database.js').InfrastructureResource> {
+    return this.db.createInfrastructureResource(input);
+  }
+  listInfrastructureResources(workspaceId: string, kind?: import('./database.js').InfrastructureResourceKind): Promise<import('./database.js').InfrastructureResource[]> {
+    return this.db.listInfrastructureResources(workspaceId, kind);
+  }
+  getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+    return this.db.getInfrastructureResource(workspaceId, id);
+  }
   createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
     return this.db.createInfrastructureTenantMapping(mapping);
   }
