@@ -121,8 +121,10 @@ CREATE TABLE IF NOT EXISTS projects (
   live_deployment_id TEXT,
   env_count INTEGER NOT NULL DEFAULT 0,
   config JSONB NOT NULL DEFAULT '{}',
-  env JSONB NOT NULL DEFAULT '[]'
+  env JSONB NOT NULL DEFAULT '[]',
+  deployment_target JSONB NOT NULL DEFAULT 'null'
 );
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS deployment_target JSONB NOT NULL DEFAULT 'null';
 
 CREATE TABLE IF NOT EXISTS deployments (
   id TEXT PRIMARY KEY,
@@ -738,6 +740,7 @@ export class PostgresDatabase implements Database {
       runtime: string;
       config: { buildCommand: string | null; startCommand: string | null; port: number | null; rootDirectory: string | null };
       env: { key: string; value: string }[],
+      target?: import('../types.js').ProjectDeploymentTarget | null;
     },
     id?: string,
   ): Promise<Project> {
@@ -755,9 +758,9 @@ export class PostgresDatabase implements Database {
     };
     const env = this.applyEnv(input.env);
     await this.pool.query(
-      `INSERT INTO projects (id, workspace_id, name, runtime, state, url, repository, branch, updated_at, created_at, env_count, config, env)
-       VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,$8,0,$9,$10)`,
-      [projectId, workspace.id, input.name, input.runtime, 'QUEUED', repository, input.branch, now, JSON.stringify(config), JSON.stringify(env)],
+      `INSERT INTO projects (id, workspace_id, name, runtime, state, url, repository, branch, updated_at, created_at, env_count, config, env, deployment_target)
+       VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,$8,0,$9,$10,$11)`,
+      [projectId, workspace.id, input.name, input.runtime, 'QUEUED', repository, input.branch, now, JSON.stringify(config), JSON.stringify(env), JSON.stringify(input.target ?? null)],
     );
     const user = await this.getUser(userId);
     await this.recordActivity(user ?? null, 'project.created', input.name, projectId, null, 'created project');
@@ -777,6 +780,7 @@ export class PostgresDatabase implements Database {
       envCount: 0,
       config,
       env,
+      target: input.target ?? null,
     };
   }
 
@@ -828,6 +832,7 @@ export class PostgresDatabase implements Database {
       envCount: env.length,
       config: typeof row.config === 'string' ? JSON.parse(row.config) : row.config,
       env,
+      target: row.deployment_target ? (typeof row.deployment_target === 'string' ? JSON.parse(row.deployment_target) : row.deployment_target) : null,
       workspaceId: row.workspace_id,
     };
   }
