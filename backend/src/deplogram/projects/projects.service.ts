@@ -84,7 +84,7 @@ export class ProjectsService {
       }
       const workspace = await this.db.currentWorkspace(userId);
       const targetInstance = await this.db.getInfrastructureResource(workspace.id, input.target.resourceId);
-      if (!targetInstance || targetInstance.kind !== 'instance' || targetInstance.status !== 'running') {
+      if (!targetInstance || targetInstance.workspaceId !== workspace.id || targetInstance.kind !== 'instance' || targetInstance.status !== 'running') {
         throw new UnprocessableEntityException('Choose a running compute instance in the current workspace.');
       }
       deploymentTarget = {
