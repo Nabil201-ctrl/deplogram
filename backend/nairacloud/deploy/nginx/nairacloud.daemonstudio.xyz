@@ -1,0 +1,77 @@
+# HTTP vhost for NairaCloud API.
+# Point nairacloud.daemonstudio.xyz A → this VPS, then:
+#   certbot --nginx -d nairacloud.daemonstudio.xyz -d app.nairacloud.daemonstudio.xyz
+server {
+    listen 80;
+    server_name nairacloud.daemonstudio.xyz app.nairacloud.daemonstudio.xyz cloud.daemonstudio.xyz;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name nairacloud.daemonstudio.xyz;
+
+    # SSL certs managed by certbot
+    # ssl_certificate /etc/letsencrypt/live/nairacloud.daemonstudio.xyz/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/nairacloud.daemonstudio.xyz/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name app.nairacloud.daemonstudio.xyz;
+
+    # SSL certs managed by certbot
+    # ssl_certificate /etc/letsencrypt/live/nairacloud.daemonstudio.xyz/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/nairacloud.daemonstudio.xyz/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3003;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name cloud.daemonstudio.xyz;
+
+    # SSL certs managed by certbot
+    # ssl_certificate /etc/letsencrypt/live/nairacloud.daemonstudio.xyz/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/nairacloud.daemonstudio.xyz/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
