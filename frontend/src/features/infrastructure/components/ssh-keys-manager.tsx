@@ -150,7 +150,7 @@ export function InfrastructureSshKeysManager() {
                     <Icon name="copy" size="xs" />
                   </Button>
                   <Button variant="ghost" size="icon-sm" aria-label={`Remove ${key.name}`} disabled={deletingId !== null} loading={deletingId === key.id} onClick={() => void remove(key)}>
-                    <Icon name="trash-2" size="xs" />
+                    <Icon name="trash" size="xs" />
                   </Button>
                 </div>
               </article>
