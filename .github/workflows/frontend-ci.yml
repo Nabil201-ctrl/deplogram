@@ -6,7 +6,7 @@ on:
       - "frontend/**"
       - ".github/workflows/frontend-ci.yml"
   push:
-    branches: [master, "feat/**"]
+    branches: [master]
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-ci.yml"
