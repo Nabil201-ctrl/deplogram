@@ -40,4 +40,26 @@ describe('InfrastructureResourcesService', () => {
     await expect(service.get(second.viewer.id, resource.id)).rejects.toBeInstanceOf(NotFoundException);
     expect(await db.getInfrastructureResource(secondWorkspace.id, resource.id)).toBeUndefined();
   });
+  it('registers and removes a provider instance only within its owning workspace', async () => {
+    const db = new InMemoryDatabase();
+    const owner = await db.signUp({ name: 'Owner', email: 'managed-owner@example.com', password: 'strong-password-123' });
+    const other = await db.signUp({ name: 'Other', email: 'managed-other@example.com', password: 'strong-password-123' });
+    const service = new InfrastructureResourcesService(db as never);
+    const resource = await service.registerManagedInstance(owner.viewer.id, {
+      legacyResourceId: 'nc-instance-1',
+      name: 'api-prod',
+      status: 'provisioning',
+      region: 'eu-central',
+      cpu: 2,
+      memoryMb: 4096,
+      diskGb: 40,
+    });
+
+    expect(resource.provider).toBe('nairacloud');
+    expect((await service.list(owner.viewer.id, 'instance'))).toEqual([resource]);
+    await expect(service.removeManagedInstance(other.viewer.id, resource.id)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.removeManagedInstance(owner.viewer.id, resource.id)).resolves.toBe(true);
+    expect(await service.list(owner.viewer.id, 'instance')).toEqual([]);
+  });
+
 });
