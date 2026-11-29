@@ -118,3 +118,23 @@ The correct one-backend implementation is a Deplogram NestJS modular composition
 6. Replace the current customer API-key connection UI only when the first-party resource APIs and migration path are operational; do not strand existing customers or resources.
 
 No claim is made that managed compute provisioning, cluster management, or unified compute usage is live in Deplogram yet. The usage-page links added above navigate to existing Deplogram pages only; compute usage will be added to the same usage contract after the workspace-aware compute repository is available.
+
+
+### Latest continuation — 2026-11-29 (workspace-native compute path)
+
+#### Completed
+- Removed the customer-facing NairaCloud API-key connection controller, service, hooks, settings component, and settings-page entry.
+- Deployment target selection now reads instances from Deplogram's workspace-scoped `GET /v1/infrastructure/resources?kind=instance` endpoint.
+- Project creation now resolves the selected instance using the authenticated user's current Deplogram workspace and accepts only a running resource of kind `instance`. A foreign, missing, stopped, or non-instance resource is rejected.
+- The deployment target label is sourced from the canonical workspace resource record; no NairaCloud credential or second customer identity is involved.
+- Updated project service tests to cover workspace-owned compute selection and rejection of stopped resources.
+
+#### Explicit limitations
+- This change establishes the first-party ownership and target-selection path; it does not yet provision instances or execute builds/deployments on them.
+- Existing imported resource inventory remains read-only from the customer UI. Provisioning, lifecycle operations, node scheduling, real deployment execution, logs/metrics, and billing still require their own workspace-aware service adapters and tests.
+- The legacy `nairacloud` discriminator remains in the stored project target type for compatibility during this staged migration. It is an internal compatibility value, not a customer account-linking mechanism.
+- Existing legacy credential persistence methods are not used by the customer API after this change. Do not delete legacy credential records until the migration and retention plan has been reviewed.
+
+#### Validation
+- Backend CI was triggered for the latest change set and is pending at the time of this record.
+- Frontend CI must also be confirmed against the latest branch head before this phase is considered validated.
