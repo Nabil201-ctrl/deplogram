@@ -1498,6 +1498,16 @@ export class MongoDatabase implements Database {
 
   async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
     if (this.useMongo()) {
+      const result = await this.collection('infrastructureResources').deleteOne({ _id: id, workspaceId });
+      return result.deletedCount === 1;
+    }
+    const item = this.infrastructureResources.get(id);
+    if (!item || item.workspaceId !== workspaceId) return false;
+    return this.infrastructureResources.delete(id);
+  }
+
+  async __getInfrastructureResourceAnchor(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+    if (this.useMongo()) {
       const row = await this.collection('infrastructureResources').findOne({ _id: id, workspaceId });
       return row ? this.mapInfrastructureResource(row) : undefined;
     }
