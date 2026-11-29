@@ -107,7 +107,12 @@ export class GitController {
   @ApiParam({ name: 'repositoryId', type: String, example: 'repo_storefront' })
   @ApiResponse({ status: 200, description: 'Branches', type: [GitBranchDto] })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
-  async branches(@Param('repositoryId') repositoryId: string) {
+  async branches(@Req() req: Request, @Param('repositoryId') repositoryId: string) {
+    const userId = requireUser(req).id;
+    const repositories = await this.store.getRepositories(userId);
+    if (!repositories.some((repository) => repository.id === repositoryId)) {
+      throw new NotFoundException('That repository is not available to this account.');
+    }
     return this.store.getBranches(repositoryId);
   }
 
@@ -124,7 +129,11 @@ export class GitController {
     @Param('repositoryId') repositoryId: string,
     @Query('branch') branch: string,
   ): Promise<GitDetection> {
-    requireUser(req);
+    const userId = requireUser(req).id;
+    const repositories = await this.store.getRepositories(userId);
+    if (!repositories.some((repository) => repository.id === repositoryId)) {
+      throw new NotFoundException('That repository is not available to this account.');
+    }
     return this.store.detect(repositoryId, branch);
   }
 }
