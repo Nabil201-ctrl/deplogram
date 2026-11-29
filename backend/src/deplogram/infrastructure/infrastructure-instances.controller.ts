@@ -1,191 +1,188 @@
 import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  HttpCode,
-  Param,
-  Post,
-  Query,
-  Req,
+  Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { Type } from 'class-transformer';
 import {
-  IsArray,
-  IsInt,
-  IsIn,
-  IsObject,
-  IsOptional,
-  IsString,
-  Matches,
-  Max,
-  MaxLength,
-  Min,
-  MinLength,
+  IsArray, IsInt, IsIn, IsObject, IsOptional, IsString, Matches,
+  Max, MaxLength, Min, MinLength,
 } from 'class-validator';
 import {
-  ApiCookieAuth,
-  ApiOperation,
-  ApiParam,
-  ApiQuery,
-  ApiResponse,
-  ApiTags,
+  ApiCookieAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags,
 } from '@nestjs/swagger';
 import { requireUser } from '../auth/require-auth.js';
-import { InfrastructureTenantMigrationService } from './infrastructure-tenant-migration.service.js';
+import { InfrastructureResourcesService } from './infrastructure-resources.service.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
 
 class InstanceListQuery {
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(10_000)
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(10_000)
   page = 1;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)
   limit = 20;
 }
 
 class CreateManagedInstanceDto {
-  @IsString()
-  @MinLength(1)
+  @IsString() @MinLength(1) @MaxLength(128)
   planId!: string;
-
-  @IsString()
+  @IsString() @MinLength(1) @MaxLength(128)
   image!: string;
-
-  @IsOptional()
-  @IsIn(['os', 'app'])
+  @IsOptional() @IsIn(['os', 'app'])
   imageType?: 'os' | 'app';
-
-  @IsOptional()
-  @IsString()
-  @MinLength(3)
-  @MaxLength(32)
+  @IsOptional() @IsString() @MinLength(3) @MaxLength(32)
   hostname?: string;
-
-  @IsOptional()
-  @IsString()
+  @IsOptional() @IsString()
   region?: string;
-
-  @IsOptional()
-  @IsString()
-  @MinLength(8)
-  @MaxLength(128)
-  @Matches(/^(?=.*[A-Za-z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]).+$/)
+  @IsOptional() @IsString() @MinLength(8) @MaxLength(128)
+  @Matches(/^(?=.*[A-Za-z])(?=.*\\d)(?=.*[!@#$%^&*()_+\\-=\\[\\]{};':"\\\\|,.<>\\/?]).+$/)
   rootPassword?: string;
-
-  @IsOptional()
-  @IsObject()
+  @IsOptional() @IsObject()
   env?: Record<string, string>;
-
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
+  @IsOptional() @IsArray() @IsString({ each: true })
   managedServices?: string[];
+  @IsOptional() @IsString()
+  authMethod?: 'ssh-key' | 'password';
+  @IsOptional() @IsString()
+  sshKeyId?: string;
 }
 
 class InstanceActionDto {
-  @IsString()
-  @IsIn(['start', 'stop', 'restart'])
+  @IsString() @IsIn(['start', 'stop', 'restart'])
   action!: 'start' | 'stop' | 'restart';
 }
+
+type UpstreamInstance = {
+  id?: string;
+  _id?: string;
+  hostname?: string;
+  status?: string;
+  region?: string;
+  plan?: { cpu?: number; ramMb?: number; storageGb?: number };
+  cpu?: number;
+  ramMb?: number;
+  storageGb?: number;
+};
 
 @ApiTags('infrastructure-instances')
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/infrastructure/instances')
 export class InfrastructureInstancesController {
   constructor(
-    private readonly migration: InfrastructureTenantMigrationService,
+    private readonly resources: InfrastructureResourcesService,
     private readonly controlPlane: NairaCloudControlPlaneClient,
   ) {}
 
-
   @Get('plans')
   @HttpCode(200)
-  @ApiOperation({ summary: 'List available NairaCloud compute plans for the current workspace' })
-  plans(@Req() request: Request) {
-    return this.call(request, 'GET', '/plans');
+  @ApiOperation({ summary: 'List NairaCloud compute plans available to the platform' })
+  plans() {
+    return this.controlPlane.request('GET', '/v1/plans');
   }
 
   @Get('usage')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Reconcile managed compute usage and monthly wholesale estimate for this workspace' })
-  usage(@Req() request: Request) {
-    return this.call(request, 'GET', '/usage');
+  @ApiOperation({ summary: 'Read usage for the platform billing principal' })
+  usage() {
+    return this.controlPlane.request('GET', '/v1/usage/summary');
   }
 
   @Get()
   @HttpCode(200)
-  @ApiOperation({ summary: 'List managed compute instances in the current workspace' })
+  @ApiOperation({ summary: 'List only managed compute instances owned by the current workspace' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  list(@Req() request: Request, @Query() query: InstanceListQuery) {
-    return this.call(
-      request,
-      'GET',
-      `/instances?page=${Number(query.page) || 1}&limit=${Number(query.limit) || 20}`,
-    );
+  async list(@Req() request: Request, @Query() query: InstanceListQuery) {
+    const userId = requireUser(request).id;
+    const resources = await this.resources.list(userId, 'instance');
+    const start = (Math.max(1, Number(query.page) || 1) - 1) * (Number(query.limit) || 20);
+    const page = resources.slice(start, start + (Number(query.limit) || 20));
+    const items = await Promise.all(page.map(async (resource) => {
+      if (!resource.legacyResourceId) return null;
+      return this.controlPlane.request<UpstreamInstance>(
+        'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
+      );
+    }));
+    return {
+      items: items.filter((item): item is UpstreamInstance => item !== null),
+      meta: { page: Number(query.page) || 1, limit: Number(query.limit) || 20, total: resources.length },
+    };
   }
 
   @Get(':id')
   @HttpCode(200)
   @ApiOperation({ summary: 'Get a managed compute instance owned by the current workspace' })
-  @ApiParam({ name: 'id', description: 'NairaCloud instance identifier' })
+  @ApiParam({ name: 'id', description: 'Deplogram infrastructure resource identifier' })
   @ApiResponse({ status: 404, description: 'Instance not found in the current workspace' })
-  get(@Req() request: Request, @Param('id') id: string) {
-    return this.call(request, 'GET', `/instances/${encodeURIComponent(id)}`);
+  async get(@Req() request: Request, @Param('id') id: string) {
+    const resource = await this.resources.get(requireUser(request).id, id);
+    if (resource.kind !== 'instance' || !resource.legacyResourceId) {
+      const { NotFoundException } = await import('@nestjs/common');
+      throw new NotFoundException('Managed instance not found.');
+    }
+    return this.controlPlane.request(
+      'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
+    );
   }
 
   @Post()
   @HttpCode(201)
-  @ApiOperation({ summary: 'Provision a managed compute instance using the Deplogram billing principal' })
-  create(@Req() request: Request, @Body() body: CreateManagedInstanceDto) {
-    return this.call(request, 'POST', '/instances', body);
+  @ApiOperation({ summary: 'Provision an instance under the platform partner billing principal' })
+  async create(@Req() request: Request, @Body() body: CreateManagedInstanceDto) {
+    const userId = requireUser(request).id;
+    const response = await this.controlPlane.request<UpstreamInstance>('POST', '/v1/instances', body);
+    const upstreamId = response?.id ?? response?._id;
+    if (!upstreamId) {
+      throw new Error('NairaCloud create response did not contain an instance identifier.');
+    }
+    const resource = await this.resources.registerManagedInstance(userId, {
+      legacyResourceId: upstreamId,
+      name: response.hostname || body.hostname || upstreamId,
+      status: normalizeStatus(response.status),
+      region: response.region ?? body.region ?? null,
+      cpu: response.plan?.cpu ?? response.cpu ?? null,
+      memoryMb: response.plan?.ramMb ?? response.ramMb ?? null,
+      diskGb: response.plan?.storageGb ?? response.storageGb ?? null,
+    });
+    return { ...response, deplogramResourceId: resource.id };
   }
 
   @Post(':id/actions')
   @HttpCode(202)
   @ApiOperation({ summary: 'Start, stop, or restart a workspace-owned managed instance' })
-  action(
-    @Req() request: Request,
-    @Param('id') id: string,
-    @Body() body: InstanceActionDto,
-  ) {
-    return this.call(request, 'POST', `/instances/${encodeURIComponent(id)}/actions`, body);
+  async action(@Req() request: Request, @Param('id') id: string, @Body() body: InstanceActionDto) {
+    const resource = await this.resources.get(requireUser(request).id, id);
+    this.assertManagedInstance(resource);
+    const path = `/v1/instances/${encodeURIComponent(resource.legacyResourceId!)}/${body.action}`;
+    return this.controlPlane.request('POST', path);
   }
 
   @Delete(':id')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Queue deletion of a workspace-owned managed instance' })
-  remove(@Req() request: Request, @Param('id') id: string) {
-    return this.call(request, 'DELETE', `/instances/${encodeURIComponent(id)}`);
+  @ApiOperation({ summary: 'Delete a workspace-owned managed instance' })
+  async remove(@Req() request: Request, @Param('id') id: string) {
+    const resource = await this.resources.get(requireUser(request).id, id);
+    this.assertManagedInstance(resource);
+    return this.controlPlane.request('DELETE', `/v1/instances/${encodeURIComponent(resource.legacyResourceId!)}`);
   }
 
-  private async call(
-    request: Request,
-    method: 'GET' | 'POST' | 'DELETE',
-    suffix: string,
-    payload?: unknown,
-  ) {
-    const user = requireUser(request);
-    const mapping = await this.migration.resolveCurrentWorkspace(user.id, async (workspaceId) => {
-      const result = await this.controlPlane.request<{ organizationId: string }>(
-        'POST',
-        `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organization`,
-        {},
-      );
-      return result.organizationId;
-    });
-    const prefix =
-      `/internal/v1/platform/workspaces/${encodeURIComponent(mapping.workspaceId)}` +
-      `/organizations/${encodeURIComponent(mapping.legacyOrganizationId)}`;
-    return this.controlPlane.request(method, `${prefix}${suffix}`, payload);
+  private assertManagedInstance(resource: { kind: string; legacyResourceId: string | null }): asserts resource is { kind: 'instance'; legacyResourceId: string } {
+    if (resource.kind !== 'instance' || !resource.legacyResourceId) {
+      const { NotFoundException } = require('@nestjs/common') as typeof import('@nestjs/common');
+      throw new NotFoundException('Managed instance not found.');
+    }
+  }
+}
+
+function normalizeStatus(status?: string): 'provisioning' | 'running' | 'stopped' | 'failed' | 'deleting' | 'unknown' {
+  switch ((status ?? '').toLowerCase()) {
+    case 'running': return 'running';
+    case 'stopped': return 'stopped';
+    case 'failed':
+    case 'error': return 'failed';
+    case 'deleting':
+    case 'deleted': return 'deleting';
+    case 'creating':
+    case 'provisioning':
+    case 'booting': return 'provisioning';
+    default: return 'unknown';
   }
 }
