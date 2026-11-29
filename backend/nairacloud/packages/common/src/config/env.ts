@@ -57,7 +57,11 @@ export const envSchema = z.object({
 
   /** Private Deplogram-to-NairaCloud service identity. Empty disables the internal platform API. */
   DEPLOGRAM_SERVICE_ID: z.string().optional().default(''),
-  DEPLOGRAM_SERVICE_SECRET: z.string().optional().default(''),
+  DEPLOGRAM_SERVICE_SECRET: z
+    .string()
+    .refine((value) => value.length === 0 || value.length >= 32, 'DEPLOGRAM_SERVICE_SECRET must be at least 32 characters when configured')
+    .optional()
+    .default(''),
   AGENT_MTLS_ENABLED: z
     .union([z.boolean(), z.string()])
     .transform((v) => v === true || v === 'true')
