@@ -9,6 +9,11 @@ const RESOURCE_STATUSES = new Set<InfrastructureResourceStatus>(['provisioning',
 export class InfrastructureResourcesService {
   constructor(private readonly db: DatabaseService) {}
 
+  async workspaceId(userId: string): Promise<string> {
+    const workspace = await this.db.currentWorkspace(userId);
+    return workspace.id;
+  }
+
   async list(userId: string, kind?: string): Promise<InfrastructureResource[]> {
     if (kind && !RESOURCE_KINDS.has(kind as InfrastructureResourceKind)) {
       throw new BadRequestException('Resource kind must be instance, cluster, or node.');
