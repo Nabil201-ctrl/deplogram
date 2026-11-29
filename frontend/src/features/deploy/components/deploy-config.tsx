@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { useFormContext, useFormState, useWatch } from "react-hook-form"
 
 import { cn } from "@/lib/utils"
@@ -8,6 +9,7 @@ import { formatRelativeTime } from "@/lib/format"
 import { siteConfig } from "@/lib/site"
 import { runtimes } from "@/content/runtimes"
 import { staticRuntimes, useNameAvailability, type Branch, type Detection, type Repository } from "@/features/deploy/deploy"
+import { useNairaCloudConnection, useNairaCloudInstances } from "@/features/account/nairacloud"
 import { projectNameSchema, type NewDeploymentValues } from "@/features/deploy/components/schema"
 import { EnvTable } from "@/features/deploy/components/env-table"
 import { useUsage } from "@/features/usage/usage"
@@ -130,6 +132,66 @@ function NameStatus() {
     </span>
   ) : (
     <span className="shrink-0 text-xs text-destructive">Taken{data.suggestion ? ` · try ${data.suggestion}` : ""}</span>
+  )
+}
+
+function DeploymentTargetSelector() {
+  const { control, setValue } = useFormContext<NewDeploymentValues>()
+  const selectedId = useWatch({ control, name: "targetInstanceId" })
+  const connection = useNairaCloudConnection()
+  const instances = useNairaCloudInstances(connection.data?.connected === true)
+  const running = instances.data?.items.filter((instance) => instance.status === "RUNNING") ?? []
+
+  React.useEffect(() => {
+    if (selectedId && running.some((instance) => instance.id === selectedId)) return
+    if (running.length) setValue("targetInstanceId", running[0].id, { shouldDirty: true, shouldValidate: true })
+  }, [selectedId, running, setValue])
+
+  return (
+    <div className="grid gap-3">
+      <div className="surface-raised grid gap-2 rounded-xl border border-border/60 p-3.5">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Icon name="server" size="sm" />
+          NairaCloud managed compute
+          <span className="ml-auto rounded-full border border-border px-2 py-px text-[0.6875rem] text-success">Available</span>
+        </div>
+        {connection.isPending ? (
+          <p className="text-xs text-muted-foreground">Checking your linked NairaCloud account…</p>
+        ) : !connection.data?.connected ? (
+          <p className="text-xs text-muted-foreground">
+            Link your NairaCloud account before deploying. <Link href="/dashboard/settings" className="underline underline-offset-4">Open settings</Link>
+          </p>
+        ) : instances.isPending ? (
+          <p className="text-xs text-muted-foreground">Loading your running instances…</p>
+        ) : instances.isError ? (
+          <p className="text-xs text-destructive">Couldn't load your NairaCloud instances. Try again in Settings.</p>
+        ) : running.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            You need a running instance first. <Link href="/dashboard/settings" className="underline underline-offset-4">Create managed compute</Link>
+          </p>
+        ) : (
+          <label className="grid gap-1.5 text-xs text-muted-foreground">
+            Deploy to
+            <select
+              value={selectedId || running[0].id}
+              onChange={(event) => setValue("targetInstanceId", event.target.value, { shouldDirty: true, shouldValidate: true })}
+              className="h-10 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+            >
+              {running.map((instance) => (
+                <option key={instance.id} value={instance.id}>
+                  {instance.hostname || instance.id} · {instance.plan?.name ?? "NairaCloud instance"}{instance.region ? ` · ${instance.region}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      <div className="flex items-center gap-2 rounded-xl border border-dashed border-border/70 px-3.5 py-3 text-sm text-muted-foreground">
+        <Icon name="terminal" size="sm" />
+        External server (SSH)
+        <span className="ml-auto rounded-full border border-border px-2 py-px text-[0.6875rem]">Not ready</span>
+      </div>
+    </div>
   )
 }
 
@@ -298,7 +360,7 @@ export function DeployConfig({
           </Tile>
         </div>
 
-        <Section title="Runtime" meta={detectedRuntime ? `detected from ${detection?.evidence}` : undefined}>
+        <Section title="Deployment target">\n          <DeploymentTargetSelector />\n        </Section>\n\n        <Section title="Runtime" meta={detectedRuntime ? `detected from ${detection?.evidence}` : undefined}>
           <RuntimeSegment detected={detection?.runtime} />
         </Section>
 
