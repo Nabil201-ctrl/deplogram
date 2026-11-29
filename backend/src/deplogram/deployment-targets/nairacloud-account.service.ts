@@ -64,6 +64,99 @@ export class NairaCloudAccountService {
     return this.status(userId);
   }
 
+  async listInstances(userId: string) {
+    const connection = await this.db.getNairaCloudConnection(userId);
+    if (!connection) throw new BadRequestException('Connect your NairaCloud account first.');
+    const payload = await this.authenticatedGet(connection, '/v1/instances?page=1&limit=100');
+    const data = this.responseData(payload);
+    const items = Array.isArray(data) ? data : Array.isArray((data as any)?.items) ? (data as any).items : [];
+    return {
+      items: items.map((item: any) => ({
+        id: String(item.id ?? ''),
+        hostname: String(item.hostname ?? ''),
+        status: String(item.status ?? 'UNKNOWN'),
+        ip: typeof item.ip === 'string' ? item.ip : null,
+        sshPort: typeof item.sshPort === 'number' ? item.sshPort : null,
+        image: typeof item.image === 'string' ? item.image : null,
+        plan: item.plan && typeof item.plan === 'object' ? {
+          id: String(item.plan.id ?? item.planId ?? ''),
+          name: String(item.plan.name ?? 'Compute plan'),
+          cpu: typeof item.plan.cpu === 'number' ? item.plan.cpu : null,
+          ramMb: typeof item.plan.ramMb === 'number' ? item.plan.ramMb : null,
+          storageGb: typeof item.plan.storageGb === 'number' ? item.plan.storageGb : null,
+          priceNgn: typeof item.plan.priceNgn === 'number' ? item.plan.priceNgn : null,
+        } : null,
+        region: typeof item.node?.region === 'string' ? item.node.region : null,
+        createdAt: typeof item.createdAt === 'string' ? item.createdAt : null,
+      })).filter((item: any) => item.id),
+    };
+  }
+
+  async listPlans(userId: string) {
+    if (!(await this.db.getNairaCloudConnection(userId))) {
+      throw new BadRequestException('Connect your NairaCloud account first.');
+    }
+    const payload = await this.publicGet('/v1/plans');
+    const data = this.responseData(payload);
+    const plans = Array.isArray(data) ? data : Array.isArray((data as any)?.items) ? (data as any).items : [];
+    return plans.map((plan: any) => ({
+      id: String(plan.id ?? ''),
+      name: String(plan.name ?? 'Compute plan'),
+      description: typeof plan.description === 'string' ? plan.description : null,
+      cpu: typeof plan.cpu === 'number' ? plan.cpu : null,
+      ramMb: typeof plan.ramMb === 'number' ? plan.ramMb : null,
+      storageGb: typeof plan.storageGb === 'number' ? plan.storageGb : null,
+      priceNgn: typeof plan.priceNgn === 'number' ? plan.priceNgn : null,
+      currency: typeof plan.currency === 'string' ? plan.currency : 'NGN',
+      locations: Array.isArray(plan.locations) ? plan.locations.filter((v: unknown) => typeof v === 'string') : [],
+      osOptions: Array.isArray(plan.osOptions) ? plan.osOptions.filter((v: unknown) => typeof v === 'string') : [],
+    })).filter((plan: any) => plan.id);
+  }
+
+  private async authenticatedGet(connection: { ciphertext: string; iv: string; authTag: string }, path: string) {
+    const key = this.decrypt(connection);
+    return this.fetchJson(path, key);
+  }
+
+  private async publicGet(path: string) {
+    return this.fetchJson(path);
+  }
+
+  private async fetchJson(path: string, apiKey?: string): Promise<unknown> {
+    const response = await fetch(new URL(path, this.apiOrigin()), {
+      method: 'GET',
+      headers: {
+        accept: 'application/json',
+        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+      },
+      signal: AbortSignal.timeout(8_000),
+      cache: 'no-store',
+      redirect: 'error',
+    }).catch((error: unknown) => {
+      this.logger.warn(`NairaCloud API request failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      throw new ServiceUnavailableException('Could not reach NairaCloud. Try again later.');
+    });
+    if (response.status === 401 || response.status === 403) {
+      throw new UnauthorizedException('Your linked NairaCloud key is no longer authorized. Reconnect your account.');
+    }
+    if (!response.ok) {
+      this.logger.warn(`NairaCloud API returned HTTP ${response.status}`);
+      throw new ServiceUnavailableException('NairaCloud could not complete the request.');
+    }
+    return response.json();
+  }
+
+  private responseData(payload: unknown): unknown {
+    if (payload && typeof payload === 'object' && 'success' in payload) {
+      const envelope = payload as { success?: boolean; data?: unknown; error?: { message?: string } };
+      if (envelope.success === false) {
+        throw new ServiceUnavailableException(envelope.error?.message ?? 'NairaCloud request failed.');
+      }
+      return envelope.data;
+    }
+    return payload;
+  }
+
   async disconnect(userId: string) {
     await this.db.deleteNairaCloudConnection(userId);
     return { connected: false };
@@ -97,6 +190,15 @@ export class NairaCloudAccountService {
       );
     }
     return Buffer.from(configured, 'hex');
+  }
+
+  private decrypt(connection: { ciphertext: string; iv: string; authTag: string }): string {
+    const decipher = createDecipheriv(CIPHER, this.encryptionKey(), Buffer.from(connection.iv, 'base64'));
+    decipher.setAuthTag(Buffer.from(connection.authTag, 'base64'));
+    return Buffer.concat([
+      decipher.update(Buffer.from(connection.ciphertext, 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
   }
 
   private encrypt(plaintext: string, key: Buffer) {
