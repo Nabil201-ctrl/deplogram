@@ -92,6 +92,93 @@ export class NairaCloudAccountService {
     };
   }
 
+  async listSshKeys(userId: string) {
+    const connection = await this.db.getNairaCloudConnection(userId);
+    if (!connection) throw new BadRequestException('Connect your NairaCloud account first.');
+    const payload = this.responseData(await this.authenticatedRequest(connection, '/v1/ssh-keys'));
+    const keys = Array.isArray(payload) ? payload : [];
+    return keys.map((key: any) => ({
+      id: String(key.id ?? ''),
+      name: String(key.name ?? 'SSH key'),
+      fingerprint: typeof key.fingerprint === 'string' ? key.fingerprint : null,
+      createdAt: typeof key.createdAt === 'string' ? key.createdAt : null,
+    })).filter((key: any) => key.id);
+  }
+
+  async createInstance(userId: string, input: {
+    planId?: string;
+    hostname?: string;
+    image?: string;
+    region?: string;
+    sshKeyId?: string;
+  }) {
+    const connection = await this.db.getNairaCloudConnection(userId);
+    if (!connection) throw new BadRequestException('Connect your NairaCloud account first.');
+    const planId = input.planId?.trim() ?? '';
+    const hostname = input.hostname?.trim() ?? '';
+    const image = input.image?.trim() ?? '';
+    const sshKeyId = input.sshKeyId?.trim() ?? '';
+    if (!/^plan_[a-zA-Z0-9_-]{2,80}$/.test(planId)) throw new BadRequestException('Choose a valid compute plan.');
+    if (!/^ssh_[a-zA-Z0-9_-]{2,100}$/.test(sshKeyId)) throw new BadRequestException('Choose an SSH key from your NairaCloud account.');
+    if (!['ubuntu-22.04', 'ubuntu-24.04', 'debian-12', 'almalinux-9'].includes(image)) {
+      throw new BadRequestException('Choose a supported operating system image.');
+    }
+    if (hostname && !/^[a-z0-9]([a-z0-9-]{1,30}[a-z0-9])$/.test(hostname)) {
+      throw new BadRequestException('Hostname must be 3–32 lowercase letters, numbers or hyphens.');
+    }
+    const body = {
+      planId,
+      image,
+      imageType: 'os',
+      sshKeyId,
+      payWith: 'checkout',
+      ...(hostname ? { hostname } : {}),
+      ...(input.region?.trim() ? { region: input.region.trim() } : {}),
+    };
+    const payload = this.responseData(await this.authenticatedRequest(connection, '/v1/instances', {
+      method: 'POST',
+      body,
+    }));
+    const result = payload as any;
+    const instance = result?.instance ?? result;
+    const id = typeof instance?.id === 'string' ? instance.id : '';
+    if (!/^inst_[a-zA-Z0-9_-]+$/.test(id)) {
+      throw new ServiceUnavailableException('NairaCloud did not return a valid instance identifier.');
+    }
+    return {
+      instance: {
+        id,
+        hostname: typeof instance.hostname === 'string' ? instance.hostname : null,
+        status: typeof instance.status === 'string' ? instance.status : 'CREATING',
+        planId: typeof instance.planId === 'string' ? instance.planId : planId,
+        image: typeof instance.image === 'string' ? instance.image : image,
+      },
+      next: result?.next && typeof result.next.action === 'string'
+        ? { action: result.next.action, message: typeof result.next.message === 'string' ? result.next.message : null }
+        : { action: 'checkout', message: 'Continue to NairaCloud checkout to pay for this instance.' },
+    };
+  }
+
+  async createCheckout(userId: string, instanceId: string) {
+    const connection = await this.db.getNairaCloudConnection(userId);
+    if (!connection) throw new BadRequestException('Connect your NairaCloud account first.');
+    if (!/^inst_[a-zA-Z0-9_-]+$/.test(instanceId)) throw new BadRequestException('Invalid instance identifier.');
+    const payload = this.responseData(await this.authenticatedRequest(connection, '/v1/billing/checkout', {
+      method: 'POST',
+      body: { instanceId },
+    })) as any;
+    const authorizationUrl = typeof payload?.authorization_url === 'string' ? payload.authorization_url : '';
+    let parsed: URL;
+    try { parsed = new URL(authorizationUrl); } catch { throw new ServiceUnavailableException('NairaCloud did not return a valid checkout URL.'); }
+    if (parsed.protocol !== 'https:' || !(parsed.hostname === 'paystack.com' || parsed.hostname.endsWith('.paystack.com'))) {
+      throw new ServiceUnavailableException('NairaCloud returned an untrusted checkout destination.');
+    }
+    return {
+      authorizationUrl: parsed.toString(),
+      reference: typeof payload.reference === 'string' ? payload.reference : null,
+    };
+  }
+
   async listPlans(userId: string) {
     if (!(await this.db.getNairaCloudConnection(userId))) {
       throw new BadRequestException('Connect your NairaCloud account first.');
@@ -114,21 +201,34 @@ export class NairaCloudAccountService {
   }
 
   private async authenticatedGet(connection: { ciphertext: string; iv: string; authTag: string }, path: string) {
-    const key = this.decrypt(connection);
-    return this.fetchJson(path, key);
+    return this.authenticatedRequest(connection, path);
+  }
+
+  private async authenticatedRequest(
+    connection: { ciphertext: string; iv: string; authTag: string },
+    path: string,
+    options: { method?: 'GET' | 'POST'; body?: Record<string, unknown> } = {},
+  ) {
+    return this.fetchJson(path, this.decrypt(connection), options);
   }
 
   private async publicGet(path: string) {
     return this.fetchJson(path);
   }
 
-  private async fetchJson(path: string, apiKey?: string): Promise<unknown> {
+  private async fetchJson(
+    path: string,
+    apiKey?: string,
+    options: { method?: 'GET' | 'POST'; body?: Record<string, unknown> } = {},
+  ): Promise<unknown> {
     const response = await fetch(new URL(path, this.apiOrigin()), {
-      method: 'GET',
+      method: options.method ?? 'GET',
       headers: {
         accept: 'application/json',
+        ...(options.body ? { 'content-type': 'application/json' } : {}),
         ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
       },
+      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
       signal: AbortSignal.timeout(8_000),
       cache: 'no-store',
       redirect: 'error',
