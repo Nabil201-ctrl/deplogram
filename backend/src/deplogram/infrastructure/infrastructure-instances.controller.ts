@@ -14,6 +14,7 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsInt,
+  IsIn,
   IsObject,
   IsOptional,
   IsString,
@@ -77,7 +78,7 @@ class CreateManagedInstanceDto {
   @IsString()
   @MinLength(8)
   @MaxLength(128)
-  @Matches(/^(?=.*[A-Za-z])(?=.*\\d)(?=.*[!@#$%^&*()_+\\-=\\[\\]{};':"\\\\|,.<>\\/?]).+$/)
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=[\]{};':"\\|,.<>\/?]).+$/)
   rootPassword?: string;
 
   @IsOptional()
