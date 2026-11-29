@@ -31,7 +31,12 @@ export class NairaCloudControlPlaneClient {
     return Boolean(this.config.baseUrl && this.config.partnerToken.startsWith('nc_partner_'));
   }
 
-  async request<T>(method: 'GET' | 'POST' | 'DELETE', pathAndQuery: string, payload?: unknown): Promise<T> {
+  async request<T>(
+    method: 'GET' | 'POST' | 'DELETE',
+    pathAndQuery: string,
+    payload?: unknown,
+    workspaceId?: string,
+  ): Promise<T> {
     if (!this.isConfigured()) {
       throw new ServiceUnavailableException('NairaCloud partner integration is not configured.');
     }
@@ -61,6 +66,7 @@ export class NairaCloudControlPlaneClient {
         headers: {
           accept: 'application/json',
           authorization: `Bearer ${this.config.partnerToken}`,
+          ...(workspaceId ? { 'x-nairacloud-workspace-id': workspaceId } : {}),
           ...(body ? { 'content-type': 'application/json' } : {}),
         },
         ...(body ? { body } : {}),
