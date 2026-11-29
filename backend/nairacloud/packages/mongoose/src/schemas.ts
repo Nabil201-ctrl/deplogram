@@ -484,7 +484,10 @@ const partnerUsageSchema = new Schema(
   },
   baseOpts,
 );
-partnerUsageSchema.index({ partnerId: 1, workspaceId: 1, period: 1, periodStart: 1 }, { unique: true, sparse: true });
+partnerUsageSchema.index(
+  { partnerId: 1, workspaceId: 1, period: 1, periodStart: 1 },
+  { unique: true, partialFilterExpression: { workspaceId: { $type: 'string' } } },
+);
 
 /**
  * Build / deployment logs stored for partners (hosts compute + build-logs
