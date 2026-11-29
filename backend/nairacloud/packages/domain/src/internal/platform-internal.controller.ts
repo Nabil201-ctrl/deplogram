@@ -69,6 +69,15 @@ export class PlatformInternalController {
   ) {}
 
 
+  @Get('health')
+  health() {
+    return {
+      ok: true,
+      service: 'nairacloud-platform-control-plane',
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
   @Get('workspaces/:workspaceId/organizations/:organizationId/plans')
   async plans(
     @Param('workspaceId') workspaceId: string,
