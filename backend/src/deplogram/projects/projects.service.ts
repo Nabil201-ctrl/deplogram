@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import {
@@ -73,7 +73,8 @@ export class ProjectsService {
     return { project: await this.summarize(project, false), deployment };
   }
 
-  async updateProject(id: string, update: ProjectUpdate): Promise<Project | undefined> {
+  async updateProject(id: string, userId: string, update: ProjectUpdate): Promise<Project | undefined> {
+    await this.requireOwnedProject(id, userId);
     return this.db.updateProject(id, {
       name: update.name,
       branch: update.branch,
@@ -81,7 +82,8 @@ export class ProjectsService {
     });
   }
 
-  async deleteProject(id: string): Promise<void> {
+  async deleteProject(id: string, userId: string): Promise<void> {
+    await this.requireOwnedProject(id, userId);
     await this.db.deleteProject(id);
   }
 
@@ -102,22 +104,24 @@ export class ProjectsService {
 
   // ── environment variables ────────────────────────────────────────────────────
 
-  async getEnvVars(id: string): Promise<EnvVarRecord[]> {
+  async getEnvVars(id: string, userId: string): Promise<EnvVarRecord[]> {
+    await this.requireOwnedProject(id, userId);
     return this.db.getEnvVars(id);
   }
 
   async saveEnvVars(
     id: string,
+    userId: string,
     values: { key: string; value: string | null }[],
   ): Promise<EnvVarRecord[]> {
+    await this.requireOwnedProject(id, userId);
     return this.db.saveEnvVars(id, values);
   }
 
   // ── runtime logs ─────────────────────────────────────────────────────────────
 
-  async getRuntimeLogs(projectId: string, after: number): Promise<RuntimeLogs> {
-    const project = await this.db.getProject(projectId);
-    if (!project) throw new Error('Unknown project');
+  async getRuntimeLogs(projectId: string, userId: string, after: number): Promise<RuntimeLogs> {
+    const project = await this.requireOwnedProject(projectId, userId);
     const deployment = await this.db.latestDeployment(projectId);
     if (!deployment) throw new Error('Unknown deployment');
     const { lines } = await this.db.getRuntimeLog(deployment.id, after);
@@ -126,9 +130,8 @@ export class ProjectsService {
 
   // ── metrics ──────────────────────────────────────────────────────────────────
 
-  async getMetrics(projectId: string, range: string): Promise<Metrics> {
-    const project = await this.db.getProject(projectId);
-    if (!project) throw new Error('Unknown project');
+  async getMetrics(projectId: string, userId: string, range: string): Promise<Metrics> {
+    await this.requireOwnedProject(projectId, userId);
     const metricsRange: MetricsRange = METRICS_RANGES.includes(
       range as MetricsRange,
     )
@@ -158,6 +161,12 @@ export class ProjectsService {
   }
 
   // ── helpers ──────────────────────────────────────────────────────────────────
+
+  private async requireOwnedProject(id: string, userId: string): Promise<Project> {
+    const project = await this.getProject(id, userId);
+    if (!project) throw new NotFoundException('That project does not exist.');
+    return project;
+  }
 
   private async summarize(project: Project, withConfig: boolean): Promise<ProjectSummary | Project> {
     const deployments = await this.db.deploymentsOfProject(project.id);
