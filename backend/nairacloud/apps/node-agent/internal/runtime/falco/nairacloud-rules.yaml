@@ -1,0 +1,251 @@
+# NairaCloud Falco Rules - Breakout Detection & Response
+# Detects container escapes, privilege escalations, and host breakouts
+# On detection: immediately quarantine instance + alert control plane
+
+# ---------------------------------------------------------------------------
+# MACRO: Managed instance container identifiers
+#
+# This falco build has NO `container.label.*` field support (its validated
+# against the debian/stable falco), so instance containers are identified by
+# their image (`nairacloud/*`) and their name (`nc-<instanceId>`).
+# Works for both Docker (bootstrap images) and Incus (ubuntu/22.04|24.04 with
+# name nc-*). The instance id is recovered from `container.name` (strip the
+# `nc-` prefix), which the watchdog does; this avoids depending on label fields.
+# ---------------------------------------------------------------------------
+- macro: nairacloud_instance
+  condition: container.image.repository contains "nairacloud" or container.name startswith "nc-"
+
+# Docker-in-Docker plumbing. Instances are unprivileged container hosts, so
+# dockerd/runc legitimately call unshare/mount and write cgroup files for the
+# containers they run. These are excluded from the quarantine signals; user
+# processes (shells, build steps) are not.
+- macro: nairacloud_dind_plumbing
+  condition: >
+    proc.name in ("dockerd", "dockerd-current", "dockerd-experimental",
+                  "containerd", "docker-proxy", "docker", "docker-compose",
+                  "com.docker.backend") or
+    proc.name startswith "runc" or
+    proc.name startswith "containerd" or
+    proc.name startswith "dockerd" or
+    proc.pname startswith "runc" or
+    proc.pname startswith "containerd" or
+    proc.pname startswith "dockerd"
+
+# ---------------------------------------------------------------------------
+# MACRO: Ordinary mount tooling
+#
+# Instances are container *hosts*: they hold CAP_SYS_ADMIN because nested
+# Docker needs it, so mounting inside the instance's own mount namespace is
+# neither a host escape nor deniable. These tools mount as their normal job.
+# ---------------------------------------------------------------------------
+- macro: nairacloud_benign_mount_tools
+  condition: >
+    proc.name in ("mount", "umount", "losetup", "snap", "snapd", "bwrap",
+                  "flatpak", "fusermount", "fusermount3", "systemd-mount",
+                  "systemd-nspawn") or
+    proc.name startswith "snap" or
+    proc.name startswith "flatpak"
+
+# ---------------------------------------------------------------------------
+# RULE: mount syscall inside an instance
+#
+# Alert-only on purpose. This rule used to be CRITICAL + `breakout`, which the
+# watchdog turns into an automatic quarantine -- and since CAP_SYS_ADMIN is
+# granted, ordinary work trips it: assembling a loop image, snap/flatpak/bwrap
+# sandboxes, and even `mount -o remount`. That took a live instance offline in
+# production. A mount inside the instance's own namespaces is not containment-
+# worthy, so it is reported (ERROR, no breakout tag -> alert, never a stop) and
+# the obvious tooling is filtered to keep the feed readable. Automatic
+# containment is left to the rules that cannot fire from normal use: kernel
+# module loading, /dev/mem, /dev/kvm|vfio|dri and ptrace of other processes.
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Sensitive Mount Detected
+  desc: Mount syscall by an instance outside Docker-in-Docker plumbing (alert only)
+  condition: >
+    nairacloud_instance and
+    not nairacloud_dind_plumbing and
+    not nairacloud_benign_mount_tools and
+    evt.type=mount
+  output: "SUSPICIOUS: mount by %container.id (cmd=%proc.cmdline) instance=%container.name"
+  priority: ERROR
+  tags: [suspicious, mount, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Container escape via ptrace
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Ptrace Detected
+  desc: Process inside container attempting ptrace (process injection/memory read)
+  condition: >
+    nairacloud_instance and
+    not nairacloud_dind_plumbing and
+    evt.type=ptrace and
+    evt.arg.request != 0
+  output: "BREAKOUT: Ptrace by %container.id (req=%evt.arg.request) instance=%container.name"
+  priority: CRITICAL
+  tags: [breakout, ptrace, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Container escape via namespace manipulation
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Namespace Manipulation
+  desc: Non-runtime process calling unshare (user-initiated namespace shift; escapes)
+  condition: >
+    nairacloud_instance and
+    not nairacloud_dind_plumbing and
+    evt.type=unshare
+  output: "BREAKOUT: Namespace manipulation by %container.id (proc=%proc.name) instance=%container.name"
+  priority: CRITICAL
+  tags: [breakout, namespace, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Container escape via module loading
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Kernel Module Load
+  desc: Container attempting to load kernel module (init_module/finit_module)
+  condition: >
+    nairacloud_instance and
+    not nairacloud_dind_plumbing and
+    (evt.type=init_module or evt.type=finit_module or evt.type=delete_module)
+  output: "BREAKOUT: Kernel module operation by %container.id instance=%container.name"
+  priority: CRITICAL
+  tags: [breakout, kernel_module, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Container escape via raw I/O
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Raw I/O Access
+  desc: Container attempting raw I/O (iopl/ioperm) - hardware access
+  condition: >
+    nairacloud_instance and
+    not nairacloud_dind_plumbing and
+    (evt.type=ioperm or evt.type=iopl)
+  output: "BREAKOUT: Raw I/O access by %container.id instance=%container.name"
+  priority: CRITICAL
+  tags: [breakout, raw_io, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Container escape via /dev/kvm, /dev/vfio, /dev/dri access
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Hardware Device Access
+  desc: Container accessing hardware devices (KVM, GPU, VFIO)
+  condition: >
+    nairacloud_instance and
+    not nairacloud_dind_plumbing and
+    (evt.type=open or evt.type=openat) and
+    (fd.name contains "/dev/kvm" or
+     fd.name contains "/dev/vfio" or
+     fd.name contains "/dev/dri")
+  output: "BREAKOUT: Hardware device access by %container.id (fd=%fd.name) instance=%container.name"
+  priority: CRITICAL
+  tags: [breakout, hardware, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Container escape via capability usage
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Privileged Capability Use
+  desc: Container opening /dev/mem (direct physical memory access - full privesc)
+  condition: >
+    nairacloud_instance and
+    not nairacloud_dind_plumbing and
+    (evt.type=open or evt.type=openat) and
+    (fd.name contains "/dev/mem" or fd.name contains "/dev/kmem")
+  output: "BREAKOUT: Privileged memory access by %container.id (fd=%fd.name) instance=%container.name"
+  priority: CRITICAL
+  tags: [breakout, capability, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Container escape via setuid/setgid execution
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Setuid Execution
+  desc: Container executing setuid/setgid binary (privilege escalation)
+  condition: >
+    nairacloud_instance and
+    evt.type=execve and
+    (proc.aname[0] = "su" or proc.aname[0] = "sudo" or proc.aname[0] = "pkexec" or
+     proc.aname[0] = "doas" or proc.aname[0] = "runuser")
+  output: "BREAKOUT: Setuid/privileged exec by %container.id (cmd=%proc.cmdline) instance=%container.name"
+  priority: ERROR
+  tags: [suspicious, setuid, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Host filesystem write -- intentionally OMITTED. fd.name resolves to the
+# paths as seen from the container's mount namespace, so writes to /etc, /root,
+# /proc, etc. inside an instance are indistinguishable from host writes. This
+# produces false positives that would quarantine legitimate workloads.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# RULE: Container escape via network namespace breakout
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Network Namespace Escape
+  desc: Container running network interface/route/firewall tooling (informational; alert only)
+  condition: >
+    nairacloud_instance and
+    evt.type=execve and
+    (proc.name in ("ip", "iptables", "nft", "tc", "ethtool", "brctl", "ovs-vsctl") or
+     proc.cmdline contains "ip link" or proc.cmdline contains "ip route" or proc.cmdline contains "iptables")
+  output: "BREAKOUT: Network manipulation by %container.id (cmd=%proc.cmdline) instance=%container.name"
+  priority: ERROR
+  tags: [suspicious, network, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Container escape via cgroup manipulation
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Cgroup Manipulation
+  desc: >
+    Container writing to cgroup vfs files (informational; alert only - escape
+    path is covered by the mount rule). Writes only: `openat` on its own
+    matches plain reads, and runtimes read memory.max/memory.high/cpu.max at
+    startup to size their heap (bun, node, the JVM), which is not suspicious.
+  condition: >
+    nairacloud_instance and
+    not nairacloud_dind_plumbing and
+    ((evt.type in (open, openat, openat2) and evt.is_open_write=true) or evt.type=write) and
+    fd.name contains "/sys/fs/cgroup"
+  output: "BREAKOUT: Cgroup manipulation by %container.id (fd=%fd.name) instance=%container.name"
+  priority: ERROR
+  tags: [suspicious, cgroup, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Suspicious shell spawn in container
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Suspicious Shell
+  desc: Unexpected interactive shell in container (potential attacker foothold)
+  condition: >
+    nairacloud_instance and
+    not nairacloud_dind_plumbing and
+    evt.type=execve and
+    (proc.name in ("bash", "sh", "zsh", "fish", "dash", "tcsh", "ksh") and
+     proc.args contains "-i" or proc.args contains "-l" or
+     proc.tty != 0)
+  output: "SUSPICIOUS: Interactive shell in %container.id (cmd=%proc.cmdline) instance=%container.name"
+  priority: WARNING
+  tags: [suspicious, shell, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Cryptominer detection (high CPU + network)
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Cryptominer
+  desc: Suspicious CPU-intensive process with outbound connections (cryptomining; alert only)
+  condition: >
+    nairacloud_instance and
+    evt.type=execve and
+    (proc.name in ("xmrig", "cpuminer", "minerd", "ccminer", "ethminer", "phoenixminer", "lolminer", "teamredminer", "nanominer", "gminer") or
+     (proc.name in ("curl", "wget") and (proc.args contains "stratum" or proc.args contains "pool")))
+  output: "THREAT: Cryptominer detected in %container.id (proc=%proc.name) instance=%container.name"
+  priority: WARNING
+  tags: [suspicious, cryptominer, nairacloud]
+
+# ---------------------------------------------------------------------------
+# RULE: Reverse shell detection
+# ---------------------------------------------------------------------------
+- rule: NairaCloud Reverse Shell
+  desc: Suspicious outbound connection from an interactive shell or netcat
+  condition: >
+    nairacloud_instance and
+    evt.type=connect and
+    ((proc.name in ("bash", "sh", "zsh", "dash") and fd.sport != 0 and fd.sport != 22 and fd.sport != 443) or
+     (proc.name in ("nc", "ncat", "socat") and fd.rport != 22 and fd.rport != 443))
+  output: "SUSPICIOUS: Reverse shell from %container.id (proc=%proc.name, dst=%fd.rip:%fd.rport) instance=%container.name"
+  priority: ERROR
+  tags: [suspicious, reverse_shell, nairacloud]
