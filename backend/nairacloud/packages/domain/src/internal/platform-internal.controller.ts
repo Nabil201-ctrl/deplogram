@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Type } from 'class-transformer';
+import * as argon2 from 'argon2';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { IsIn, IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { Public, SkipCsrf } from '@nairacloud/common';
@@ -240,25 +241,35 @@ export class PlatformInternalController {
       throw new ServiceUnavailableException('Configured Deplogram platform user is not a partner principal.');
     }
 
-    await PartnerProgramModel.updateOne(
-      { _id: partnerId },
-      {
-        $setOnInsert: {
-          companyName: 'Deplogram Platform',
-          contactEmail: email,
-          tier: 'enterprise',
-          wholesaleDiscount: 0,
-          isActive: true,
-          apiTokenPrefix: 'deplogram-internal',
-          apiToken: '!disabled-hmac-only!',
+    let partnerRecord = await PartnerProgramModel.findOne({ _id: partnerId }).select('companyName isActive apiToken apiTokenPrefix');
+    if (!partnerRecord || !String(partnerRecord.apiToken ?? '').startsWith('$argon2')) {
+      // Keep the legacy partner-token path structurally valid without
+      // disclosing or retaining a usable raw token. Internal requests still
+      // authenticate exclusively with the HMAC service identity.
+      const unreachableToken = `nc_partner_${randomBytes(32).toString('base64url')}`;
+      await PartnerProgramModel.updateOne(
+        { _id: partnerId },
+        {
+          $setOnInsert: {
+            companyName: 'Deplogram Platform',
+            contactEmail: email,
+            tier: 'enterprise',
+            wholesaleDiscount: 0,
+            isActive: true,
+          },
+          $set: {
+            apiTokenPrefix: unreachableToken.slice(0, 12),
+            apiToken: await argon2.hash(unreachableToken),
+          },
         },
-      },
-      { upsert: true },
-    );
-    const partner = await PartnerProgramModel.findOne({ _id: partnerId }).select('companyName isActive').lean() as {
+        { upsert: true },
+      );
+      partnerRecord = await PartnerProgramModel.findOne({ _id: partnerId }).select('companyName isActive apiToken apiTokenPrefix');
+    }
+    const partner = partnerRecord?.toObject() as {
       companyName?: string;
       isActive?: boolean;
-    } | null;
+    } | undefined;
     if (!partner || partner.companyName !== 'Deplogram Platform' || partner.isActive !== true) {
       throw new ServiceUnavailableException('Deplogram platform billing principal is unavailable or inactive.');
     }
