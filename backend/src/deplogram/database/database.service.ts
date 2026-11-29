@@ -524,6 +524,9 @@ export class DatabaseService implements OnModuleInit {
   getInfrastructureTenantMapping(legacyUserId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
     return this.db.getInfrastructureTenantMapping(legacyUserId);
   }
+  getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    return this.db.getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId);
+  }
   deleteNairaCloudConnection(userId: string): Promise<void> {
     return this.db.deleteNairaCloudConnection(userId);
   }
