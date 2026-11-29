@@ -357,7 +357,7 @@ export class MongoDatabase implements Database {
     this.client = await Promise.race([MongoClient.connect(uri), timeout]);
     this.db = this.client.db();
     await this.collection('infrastructureTenantMappings').createIndex({ legacyUserId: 1 }, { unique: true });
-    await this.collection('infrastructureTenantMappings').createIndex({ legacyOrganizationId: 1 }, { unique: true, partialFilterExpression: { legacyOrganizationId: { $type: 'string' } } });
+    await this.collection('infrastructureOrganizationMappings').createIndex({ legacyOrganizationId: 1 }, { unique: true });
     await this.collection('infrastructureSshKeys').createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true });    this.db = this.client.db();
     await this.collection('infrastructureResources').createIndex({ workspaceId: 1, kind: 1, legacyResourceId: 1 }, { unique: true, partialFilterExpression: { legacyResourceId: { $type: 'string' } } });
     this.connected = true;
@@ -1555,6 +1555,37 @@ export class MongoDatabase implements Database {
       };
     }
     const row = [...this.infrastructureTenantMappings.values()].find((item) => item.legacyOrganizationId === legacyOrganizationId);
+    return row ? { ...row } : undefined;
+  }
+
+  async createInfrastructureOrganizationMapping(mapping: import('./database.js').InfrastructureOrganizationMapping): Promise<void> {
+    if (this.useMongo()) {
+      const collection = this.collection('infrastructureOrganizationMappings');
+      const existing = await collection.findOne({ legacyOrganizationId: mapping.legacyOrganizationId });
+      if (existing) {
+        if (existing.workspaceId !== mapping.workspaceId) throw new Error('Legacy infrastructure organization is already mapped to another Deplogram workspace.');
+        return;
+      }
+      try {
+        await collection.insertOne({ _id: mapping.legacyOrganizationId, ...mapping });
+      } catch (error) {
+        const raced = await collection.findOne({ legacyOrganizationId: mapping.legacyOrganizationId });
+        if (raced?.workspaceId === mapping.workspaceId) return;
+        throw error;
+      }
+      return;
+    }
+    const existing = this.infrastructureOrganizationMappings.get(mapping.legacyOrganizationId);
+    if (existing && existing.workspaceId !== mapping.workspaceId) throw new Error('Legacy infrastructure organization is already mapped to another Deplogram workspace.');
+    if (!existing) this.infrastructureOrganizationMappings.set(mapping.legacyOrganizationId, { ...mapping });
+  }
+
+  async getInfrastructureOrganizationMapping(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    if (this.useMongo()) {
+      const row = await this.collection('infrastructureOrganizationMappings').findOne({ legacyOrganizationId });
+      return row ? { legacyOrganizationId: row.legacyOrganizationId, workspaceId: row.workspaceId, mappedAt: row.mappedAt } : undefined;
+    }
+    const row = this.infrastructureOrganizationMappings.get(legacyOrganizationId);
     return row ? { ...row } : undefined;
   }
 
