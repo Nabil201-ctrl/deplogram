@@ -1738,6 +1738,56 @@ export class InstancesService {
     return { ok: true, portMappings: nextMappings };
   }
 
+  async cleanupDeletedInstances() {
+    const cutoff = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    const stale = await InstanceModel.find({
+      status: InstanceStatus.DELETED,
+      deletedAt: { $lt: cutoff },
+    }).lean();
+
+    let deleted = 0;
+    let failed = 0;
+
+    for (const inst of stale as any[]) {
+      try {
+        // Clean up DNS records for this instance's hostnames/routes
+        const node = (await NodeModel.findById(inst.nodeId).lean()) as
+          | { _id: string; ip?: string; ipv6?: string }
+          | null;
+        if (node && inst.hostname) {
+          try {
+            const routes = instanceRoutesOf(inst as any);
+            await this.platformDns.syncInstance(
+              { id: inst._id, hostname: inst.hostname },
+              [],
+              node.ip,
+              node.ipv6,
+              normalizeRoutes(routes ?? [], {
+                webOriginPort: inst.webOriginPort,
+                customDomains: inst.customDomains ?? [],
+              }),
+            );
+          } catch (err) {
+            this.logger.warn(
+              `DNS cleanup failed for deleted instance ${inst._id}: ${err instanceof Error ? err.message : err}`,
+            );
+          }
+        }
+
+        // Delete related data (backups, usage metrics, etc. cascade via app logic if needed)
+        await InstanceModel.deleteOne({ _id: inst._id });
+        deleted++;
+      } catch (err) {
+        this.logger.error(
+          `Failed to delete stale instance ${inst._id}: ${err instanceof Error ? err.message : err}`,
+        );
+        failed++;
+      }
+    }
+
+    return { deleted, failed, skipped: 0 };
+  }
+
   async attachDomain(
     userId: string,
     id: string,
