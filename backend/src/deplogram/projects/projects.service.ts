@@ -225,6 +225,7 @@ export class ProjectsService {
       url,
       repository: project.repository,
       branch: project.branch,
+      target: project.target ?? null,
       updatedAt: project.updatedAt,
       latest: latest
         ? {
