@@ -64,9 +64,9 @@ export class ProjectsController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 409, description: 'Project name already taken' })
   @ApiResponse({ status: 422, description: 'Repository or branch not found' })
-  async create(@Req() req: Request, @Body() body: CreateProjectInput) {
+  async create(@Req() req: Request, @Body() body: CreateProjectDto) {
     const userId = requireUser(req).id;
-    return this.projects.createProject(userId, body);
+    return this.projects.createProject(userId, body as CreateProjectInput);
   }
 
   /** Declared before the `:id` route so "name-availability" is not read as an id. */
