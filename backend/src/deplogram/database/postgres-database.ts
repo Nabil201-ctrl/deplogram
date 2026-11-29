@@ -226,6 +226,16 @@ CREATE TABLE IF NOT EXISTS infrastructure_ssh_keys (
 );
 CREATE INDEX IF NOT EXISTS infrastructure_ssh_keys_workspace_idx ON infrastructure_ssh_keys(workspace_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS infrastructure_resources (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  kind TEXT NOT NULL CHECK (kind IN ('instance', 'cluster', 'node')),
+  name TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('provisioning', 'running', 'stopped', 'failed', 'deleting', 'unknown')),
+  provider TEXT NOT NULL, region TEXT, legacy_resource_id TEXT, cpu DOUBLE PRECISION, memory_mb INTEGER, disk_gb DOUBLE PRECISION,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS infrastructure_resources_legacy_unique ON infrastructure_resources(workspace_id, kind, legacy_resource_id) WHERE legacy_resource_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS infrastructure_resources_workspace_idx ON infrastructure_resources(workspace_id, kind, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS infrastructure_tenant_mappings (
   legacy_user_id TEXT PRIMARY KEY,
   legacy_organization_id TEXT,
@@ -1226,6 +1236,38 @@ export class PostgresDatabase implements Database {
       [workspaceId],
     );
     return rows.map((row) => ({ id: row.id, workspaceId: row.workspace_id, name: row.name, publicKey: row.public_key, fingerprint: row.fingerprint, createdAt: row.created_at }));
+  }
+
+  async createInfrastructureResource(input: Omit<import('./database.js').InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<import('./database.js').InfrastructureResource> {
+    const now = new Date().toISOString();
+    const resource = { ...input, id: newId('infra'), createdAt: now, updatedAt: now };
+    const values = [resource.id, resource.workspaceId, resource.kind, resource.name, resource.status, resource.provider, resource.region, resource.legacyResourceId, resource.cpu, resource.memoryMb, resource.diskGb, resource.createdAt, resource.updatedAt];
+    if (input.legacyResourceId) {
+      await this.pool.query('INSERT INTO infrastructure_resources (id, workspace_id, kind, name, status, provider, region, legacy_resource_id, cpu, memory_mb, disk_gb, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (workspace_id, kind, legacy_resource_id) WHERE legacy_resource_id IS NOT NULL DO NOTHING', values);
+      const existing = await this.getInfrastructureResourceByLegacyId(input.workspaceId, input.kind, input.legacyResourceId);
+      if (existing) return existing;
+    } else await this.pool.query('INSERT INTO infrastructure_resources (id, workspace_id, kind, name, status, provider, region, legacy_resource_id, cpu, memory_mb, disk_gb, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)', values);
+    return resource;
+  }
+
+  private mapInfrastructureResource(row: any): import('./database.js').InfrastructureResource {
+    return { id: row.id, workspaceId: row.workspace_id, kind: row.kind, name: row.name, status: row.status, provider: row.provider, region: row.region ?? null, legacyResourceId: row.legacy_resource_id ?? null, cpu: row.cpu === null ? null : Number(row.cpu), memoryMb: row.memory_mb === null ? null : Number(row.memory_mb), diskGb: row.disk_gb === null ? null : Number(row.disk_gb), createdAt: row.created_at, updatedAt: row.updated_at };
+  }
+
+  private async getInfrastructureResourceByLegacyId(workspaceId: string, kind: import('./database.js').InfrastructureResourceKind, legacyResourceId: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM infrastructure_resources WHERE workspace_id = $1 AND kind = $2 AND legacy_resource_id = $3 LIMIT 1', [workspaceId, kind, legacyResourceId]);
+    return rows[0] ? this.mapInfrastructureResource(rows[0]) : undefined;
+  }
+
+  async listInfrastructureResources(workspaceId: string, kind?: import('./database.js').InfrastructureResourceKind): Promise<import('./database.js').InfrastructureResource[]> {
+    const query = kind ? 'SELECT * FROM infrastructure_resources WHERE workspace_id = $1 AND kind = $2 ORDER BY created_at DESC' : 'SELECT * FROM infrastructure_resources WHERE workspace_id = $1 ORDER BY created_at DESC';
+    const { rows } = await this.pool.query(query, kind ? [workspaceId, kind] : [workspaceId]);
+    return rows.map((row) => this.mapInfrastructureResource(row));
+  }
+
+  async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM infrastructure_resources WHERE workspace_id = $1 AND id = $2 LIMIT 1', [workspaceId, id]);
+    return rows[0] ? this.mapInfrastructureResource(rows[0]) : undefined;
   }
 
   async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
