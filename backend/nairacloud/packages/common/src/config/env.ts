@@ -62,6 +62,9 @@ export const envSchema = z.object({
     .refine((value) => value.length === 0 || value.length >= 32, 'DEPLOGRAM_SERVICE_SECRET must be at least 32 characters when configured')
     .optional()
     .default(''),
+  DEPLOGRAM_PLATFORM_USER_ID: z.string().optional().default('deplogram-platform-user'),
+  DEPLOGRAM_PARTNER_PROGRAM_ID: z.string().optional().default('deplogram-platform'),
+  DEPLOGRAM_PLATFORM_EMAIL: z.string().email().optional().default('platform@deplogram.internal'),
   AGENT_MTLS_ENABLED: z
     .union([z.boolean(), z.string()])
     .transform((v) => v === true || v === 'true')
