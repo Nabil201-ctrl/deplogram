@@ -1,8 +1,8 @@
 /**
- * Shared domain types for the NairaCloud API (`/v1/*`).
- *
- * They mirror the contracts the web frontend expects (see
- * `deplogram-web/src/features/**`); the HTTP layer maps these onto JSON.
+ * Shared domain types for the Deplogram platform API (`/v1/*`).
+ *  *
+ *  * They mirror the contracts consumed by the Deplogram web frontend and are
+ *  * deliberately independent of legacy NairaCloud customer-authentication types.
  */
 
 // ── Deployment lifecycle ────────────────────────────────────────────────────────
