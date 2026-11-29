@@ -521,6 +521,13 @@ export class DatabaseService implements OnModuleInit {
   deleteInfrastructureResource(workspaceId: string, id: string): Promise<boolean> {
     return this.db.deleteInfrastructureResource(workspaceId, id);
   }
+  updateInfrastructureResourceStatus(
+    workspaceId: string,
+    id: string,
+    status: import('./database.js').InfrastructureResourceStatus,
+  ): Promise<import('./database.js').InfrastructureResource | undefined> {
+    return this.db.updateInfrastructureResourceStatus(workspaceId, id, status);
+  }
   createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
     return this.db.createInfrastructureTenantMapping(mapping);
   }
