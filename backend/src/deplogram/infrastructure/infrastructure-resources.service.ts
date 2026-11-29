@@ -54,6 +54,18 @@ export class InfrastructureResourcesService {
     });
   }
 
+  /** Mark a managed instance as deleting after NairaCloud accepts the deletion request. */
+  async markManagedInstanceDeleting(userId: string, id: string): Promise<InfrastructureResource> {
+    const resource = await this.get(userId, id);
+    if (resource.kind !== 'instance' || resource.provider !== 'nairacloud' || !resource.legacyResourceId) {
+      throw new NotFoundException('Managed instance not found.');
+    }
+    const workspace = await this.db.currentWorkspace(userId);
+    const updated = await this.db.updateInfrastructureResourceStatus(workspace.id, id, 'deleting');
+    if (!updated) throw new NotFoundException('Managed instance not found.');
+    return updated;
+  }
+
   /** Remove a managed instance mapping only after the provider confirms deletion. */
   async removeManagedInstance(userId: string, id: string): Promise<boolean> {
     const resource = await this.get(userId, id);
