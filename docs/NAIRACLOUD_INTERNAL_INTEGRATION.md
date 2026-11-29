@@ -1,119 +1,117 @@
 # Deplogram ↔ NairaCloud internal integration contract
 
-**Status: partial implementation.** Deplogram request signing and NairaCloud-side HMAC verification, timestamp validation, Redis-backed nonce replay protection, and an authenticated internal health route are implemented. Workspace-scoped compute routes, billing delegation, and provisioning mutations are not implemented. Do not enable compute mutations until every gate in this document is satisfied.
+**Status: integrated on the feature branch; production activation still requires shared-secret configuration and deployment verification.** Deplogram now resolves workspaces to NairaCloud organizations, calls workspace-scoped instance APIs, uses one NairaCloud partner billing principal, and reconciles monthly workspace usage. Customer identity and the dashboard remain Deplogram-only.
 
 ## Product boundary
 
-- Deplogram owns customer identity, sessions, workspaces, project authorization, and the customer-facing dashboard.
-- NairaCloud is an internal compute engine. Its existing provider adapters, scheduler, provisioning queue, node agents, and instance lifecycle service remain the execution path.
-- Customers never receive a NairaCloud API key, create a second NairaCloud account, or switch dashboards.
-- A Deplogram workspace is mapped to exactly one NairaCloud organization. Multiple legacy NairaCloud users may resolve to that same workspace; an organization must never be silently reassigned.
+- Deplogram owns customer identity, sessions, workspaces, authorization, and the customer-facing dashboard.
+- NairaCloud is the internal compute engine. Its existing provider adapters, scheduler, provisioning queue, node agents, and instance lifecycle service execute compute operations.
+- Customers do not receive a NairaCloud API key, create a second NairaCloud account, or switch dashboards.
+- Every Deplogram workspace maps to one immutable NairaCloud organization. New workspaces receive a deterministic NairaCloud organization through the authenticated internal API; existing legacy mappings are retained.
 
 ## Service authentication protocol
 
-The current Deplogram client sends these headers:
+The Deplogram client sends x-nairacloud-service-id, x-nairacloud-timestamp, x-nairacloud-nonce, and x-nairacloud-signature.
 
-- `x-nairacloud-service-id`
-- `x-nairacloud-timestamp` — Unix epoch milliseconds as a decimal string
-- `x-nairacloud-nonce` — UUID generated per request
-- `x-nairacloud-signature` — lowercase hex HMAC-SHA256
+The signature is HMAC-SHA256 over this UTF-8 canonical string, with newline separators and no trailing newline:
 
-The signature is calculated over the UTF-8 canonical string below, with newline separators and no trailing newline:
+    serviceId
+    timestamp
+    nonce
+    HTTP_METHOD_UPPERCASE
+    pathname + query
+    sha256_hex(exact_request_body_bytes)
 
-```text
-serviceId
-timestamp
-nonce
-HTTP_METHOD_UPPERCASE
-pathname + query
-sha256_hex(exact_request_body_bytes)
-```
+NairaCloud validates the service ID, a five-minute timestamp window, nonce shape, and the 64-character hexadecimal signature using constant-time comparison. Redis SET NX PX provides shared replay protection. The guard fails closed when Redis is unavailable. Redirects are rejected, HTTPS is required outside localhost, and the Deplogram client is restricted to same-origin /internal/v1/ paths.
 
-The HMAC key is the shared service secret. The body hash is the SHA-256 digest of the exact bytes sent; an empty request body hashes as SHA-256 of the empty byte sequence.
+## Workspace resolution and authorization
 
-NairaCloud's `PlatformServiceHmacGuard` rejects requests unless all of the following hold:
+1. Deplogram obtains the authenticated user from its session cookie and resolves their current workspace server-side.
+2. If no organization mapping exists, Deplogram calls the signed NairaCloud organization-ensure endpoint.
+3. NairaCloud deterministically derives the organization ID from the workspace ID, creates the internal organization if needed, and binds it to the non-login Deplogram platform principal.
+4. Deplogram persists the returned organization ID in its immutable organization mapping store.
+5. Every subsequent request uses the persisted mapping. Customers cannot submit or override either identifier.
+6. NairaCloud checks that the organization exists and scopes instance list/detail/action/delete queries by both platformWorkspaceId and platformLegacyOrganizationId.
 
-1. The service ID is enabled and resolves to a configured secret.
-2. The timestamp is a valid decimal integer and is within a small configured clock-skew window (recommended: 5 minutes).
-3. The nonce is non-empty and has not previously been accepted for this service ID within the timestamp acceptance window.
-4. The signature is exactly 64 hexadecimal characters and matches using a constant-time comparison.
-5. The method, raw path plus query, and exact body bytes used for verification match the received request.
-6. The request targets an explicitly registered `/internal/v1/*` route.
+The instance organizationId is the workspace organization; partnerId is the shared Deplogram billing principal. The platform attribution fields are set only by the signed internal API. A cross-workspace instance ID is returned as not found.
 
-Nonce consumption is atomic and shared across NairaCloud API replicas through Redis `SET NX PX`. An in-memory nonce map is not sufficient. The guard fails closed if replay protection is unavailable. Configure `DEPLOGRAM_SERVICE_ID=deplogram-platform` and `DEPLOGRAM_SERVICE_SECRET` in NairaCloud; configure the matching `NAIRACLOUD_SERVICE_ID` and `NAIRACLOUD_SERVICE_SECRET` in Deplogram. Do not log signatures, secrets, authorization headers, or request bodies containing credentials.
+## Unified billing principal and usage reconciliation
 
-The internal health endpoint must also require this authentication. It should return only service health metadata, never configuration values or secrets.
+NairaCloud creates one non-login service user (DEPLOGRAM_PLATFORM_USER_ID) with the partner role and one active partner program (DEPLOGRAM_PARTNER_PROGRAM_ID). This partner program is the single wholesale billing principal for Deplogram-managed compute. Its API token field is intentionally unusable; the HMAC service identity is the only permitted internal access path.
 
-## Tenant and resource authorization
+- Platform instance creation uses NairaCloud's existing partner provisioning path, so customers do not enter NairaCloud checkout or maintain a second NairaCloud wallet.
+- NairaCloud's monthly reconciliation aggregates measured instance metrics and the active plan's wholesale rate for each workspace.
+- The idempotent PartnerUsage monthly row is keyed by partner, workspace, and period. It records instance count, usage samples, resource measurements, and the estimated monthly NGN amount.
+- Deplogram exposes that per-workspace reconciliation in its infrastructure usage API and dashboard.
+- The estimate is a wholesale usage/chargeback record, not proof that an end customer has been charged. Deplogram customer invoicing/payment collection must be connected to this ledger before representing these amounts as collected revenue.
 
-Authentication identifies the calling service; it does not authorize a workspace by itself.
+## Deplogram customer API
 
-For every request:
-1. Resolve the supplied Deplogram workspace ID through the persisted organization mapping.
-2. Reject unknown, disabled, or conflicting mappings.
-3. Resolve the NairaCloud organization from that mapping on the server. Never trust a caller-supplied NairaCloud organization ID.
-4. Scope every resource query and mutation by that resolved organization.
-5. Verify that the requested instance belongs to that organization before any action.
-6. Record the Deplogram workspace, NairaCloud organization, service identity, operation, resource ID, and correlation ID in the audit trail.
+These routes use the normal Deplogram session and current workspace; no NairaCloud API key is accepted.
 
-The mapping must be immutable during ordinary requests. Reassignment requires an explicit migration with ownership verification and an audit record.
-
-## Billing and identity rules
-
-The current NairaCloud instance service accepts a user ID and organization ID and contains account, plan, wallet, checkout, and subscription logic. Do not call it with a fabricated user ID, a global admin, or a user from another tenant.
-
-Before enabling create or billable mutations, implement an explicit platform billing principal and define:
-- which Deplogram workspace is charged;
-- how NairaCloud plans and prices map to Deplogram billing;
-- how payment confirmation and provisioning are coordinated;
-- how usage, renewals, refunds, failed provisioning, and deletion are reconciled;
-- how legacy subscriptions and customer-owned resources are preserved.
-
-Until that model is implemented, expose read-only operations only where organization ownership can be proven. Return a clear unavailable response for create or billable actions; never report a resource as provisioned unless the existing provisioning queue and provider lifecycle confirm it.
-
-## Internal API surface (version 1)
-
-All routes are private, authenticated, workspace-scoped, and excluded from public customer API-key access.
-
-| Method | Route | Initial policy |
+| Method | Route | Purpose |
 |---|---|---|
-| GET | `/internal/v1/platform/health` | Authenticated health only |
-| GET | `/internal/v1/workspaces/:workspaceId/instances` | Read-only, organization-scoped list |
-| GET | `/internal/v1/workspaces/:workspaceId/instances/:instanceId` | Read-only, ownership checked |
-| POST | `/internal/v1/workspaces/:workspaceId/instances` | Disabled until billing principal and quota model exist |
-| POST | `/internal/v1/workspaces/:workspaceId/instances/:instanceId/actions` | Disabled until billing/authorization policy exists |
-| DELETE | `/internal/v1/workspaces/:workspaceId/instances/:instanceId` | Disabled until cancellation/refund/data-retention policy exists |
+| GET | /v1/infrastructure/instances/plans | List available compute plans |
+| GET | /v1/infrastructure/instances | List instances in the current workspace |
+| GET | /v1/infrastructure/instances/:id | Get a workspace-owned instance |
+| POST | /v1/infrastructure/instances | Create an instance through the platform billing principal |
+| POST | /v1/infrastructure/instances/:id/actions | Start, stop, or restart a workspace-owned instance |
+| DELETE | /v1/infrastructure/instances/:id | Queue deletion of a workspace-owned instance |
+| GET | /v1/infrastructure/instances/usage | Reconcile and return monthly workspace usage |
 
-Use the existing NairaCloud instance service, scheduler, and provisioning queue after the identity and billing adapter is complete. Do not implement a parallel provider or scheduler path.
+A generated root password is returned once by the create response. The dashboard displays it once for the user to save. NairaCloud stores only its encrypted form.
 
-## Required rollout gates
+## NairaCloud private API
 
-- [ ] Complete the remaining NairaCloud source transfer and restore all modules imported by its API entrypoint.
-- [ ] Reconcile package manifests, workspace dependencies, TypeScript aliases, and build/test configuration.
+All routes below require the HMAC guard and are excluded from public API-key authentication.
+
+| Method | Route |
+|---|---|
+| GET | /internal/v1/platform/health |
+| POST | /internal/v1/platform/workspaces/:workspaceId/organization |
+| GET | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/plans |
+| GET | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/instances |
+| GET | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/instances/:id |
+| POST | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/instances |
+| POST | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/instances/:id/actions |
+| DELETE | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/instances/:id |
+| GET | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/usage |
+
+All mutations call the existing NairaCloud instance service and provisioning queue. No second scheduler or provider execution path was introduced.
+
+## Environment configuration
+
+Configure the same service ID and secret on both services. Generate a strong secret with openssl rand -hex 32.
+
+Deplogram:
+
+    NAIRACLOUD_CONTROL_PLANE_URL=https://api.nairacloud.xyz
+    NAIRACLOUD_SERVICE_ID=deplogram-platform
+    NAIRACLOUD_SERVICE_SECRET=<same-32-byte-or-stronger-secret>
+    NAIRACLOUD_CONTROL_PLANE_TIMEOUT_MS=8000
+
+NairaCloud:
+
+    DEPLOGRAM_SERVICE_ID=deplogram-platform
+    DEPLOGRAM_SERVICE_SECRET=<same-32-byte-or-stronger-secret>
+    DEPLOGRAM_PLATFORM_USER_ID=deplogram-platform-user
+    DEPLOGRAM_PARTNER_PROGRAM_ID=deplogram-platform
+    DEPLOGRAM_PLATFORM_EMAIL=platform@deplogram.internal
+
+The NairaCloud API must have Redis, MongoDB, and its existing provisioning worker/node-agent infrastructure available. Keep the service secret out of frontend variables, logs, and repository commits.
+
+## Remaining rollout checks
+
 - [x] Implement HMAC verification, timestamp validation, constant-time comparison, and shared Redis nonce replay protection.
-- [x] Cover valid signatures, invalid signatures, stale timestamps, replayed nonces, altered bodies, path/method substitution, and Redis failure in guard unit tests.
-- [ ] Implement persisted workspace-to-organization resolution and cross-tenant denial tests.
-- [ ] Define and test the Deplogram billing principal before enabling create or billable actions.
-- [ ] Implement read-only instance endpoints and verify tenant isolation.
-- [ ] Add lifecycle, queue, provider, audit, and end-to-end tests before enabling mutations.
-- [ ] Verify that all customer-facing infrastructure pages use the canonical Deplogram session and workspace.
-- [ ] Keep production provisioning disabled until every preceding gate is green.
+- [x] Persist and resolve workspace-to-organization ownership, including lazy creation for new workspaces.
+- [x] Scope instance list/detail and lifecycle operations to workspace + organization.
+- [x] Use one NairaCloud partner principal for platform provisioning.
+- [x] Reconcile measured usage into idempotent per-workspace monthly partner usage records.
+- [x] Expose plans, instance creation, list/detail, start/stop/restart/delete, and usage through Deplogram's authenticated API.
+- [x] Add dashboard controls for managed instance operations.
+- [ ] Run and pass both repository CI pipelines after the complete integration changes.
+- [ ] Configure matching production secrets and verify health from the deployed Deplogram backend.
+- [ ] Verify provider provisioning, agent heartbeat, lifecycle queue completion, and deletion against a non-production instance.
+- [ ] Connect the per-workspace wholesale usage ledger to Deplogram's customer invoice/payment collection before displaying it as a collected charge.
 
-## Current implementation boundary
-
-Implemented:
-- Deplogram HMAC request signing with method, path/query, nonce, timestamp, and body hash.
-- HTTPS enforcement for non-local origins, same-origin path validation, bounded timeout, and redirect rejection.
-- NairaCloud `PlatformServiceHmacGuard`: service ID/secret validation, timestamp window, constant-time signature comparison, and Redis `SET NX PX` nonce replay protection.
-- NairaCloud authenticated `GET /internal/v1/platform/health` endpoint.
-- NairaCloud environment schema entries for `DEPLOGRAM_SERVICE_ID` and `DEPLOGRAM_SERVICE_SECRET`.
-- A Deplogram status endpoint that does not expose credentials.
-
-Not implemented:
-- Workspace-to-NairaCloud organization lookup at the internal API boundary.
-- Workspace-scoped instance list/detail endpoints.
-- Platform billing principal and billing reconciliation.
-- Create, action, delete, or other live provisioning operations through this connection.
-- Full end-to-end integration tests against a running NairaCloud API and Redis instance.
-
-This distinction is intentional: a signed outbound client is not proof that the remote control plane is ready or that a compute resource exists.
+The branch contains the integration implementation. Do not treat production provisioning as live until the environment and end-to-end rollout checks above have passed.
