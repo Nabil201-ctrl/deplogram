@@ -20,6 +20,7 @@ import { Public, SkipCsrf } from '@nairacloud/common';
 import {
   OrganizationModel,
   PartnerProgramModel,
+  PlanModel,
   UserModel,
 } from '@nairacloud/mongoose';
 import { CreateInstanceDto } from '../instances/dto/instance.dto';
@@ -58,6 +59,19 @@ export class PlatformInternalController {
     private readonly instances: InstancesService,
     private readonly usage: UsageService,
   ) {}
+
+
+  @Get('workspaces/:workspaceId/organizations/:organizationId/plans')
+  async plans(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+  ) {
+    await this.context(workspaceId, organizationId);
+    return PlanModel.find({ status: { $ne: 'DISABLED' } })
+      .select('_id name slug description cpu ramMb storageGb priceNgn')
+      .sort({ priceNgn: 1 })
+      .lean();
+  }
 
   @Get('workspaces/:workspaceId/organizations/:organizationId/instances')
   async list(
