@@ -504,6 +504,7 @@ export abstract class Database {
   abstract getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<InfrastructureTenantMapping | undefined>;
   abstract createInfrastructureOrganizationMapping(mapping: InfrastructureOrganizationMapping): Promise<void>;
   abstract getInfrastructureOrganizationMapping(legacyOrganizationId: string): Promise<InfrastructureOrganizationMapping | undefined>;
+  abstract getInfrastructureOrganizationMappingByWorkspaceId(workspaceId: string): Promise<InfrastructureOrganizationMapping | undefined>;
   abstract saveNairaCloudConnection(connection: EncryptedProviderConnection): Promise<void>;
   abstract getNairaCloudConnection(userId: string): Promise<EncryptedProviderConnection | undefined>;
   abstract deleteNairaCloudConnection(userId: string): Promise<void>;
