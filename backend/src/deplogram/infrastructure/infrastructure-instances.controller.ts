@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req,
+  Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { Type } from 'class-transformer';
@@ -92,7 +92,7 @@ export class InfrastructureInstancesController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   async list(@Req() request: Request, @Query() query: InstanceListQuery) {
     const userId = requireUser(request).id;
-    const resources = await this.resources.list(userId, 'instance');
+    const resources = (await this.resources.list(userId, 'instance')).filter((resource) => resource.provider === 'nairacloud' && resource.legacyResourceId);
     const start = (Math.max(1, Number(query.page) || 1) - 1) * (Number(query.limit) || 20);
     const page = resources.slice(start, start + (Number(query.limit) || 20));
     const items = await Promise.all(page.map(async (resource) => {
@@ -115,7 +115,6 @@ export class InfrastructureInstancesController {
   async get(@Req() request: Request, @Param('id') id: string) {
     const resource = await this.resources.get(requireUser(request).id, id);
     if (resource.kind !== 'instance' || !resource.legacyResourceId) {
-      const { NotFoundException } = await import('@nestjs/common');
       throw new NotFoundException('Managed instance not found.');
     }
     return this.controlPlane.request(
@@ -164,9 +163,8 @@ export class InfrastructureInstancesController {
     return this.controlPlane.request('DELETE', `/v1/instances/${encodeURIComponent(resource.legacyResourceId!)}`);
   }
 
-  private assertManagedInstance(resource: { kind: string; legacyResourceId: string | null }): asserts resource is { kind: 'instance'; legacyResourceId: string } {
-    if (resource.kind !== 'instance' || !resource.legacyResourceId) {
-      const { NotFoundException } = require('@nestjs/common') as typeof import('@nestjs/common');
+  private assertManagedInstance(resource: { kind: string; provider: string; legacyResourceId: string | null }): asserts resource is { kind: 'instance'; provider: 'nairacloud'; legacyResourceId: string } {
+    if (resource.kind !== 'instance' || resource.provider !== 'nairacloud' || !resource.legacyResourceId) {
       throw new NotFoundException('Managed instance not found.');
     }
   }
