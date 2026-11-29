@@ -143,8 +143,12 @@ function DeploymentTargetSelector() {
   const running = instances.data?.items.filter((instance) => instance.status === "RUNNING") ?? []
 
   React.useEffect(() => {
+    if (!running.length) {
+      if (selectedId) setValue("targetInstanceId", "", { shouldDirty: true, shouldValidate: true })
+      return
+    }
     if (selectedId && running.some((instance) => instance.id === selectedId)) return
-    if (running.length) setValue("targetInstanceId", running[0].id, { shouldDirty: true, shouldValidate: true })
+    setValue("targetInstanceId", running[0].id, { shouldDirty: true, shouldValidate: true })
   }, [selectedId, running, setValue])
 
   return (
