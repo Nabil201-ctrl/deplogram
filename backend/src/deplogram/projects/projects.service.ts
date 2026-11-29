@@ -74,6 +74,9 @@ export class ProjectsService {
       throw new UnprocessableEntityException('That branch is unavailable or has no commit to deploy.');
     }
 
+    if (!input.target) {
+      throw new UnprocessableEntityException('Choose a deployment target before creating the project.');
+    }
     let deploymentTarget: ProjectDeploymentTarget | null = null;
     if (input.target) {
       if (input.target.provider !== 'nairacloud') {
