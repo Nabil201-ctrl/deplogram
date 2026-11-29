@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, BadRequestException } from '@nestjs/common';
+import { ConflictException, Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -50,6 +50,12 @@ export class InfrastructureSshKeysService {
   async list(userId: string): Promise<InfrastructureSshKey[]> {
     const workspace = await this.db.currentWorkspace(userId);
     return this.db.listInfrastructureSshKeys(workspace.id);
+  }
+
+  async remove(userId: string, id: string): Promise<void> {
+    const workspace = await this.db.currentWorkspace(userId);
+    const deleted = await this.db.deleteInfrastructureSshKey(workspace.id, id);
+    if (!deleted) throw new NotFoundException('SSH key not found in the current workspace.');
   }
 
   async create(userId: string, input: { name: string; publicKey: string }): Promise<InfrastructureSshKey> {
