@@ -11,6 +11,20 @@ import { NairaCloudAccountService } from './nairacloud-account.service.js';
 export class NairaCloudAccountController {
   constructor(private readonly accounts: NairaCloudAccountService) {}
 
+  @Get('instances')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'List the signed-in customer’s NairaCloud instances' })
+  instances(@Req() request: Request) {
+    return this.accounts.listInstances(requireUser(request).id);
+  }
+
+  @Get('plans')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'List NairaCloud compute plans for a linked customer account' })
+  plans(@Req() request: Request) {
+    return this.accounts.listPlans(requireUser(request).id);
+  }
+
   @Get()
   @HttpCode(200)
   @ApiOperation({ summary: 'Get the signed-in user’s linked NairaCloud account status' })
