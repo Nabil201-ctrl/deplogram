@@ -83,17 +83,25 @@ export class DeploymentService {
 
   // ── detail ───────────────────────────────────────────────────────────────────
 
-  async getDeployment(id: string): Promise<Deployment> {
+  async getDeployment(id: string, userId: string): Promise<Deployment> {
     const deployment = await this.db.getDeployment(id);
-    if (!deployment) throw new Error('Unknown deployment');
+    if (!deployment) throw new NotFoundException('That deployment does not exist.');
+
+    const [project, workspace] = await Promise.all([
+      this.db.getProject(deployment.projectId),
+      this.db.currentWorkspace(userId),
+    ]);
+    if (!project || !project.workspaceId || project.workspaceId !== workspace.id) {
+      // Do not disclose whether a deployment owned by another workspace exists.
+      throw new NotFoundException('That deployment does not exist.');
+    }
     return deployment;
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────
 
-  async getLogs(id: string, after: number): Promise<DeploymentLogs> {
-    const deployment = await this.db.getDeployment(id);
-    if (!deployment) throw new Error('Unknown deployment');
+  async getLogs(id: string, after: number, userId: string): Promise<DeploymentLogs> {
+    const deployment = await this.getDeployment(id, userId);
     const { lines } = await this.db.getBuildLog(id, after);
     return {
       lines,
@@ -105,9 +113,8 @@ export class DeploymentService {
   // ── actions ──────────────────────────────────────────────────────────────────
 
   /** Builds the same commit again — used by "Redeploy" on a finished deployment. */
-  async redeploy(id: string): Promise<Deployment> {
-    const deployment = await this.db.getDeployment(id);
-    if (!deployment) throw new NotFoundException('That deployment does not exist.');
+  async redeploy(id: string, userId: string): Promise<Deployment> {
+    const deployment = await this.getDeployment(id, userId);
     const fresh = await this.db.createDeployment(deployment.projectId, {
       trigger: 'redeploy',
       commitSha: deployment.commit.sha,
@@ -122,9 +129,8 @@ export class DeploymentService {
    * Makes an earlier successful deployment live again by creating a new
    * rollback deployment that copies it.
    */
-  async rollback(id: string): Promise<{ deployment: Deployment; previousLiveId: string | null }> {
-    const target = await this.db.getDeployment(id);
-    if (!target) throw new NotFoundException('That deployment does not exist.');
+  async rollback(id: string, userId: string): Promise<{ deployment: Deployment; previousLiveId: string | null }> {
+    const target = await this.getDeployment(id, userId);
     if (target.state !== 'RUNNING' || target.live)
       throw new ConflictException('No earlier deployment to roll back to');
 
