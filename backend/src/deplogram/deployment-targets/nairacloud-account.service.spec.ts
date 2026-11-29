@@ -1,0 +1,93 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { NairaCloudAccountService } from './nairacloud-account.service.js';
+
+describe('NairaCloudAccountService', () => {
+  const previous = {
+    apiUrl: process.env.NAIRACLOUD_API_URL,
+    encryptionKey: process.env.NAIRACLOUD_CREDENTIAL_ENCRYPTION_KEY,
+    nodeEnv: process.env.NODE_ENV,
+  };
+
+  beforeEach(() => {
+    process.env.NAIRACLOUD_API_URL = 'https://api.nairacloud.xyz';
+    process.env.NAIRACLOUD_CREDENTIAL_ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.NODE_ENV = 'test';
+  });
+
+  afterEach(() => {
+    if (previous.apiUrl === undefined) delete process.env.NAIRACLOUD_API_URL;
+    else process.env.NAIRACLOUD_API_URL = previous.apiUrl;
+    if (previous.encryptionKey === undefined) delete process.env.NAIRACLOUD_CREDENTIAL_ENCRYPTION_KEY;
+    else process.env.NAIRACLOUD_CREDENTIAL_ENCRYPTION_KEY = previous.encryptionKey;
+    if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous.nodeEnv;
+    vi.unstubAllGlobals();
+  });
+
+  it('verifies the customer key and persists only authenticated encrypted material', async () => {
+    const key = 'nc_live_' + 'x'.repeat(40);
+    const stored = new Map<string, any>();
+    const db = {
+      saveNairaCloudConnection: vi.fn(async (value) => stored.set(value.userId, value)),
+      getNairaCloudConnection: vi.fn(async (userId: string) => stored.get(userId)),
+      deleteNairaCloudConnection: vi.fn(async (userId: string) => { stored.delete(userId); }),
+    };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, data: [] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new NairaCloudAccountService(db as never);
+
+    const result = await service.connect('user_1', key);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0].toString()).toBe('https://api.nairacloud.xyz/v1/instances?page=1&limit=1');
+    expect(fetchMock.mock.calls[0][1].headers.authorization).toBe(`Bearer ${key}`);
+    expect(result).toMatchObject({ connected: true, keyHint: 'nc_live_xxxx…' });
+    expect(stored.get('user_1').ciphertext).not.toContain(key);
+    expect(JSON.stringify(stored.get('user_1'))).not.toContain(key);
+    expect(JSON.stringify(result)).not.toContain(key);
+  });
+
+  it('does not persist a key rejected by NairaCloud', async () => {
+    const db = {
+      saveNairaCloudConnection: vi.fn(),
+      getNairaCloudConnection: vi.fn(),
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
+    const service = new NairaCloudAccountService(db as never);
+
+    await expect(service.connect('user_1', 'nc_live_' + 'x'.repeat(40))).rejects.toMatchObject({ status: 401 });
+    expect(db.saveNairaCloudConnection).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid key format before making an upstream request', async () => {
+    const db = { saveNairaCloudConnection: vi.fn(), getNairaCloudConnection: vi.fn() };
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new NairaCloudAccountService(db as never);
+
+    await expect(service.connect('user_1', 'not-a-nairacloud-key')).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('disconnects only the requesting user’s linked account', async () => {
+    const db = {
+      deleteNairaCloudConnection: vi.fn(),
+    };
+    const service = new NairaCloudAccountService(db as never);
+
+    await expect(service.disconnect('user_1')).resolves.toEqual({ connected: false });
+    expect(db.deleteNairaCloudConnection).toHaveBeenCalledWith('user_1');
+  });
+
+  it('requires a dedicated encryption key before contacting NairaCloud', async () => {
+    delete process.env.NAIRACLOUD_CREDENTIAL_ENCRYPTION_KEY;
+    const db = { saveNairaCloudConnection: vi.fn(), getNairaCloudConnection: vi.fn() };
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new NairaCloudAccountService(db as never);
+
+    await expect(service.connect('user_1', 'nc_live_' + 'x'.repeat(40))).rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
