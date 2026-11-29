@@ -575,6 +575,7 @@ export class InMemoryDatabase implements Database {
       runtime: string;
       config: ProjectConfigInput;
       env: { key: string; value: string }[];
+      target?: import('../types.js').ProjectDeploymentTarget | null;
     },
     id?: string,
   ): Promise<Project> {
