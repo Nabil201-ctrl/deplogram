@@ -131,6 +131,10 @@ export interface ProjectDeploymentRef {
 }
 
 /** What `GET /v1/projects` returns per project. */
+export type ProjectDeploymentTarget =
+  | { provider: 'nairacloud'; resourceId: string; label: string }
+  | { provider: 'ssh'; resourceId: string; label: string };
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -141,6 +145,8 @@ export interface ProjectSummary {
   /** "owner/name" of the connected repository. */
   repository: string;
   branch: string;
+  /** Selected compute destination. Null means no deployment target is configured. */
+  target?: ProjectDeploymentTarget | null;
   updatedAt: string;
   latest: ProjectDeploymentRef | null;
   /** States of the most recent deployments, newest first (up to 10). */
@@ -154,6 +160,7 @@ export interface Project extends ProjectSummary {
   envCount: number;
   config: DeploymentConfigSnapshot;
   env: ProjectEnvVar[];
+  target?: ProjectDeploymentTarget | null;
   /** Workspace the project belongs to (populated internally). */
   workspaceId?: string;
 }
@@ -175,6 +182,7 @@ export interface CreateProjectInput {
     rootDirectory: string | null;
   };
   env: { key: string; value: string }[];
+  target?: ProjectDeploymentTarget | null;
 }
 
 /** What can be changed on a project through `PATCH /v1/projects/:id`. */
