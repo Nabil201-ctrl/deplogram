@@ -18,6 +18,33 @@ export class NairaCloudAccountController {
     return this.accounts.listInstances(requireUser(request).id);
   }
 
+  @Get('ssh-keys')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'List SSH keys owned by the linked NairaCloud account' })
+  sshKeys(@Req() request: Request) {
+    return this.accounts.listSshKeys(requireUser(request).id);
+  }
+
+  @Post('instances')
+  @HttpCode(201)
+  @ApiOperation({
+    summary: 'Create an unpaid NairaCloud instance under the customer account',
+    description: 'Creates a pending instance with checkout payment. No payment is taken until the customer opens and completes the returned checkout flow.',
+  })
+  createInstance(
+    @Req() request: Request,
+    @Body() body: { planId?: string; hostname?: string; image?: string; region?: string; sshKeyId?: string },
+  ) {
+    return this.accounts.createInstance(requireUser(request).id, body ?? {});
+  }
+
+  @Post('instances/:id/checkout')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Create the NairaCloud checkout session for a customer-owned pending instance' })
+  checkout(@Req() request: Request, @Param('id') id: string) {
+    return this.accounts.createCheckout(requireUser(request).id, id);
+  }
+
   @Get('plans')
   @HttpCode(200)
   @ApiOperation({ summary: 'List NairaCloud compute plans for a linked customer account' })
