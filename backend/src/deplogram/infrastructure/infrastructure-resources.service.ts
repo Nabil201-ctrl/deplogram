@@ -49,6 +49,16 @@ export class InfrastructureResourcesService {
     });
   }
 
+  /** Remove a managed instance mapping only after the provider confirms deletion. */
+  async removeManagedInstance(userId: string, id: string): Promise<boolean> {
+    const resource = await this.get(userId, id);
+    if (resource.kind !== 'instance' || resource.provider !== 'nairacloud' || !resource.legacyResourceId) {
+      throw new NotFoundException('Managed instance not found.');
+    }
+    const workspace = await this.db.currentWorkspace(userId);
+    return this.db.deleteInfrastructureResource(workspace.id, id);
+  }
+
   /** Internal migration entry point. Workspace ownership comes only from the immutable identity map. */
   async importLegacyResource(input: {
     legacyUserId: string;
