@@ -1073,6 +1073,12 @@ export class InMemoryDatabase implements Database {
     return [...this.infrastructureSshKeys.values()].filter((key) => key.workspaceId === workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((key) => ({ ...key }));
   }
 
+  async deleteInfrastructureSshKey(workspaceId: string, id: string): Promise<boolean> {
+    const key = this.infrastructureSshKeys.get(id);
+    if (!key || key.workspaceId !== workspaceId) return false;
+    return this.infrastructureSshKeys.delete(id);
+  }
+
   async createInfrastructureResource(input: Omit<import('./database.js').InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<import('./database.js').InfrastructureResource> {
     if (input.legacyResourceId) {
       const existing = [...this.infrastructureResources.values()].find((item) => item.workspaceId === input.workspaceId && item.kind === input.kind && item.legacyResourceId === input.legacyResourceId);
