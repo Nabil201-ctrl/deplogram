@@ -528,6 +528,9 @@ export class InstancesService {
       managedServices?: string[];
     },
   ) {
+    if (partnerProgramId !== scope.partnerId) {
+      throw new AppError('PLATFORM_BILLING_UNAVAILABLE', 'Workspace billing principal does not match the configured platform partner.', 503);
+    }
     return this.create(
       userId,
       partnerProgramId,
