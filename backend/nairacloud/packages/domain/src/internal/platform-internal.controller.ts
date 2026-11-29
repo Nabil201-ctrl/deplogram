@@ -191,11 +191,22 @@ export class PlatformInternalController {
     if (!workspaceId || !organizationId || workspaceId.length > 128 || organizationId.length > 128) {
       throw new BadRequestException('Invalid platform workspace context.');
     }
-    const organization = await OrganizationModel.findOne({ _id: organizationId }).select('_id').lean();
-    if (!organization) throw new NotFoundException('Mapped NairaCloud organization does not exist.');
+    // Organization IDs are deterministic per Deplogram workspace. Checking
+    // both the derived ID and service-principal owner prevents a valid HMAC
+    // caller from accidentally (or deliberately) pairing one workspace with
+    // another workspace's organization.
+    const expectedOrganizationId = `dplg_${createHash('sha256').update(workspaceId).digest('hex').slice(0, 40)}`;
+    if (organizationId !== expectedOrganizationId) {
+      throw new NotFoundException('Workspace organization mapping does not match this workspace.');
+    }
+    const organization = await OrganizationModel.findOne({
+      _id: organizationId,
+      ownerId: principal.userId,
+    }).select('_id ownerId').lean();
+    if (!organization) throw new NotFoundException('Mapped NairaCloud organization does not exist for this platform principal.');
     return {
       ...principal,
-      scope: { workspaceId, organizationId },
+      scope: { workspaceId, organizationId, partnerId: principal.partnerId },
     };
   }
 
