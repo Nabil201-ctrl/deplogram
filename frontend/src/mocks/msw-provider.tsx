@@ -16,7 +16,15 @@ let workerStart: Promise<unknown> | undefined
  * first start finished — sending its first requests past the mocks.
  */
 function startWorker() {
-  workerStart ??= import("@/mocks/browser").then(({ worker }) => worker.start({ onUnhandledFrame: "bypass", quiet: true }))
+  workerStart ??= import("@/mocks/browser").then(({ worker }) => worker.start({
+    quiet: true,
+    onUnhandledRequest(req) {
+      console.warn(
+        `[MSW] Unhandled request to ${req.url} — no mock handler and the request was passed through to the network. ` +
+          `If NEXT_PUBLIC_API_URL is unreachable, set NEXT_PUBLIC_API_MOCKING=enabled or point it at a live backend.`,
+      )
+    },
+  }))
   return workerStart
 }
 
