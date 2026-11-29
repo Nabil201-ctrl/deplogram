@@ -1238,6 +1238,14 @@ export class PostgresDatabase implements Database {
     return rows.map((row) => ({ id: row.id, workspaceId: row.workspace_id, name: row.name, publicKey: row.public_key, fingerprint: row.fingerprint, createdAt: row.created_at }));
   }
 
+  async deleteInfrastructureSshKey(workspaceId: string, id: string): Promise<boolean> {
+    const result = await this.pool.query(
+      'DELETE FROM infrastructure_ssh_keys WHERE id = $1 AND workspace_id = $2',
+      [id, workspaceId],
+    );
+    return (result.rowCount ?? 0) === 1;
+  }
+
   async createInfrastructureResource(input: Omit<import('./database.js').InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<import('./database.js').InfrastructureResource> {
     const now = new Date().toISOString();
     const resource = { ...input, id: newId('infra'), createdAt: now, updatedAt: now };
