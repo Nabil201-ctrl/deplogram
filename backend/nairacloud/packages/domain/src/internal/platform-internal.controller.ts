@@ -198,16 +198,21 @@ export class PlatformInternalController {
     }
     const { userId } = await this.principal(workspaceId);
     const organizationId = platformOrganizationIdForWorkspace(workspaceId);
-    await OrganizationModel.updateOne(
-      { _id: organizationId },
-      {
-        $setOnInsert: {
-          name: 'Deplogram Workspace',
-          ownerId: userId,
+    try {
+      await OrganizationModel.updateOne(
+        { _id: organizationId },
+        {
+          $setOnInsert: {
+            name: 'Deplogram Workspace',
+            ownerId: userId,
+          },
         },
-      },
-      { upsert: true },
-    );
+        { upsert: true },
+      );
+    } catch (error) {
+      // Two first requests may create the same deterministic organization.
+      if ((error as { code?: number }).code !== 11000) throw error;
+    }
     const organization = await OrganizationModel.findOne({ _id: organizationId })
       .select('ownerId')
       .lean() as { ownerId?: string } | null;
@@ -254,11 +259,16 @@ export class PlatformInternalController {
     // partner program below remains the unified wholesale billing principal.
     const userId = platformPrincipalUserIdForWorkspace(workspaceId, baseUserId);
     const email = platformPrincipalEmailForWorkspace(workspaceId, baseEmail);
-    await UserModel.updateOne(
-      { _id: userId },
-      { $setOnInsert: { email, name: 'Deplogram Workspace Principal', role: 'PARTNER' } },
-      { upsert: true },
-    );
+    try {
+      await UserModel.updateOne(
+        { _id: userId },
+        { $setOnInsert: { email, name: 'Deplogram Workspace Principal', role: 'PARTNER' } },
+        { upsert: true },
+      );
+    } catch (error) {
+      // Concurrent first requests for one workspace can race on the same _id.
+      if ((error as { code?: number }).code !== 11000) throw error;
+    }
     const user = await UserModel.findOne({ _id: userId }).select('role').lean() as { role?: string } | null;
     if (user?.role !== 'PARTNER') {
       throw new ServiceUnavailableException('Configured Deplogram platform user is not a partner principal.');
