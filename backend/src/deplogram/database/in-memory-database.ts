@@ -1101,6 +1101,14 @@ export class InMemoryDatabase implements Database {
     return this.infrastructureResources.delete(id);
   }
 
+  async updateInfrastructureResourceStatus(workspaceId: string, id: string, status: import('./database.js').InfrastructureResourceStatus): Promise<import('./database.js').InfrastructureResource | undefined> {
+    const item = this.infrastructureResources.get(id);
+    if (!item || item.workspaceId !== workspaceId) return undefined;
+    const updated = { ...item, status, updatedAt: isoNow() };
+    this.infrastructureResources.set(id, updated);
+    return { ...updated };
+  }
+
   async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
     const item = this.infrastructureResources.get(id);
     return item?.workspaceId === workspaceId ? { ...item } : undefined;
