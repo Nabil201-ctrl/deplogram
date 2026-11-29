@@ -90,6 +90,12 @@ export interface InfrastructureTenantMapping {
   mappedAt: string;
 }
 
+export interface InfrastructureOrganizationMapping {
+  legacyOrganizationId: string;
+  workspaceId: string;
+  mappedAt: string;
+}
+
 export interface InfrastructureSshKey {
   id: string;
   workspaceId: string;
@@ -496,6 +502,8 @@ export abstract class Database {
   abstract createInfrastructureTenantMapping(mapping: InfrastructureTenantMapping): Promise<void>;
   abstract getInfrastructureTenantMapping(legacyUserId: string): Promise<InfrastructureTenantMapping | undefined>;
   abstract getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<InfrastructureTenantMapping | undefined>;
+  abstract createInfrastructureOrganizationMapping(mapping: InfrastructureOrganizationMapping): Promise<void>;
+  abstract getInfrastructureOrganizationMapping(legacyOrganizationId: string): Promise<InfrastructureOrganizationMapping | undefined>;
   abstract saveNairaCloudConnection(connection: EncryptedProviderConnection): Promise<void>;
   abstract getNairaCloudConnection(userId: string): Promise<EncryptedProviderConnection | undefined>;
   abstract deleteNairaCloudConnection(userId: string): Promise<void>;
