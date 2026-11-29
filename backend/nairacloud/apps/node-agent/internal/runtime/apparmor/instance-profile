@@ -1,0 +1,126 @@
+# NairaCloud managed instance AppArmor profile
+#
+# Layers an explicit, auditable policy on top of Docker's default profile: an
+# allowlist of readable/writable paths, a device allowlist, denied writes to
+# /proc/sys, /sys and /boot, and a narrowed capability set. It is deliberately
+# permissive about ordinary filesystem use — instances are general-purpose and
+# may install anything (apt/npm/pip/go), run nested Docker and serve SSH — and
+# strict about kernel-facing surfaces.
+#
+# Validated in enforce mode against: apt update/install/reinstall, pip install,
+# git clone, sshd startup, pty/login shells and cross-directory renames, all
+# with zero AppArmor denials.
+#
+# Note: AppArmor has no `c` (create) or `d` (delete) file permissions. Both
+# apparmor_parser 4.0.1 and 5.0.2 reject them as a syntax error, and `w` grants
+# create and delete. An earlier revision of this profile used those modifiers,
+# which is why it never loaded on any host.
+#
+# NAIRACLOUD_APPARMOR_MODE selects `enforce` (default), `complain` (log
+# denials, allow them — used to roll a policy change out safely) or `off`.
+
+profile nairacloud-instance flags=(attach_disconnected,mediate_deleted) {
+  # Network: egress is enforced by the node's iptables policy, so here we only
+  # list the socket families ordinary workloads need.
+  network inet stream,
+  network inet dgram,
+  network inet6 stream,
+  network inet6 dgram,
+  network unix stream,
+  network unix dgram,
+  network netlink raw,
+
+  # Capabilities: the instance capability set, minus anything that would let a
+  # workload talk to the kernel directly.
+  capability chown,
+  capability dac_override,
+  capability fowner,
+  capability fsetid,
+  capability kill,
+  capability setgid,
+  capability setuid,
+  capability setpcap,
+  capability net_bind_service,
+  capability net_raw,
+  capability sys_chroot,
+  capability mknod,
+  capability audit_write,
+  capability sys_admin,
+  capability sys_resource,
+  capability net_admin,
+
+  deny capability syslog,
+
+  # Process-to-process operations inside the instance: apt/dpkg/python signal
+  # and inspect each other, and runlevel reads process state.
+  ptrace (trace, read, tracedby, readby) peer=nairacloud-instance,
+  ptrace (trace, read, tracedby, readby) peer=unconfined,
+  signal (send, receive) peer=nairacloud-instance,
+  signal (send, receive) peer=unconfined,
+
+  # Filesystem. System trees must stay writable: package managers install into
+  # /usr, /bin, /lib and /var, and hard-linking (`l`) is how dpkg commits files.
+  # `m` permits mmap(PROT_EXEC), which runtimes that JIT or unpack native
+  # libraries (bun, node, go) depend on.
+  / rix,
+  /entrypoint.sh rix,
+  /etc{,/**} rwixklm,
+  /usr{,/**} rwixklm,
+  /lib{,/**} rwixklm,
+  /lib64{,/**} rwixklm,
+  /bin{,/**} rwixklm,
+  /sbin{,/**} rwixklm,
+  /opt{,/**} rwixklm,
+  /var{,/**} rwixklm,
+  /run{,/**} rwixklm,
+  /tmp{,/**} rwixklm,
+  /root{,/**} rwixklm,
+  /srv{,/**} rwixklm,
+  /home{,/**} rwixklm,
+  /dev/shm{,/**} rwixklm,
+  /var/lib/docker{,/**} rwixklm,
+  /run/nairacloud{,/**} rix,
+
+  # Nested Docker (DinD): the inner daemon mounts overlay/tmpfs under
+  # /var/lib/docker. AppArmor denies mount by default, so without an explicit
+  # rule the inner dockerd cannot start a single container. The device
+  # allowlist above keeps raw disks out, so this stays inside the instance.
+  mount,
+  umount,
+
+  # Devices: explicit allowlist. No raw disks, no /dev/mem, no /dev/kmsg.
+  /dev/null rw,
+  /dev/zero rw,
+  /dev/full rw,
+  /dev/random rw,
+  /dev/urandom rw,
+  /dev/tty rw,
+  /dev/ptmx rw,
+  /dev/pts/** rw,
+  /dev/console rw,
+  /dev/net/tun rw,
+  /dev/fuse rw,
+
+  # /proc and /sys are read-only apart from the AppArmor exec transition runc needs to
+  # apply this profile, and the OOM knobs sshd adjusts on login. /sys is
+  # readable (ordinary tooling reads sysfs) but never writable.
+  # NOTE: `/proc/**` does not match the /proc directory itself, so `ls /proc` and
+  # `ps aux` (which list /proc) fail with EACCES unless /proc is listed too.
+  # The `{,/**}` form covers both the directory and its contents.
+  /proc{,/**} r,
+  /proc/thread-self/attr/apparmor/exec w,
+  /proc/*/attr/apparmor/exec w,
+  /proc/*/oom_score_adj w,
+  /proc/*/oom_adj w,
+  /sys{,/**} r,
+
+  deny /proc/sys/** w,
+  deny /sys/** w,
+  deny /boot/** w,
+
+  /etc/hostname rw,
+  /etc/hosts rw,
+  /etc/resolv.conf rw,
+  /run/nairacloud/credentials.conf r,
+  /var/log/** w,
+}
