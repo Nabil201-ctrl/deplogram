@@ -135,6 +135,10 @@ export type ProjectDeploymentTarget =
   | { provider: 'nairacloud'; resourceId: string; label: string }
   | { provider: 'ssh'; resourceId: string; label: string };
 
+export type ProjectDeploymentTargetInput =
+  | { provider: 'nairacloud'; resourceId: string }
+  | { provider: 'ssh'; resourceId: string };
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -182,7 +186,7 @@ export interface CreateProjectInput {
     rootDirectory: string | null;
   };
   env: { key: string; value: string }[];
-  target?: ProjectDeploymentTarget | null;
+  target?: ProjectDeploymentTargetInput | null;
 }
 
 /** What can be changed on a project through `PATCH /v1/projects/:id`. */
