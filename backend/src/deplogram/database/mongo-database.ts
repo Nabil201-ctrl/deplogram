@@ -1450,6 +1450,16 @@ export class MongoDatabase implements Database {
     return [...this.infrastructureSshKeys.values()].filter((key) => key.workspaceId === workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((key) => ({ ...key }));
   }
 
+  async deleteInfrastructureSshKey(workspaceId: string, id: string): Promise<boolean> {
+    if (this.useMongo()) {
+      const result = await this.collection('infrastructureSshKeys').deleteOne({ _id: id, workspaceId });
+      return result.deletedCount === 1;
+    }
+    const key = this.infrastructureSshKeys.get(id);
+    if (!key || key.workspaceId !== workspaceId) return false;
+    return this.infrastructureSshKeys.delete(id);
+  }
+
   async createInfrastructureResource(input: Omit<import('./database.js').InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<import('./database.js').InfrastructureResource> {
     const collection = this.useMongo() ? this.collection('infrastructureResources') : null;
     if (input.legacyResourceId) {
