@@ -2,6 +2,7 @@ import {
   Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { randomBytes } from 'node:crypto';
 import { Type } from 'class-transformer';
 import {
   IsArray, IsInt, IsIn, IsObject, IsOptional, IsString, Matches,
@@ -39,10 +40,6 @@ class CreateManagedInstanceDto {
   env?: Record<string, string>;
   @IsOptional() @IsArray() @IsString({ each: true })
   managedServices?: string[];
-  @IsOptional() @IsString()
-  authMethod?: 'ssh-key' | 'password';
-  @IsOptional() @IsString()
-  sshKeyId?: string;
 }
 
 class InstanceActionDto {
@@ -60,6 +57,15 @@ type UpstreamInstance = {
   cpu?: number;
   ramMb?: number;
   storageGb?: number;
+  allocatedCpu?: number;
+  allocatedRamMb?: number;
+  allocatedStorageGb?: number;
+};
+type UpstreamCreateResult = {
+  instance?: UpstreamInstance;
+  next?: { action?: string; message?: string };
+  partnerId?: string;
+  effectivePrice?: number;
 };
 
 @ApiTags('infrastructure-instances')
@@ -127,21 +133,31 @@ export class InfrastructureInstancesController {
   @ApiOperation({ summary: 'Provision an instance under the platform partner billing principal' })
   async create(@Req() request: Request, @Body() body: CreateManagedInstanceDto) {
     const userId = requireUser(request).id;
-    const response = await this.controlPlane.request<UpstreamInstance>('POST', '/v1/instances', body);
-    const upstreamId = response?.id ?? response?._id;
+    const generatedPassword = body.rootPassword ? null : `${randomBytes(24).toString('base64url')}Aa1!`;
+    const response = await this.controlPlane.request<UpstreamCreateResult>('POST', '/v1/instances', {
+      ...body,
+      authMethod: 'password',
+      rootPassword: body.rootPassword ?? generatedPassword,
+    });
+    const instance = response?.instance;
+    const upstreamId = instance?.id ?? instance?._id;
     if (!upstreamId) {
       throw new Error('NairaCloud create response did not contain an instance identifier.');
     }
     const resource = await this.resources.registerManagedInstance(userId, {
       legacyResourceId: upstreamId,
-      name: response.hostname || body.hostname || upstreamId,
-      status: normalizeStatus(response.status),
-      region: response.region ?? body.region ?? null,
-      cpu: response.plan?.cpu ?? response.cpu ?? null,
-      memoryMb: response.plan?.ramMb ?? response.ramMb ?? null,
-      diskGb: response.plan?.storageGb ?? response.storageGb ?? null,
+      name: instance?.hostname || body.hostname || upstreamId,
+      status: normalizeStatus(instance?.status),
+      region: instance?.region ?? body.region ?? null,
+      cpu: instance?.plan?.cpu ?? instance?.allocatedCpu ?? instance?.cpu ?? null,
+      memoryMb: instance?.plan?.ramMb ?? instance?.allocatedRamMb ?? instance?.ramMb ?? null,
+      diskGb: instance?.plan?.storageGb ?? instance?.allocatedStorageGb ?? instance?.storageGb ?? null,
     });
-    return { ...response, deplogramResourceId: resource.id };
+    return {
+      ...response,
+      instance: { ...instance, deplogramResourceId: resource.id },
+      ...(generatedPassword ? { oneTimeCredentials: { rootPassword: generatedPassword } } : {}),
+    };
   }
 
   @Post(':id/actions')
