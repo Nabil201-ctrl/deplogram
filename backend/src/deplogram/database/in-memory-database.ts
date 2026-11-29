@@ -143,6 +143,7 @@ export class InMemoryDatabase implements Database {
   /** userId -> GitHub OAuth connection */
   readonly gitConnections = new Map<string, { connected: boolean; account: string | null; accessToken: string | null }>();
   readonly infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
+  readonly infrastructureOrganizationMappings = new Map<string, import('./database.js').InfrastructureOrganizationMapping>();
   readonly infrastructureSshKeys = new Map<string, import('./database.js').InfrastructureSshKey>();
   readonly infrastructureResources = new Map<string, import('./database.js').InfrastructureResource>();
   readonly nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
@@ -1113,6 +1114,19 @@ export class InMemoryDatabase implements Database {
 
   async getInfrastructureTenantMapping(legacyUserId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
     const mapping = this.infrastructureTenantMappings.get(legacyUserId);
+    return mapping ? { ...mapping } : undefined;
+  }
+
+  async createInfrastructureOrganizationMapping(mapping: import('./database.js').InfrastructureOrganizationMapping): Promise<void> {
+    const existing = this.infrastructureOrganizationMappings.get(mapping.legacyOrganizationId);
+    if (existing && existing.workspaceId !== mapping.workspaceId) {
+      throw new Error('Legacy infrastructure organization is already mapped to another Deplogram workspace.');
+    }
+    if (!existing) this.infrastructureOrganizationMappings.set(mapping.legacyOrganizationId, { ...mapping });
+  }
+
+  async getInfrastructureOrganizationMapping(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    const mapping = this.infrastructureOrganizationMappings.get(legacyOrganizationId);
     return mapping ? { ...mapping } : undefined;
   }
 
