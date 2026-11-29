@@ -79,6 +79,35 @@ export class InfrastructureTenantMigrationService {
     return mapping;
   }
 
+
+  /**
+   * Resolve the active Deplogram workspace to exactly one immutable legacy
+   * NairaCloud organization and its migration identity. No request body or
+   * customer-supplied organization ID is trusted for this resolution.
+   */
+  async resolveCurrentWorkspace(userId: string): Promise<{
+    workspaceId: string;
+    legacyOrganizationId: string;
+    legacyUserId: string;
+  }> {
+    const workspace = await this.db.currentWorkspace(userId);
+    const organization = await this.db.getInfrastructureOrganizationMappingByWorkspaceId(workspace.id);
+    if (!organization) {
+      throw new NotFoundException('This workspace is not linked to a NairaCloud organization.');
+    }
+    const tenant = await this.db.getInfrastructureTenantMappingByLegacyOrganizationId(
+      organization.legacyOrganizationId,
+    );
+    if (!tenant || tenant.workspaceId !== workspace.id) {
+      throw new ConflictException('NairaCloud organization ownership mapping is incomplete or inconsistent.');
+    }
+    return {
+      workspaceId: workspace.id,
+      legacyOrganizationId: organization.legacyOrganizationId,
+      legacyUserId: tenant.legacyUserId,
+    };
+  }
+
   resolveLegacyWorkspace(legacyUserId: string): Promise<InfrastructureTenantMapping | undefined> {
     return this.db.getInfrastructureTenantMapping(legacyUserId);
   }
