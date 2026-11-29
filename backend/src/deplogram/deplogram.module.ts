@@ -33,6 +33,8 @@ import { ApiKeysController } from './apis/apis.controller.js';
 import { InfrastructureTenantMigrationService } from './infrastructure/infrastructure-tenant-migration.service.js';
 import { InfrastructureSshKeysController } from './infrastructure/infrastructure-ssh-keys.controller.js';
 import { InfrastructureSshKeysService } from './infrastructure/infrastructure-ssh-keys.service.js';
+import { InfrastructureResourcesController } from './infrastructure/infrastructure-resources.controller.js';
+import { InfrastructureResourcesService } from './infrastructure/infrastructure-resources.service.js';
 
 /**
  * Everything the web frontend needs under `/v1/*` — the product's API.
@@ -63,6 +65,7 @@ import { InfrastructureSshKeysService } from './infrastructure/infrastructure-ss
     ApisController,
     ApiKeysController,
     InfrastructureSshKeysController,
+    InfrastructureResourcesController,
   ],
   providers: [
     AuthService,
@@ -78,6 +81,7 @@ import { InfrastructureSshKeysService } from './infrastructure/infrastructure-ss
     DatabaseService,
     InfrastructureTenantMigrationService,
     InfrastructureSshKeysService,
+    InfrastructureResourcesService,
   ],
   exports: [DatabaseService],
 })
