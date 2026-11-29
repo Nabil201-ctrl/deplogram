@@ -360,7 +360,11 @@ export function DeployConfig({
           </Tile>
         </div>
 
-        <Section title="Deployment target">\n          <DeploymentTargetSelector />\n        </Section>\n\n        <Section title="Runtime" meta={detectedRuntime ? `detected from ${detection?.evidence}` : undefined}>
+        <Section title="Deployment target">
+          <DeploymentTargetSelector />
+        </Section>
+
+        <Section title="Runtime" meta={detectedRuntime ? `detected from ${detection?.evidence}` : undefined}>
           <RuntimeSegment detected={detection?.runtime} />
         </Section>
 
