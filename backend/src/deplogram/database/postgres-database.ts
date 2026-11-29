@@ -495,6 +495,7 @@ export class PostgresDatabase implements Database {
       }
       await client.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
       await client.query('DELETE FROM git_connections WHERE user_id = $1', [userId]);
+      await client.query('DELETE FROM nairacloud_connections WHERE user_id = $1', [userId]);
       await client.query('DELETE FROM users WHERE id = $1', [userId]);
     });
   }
