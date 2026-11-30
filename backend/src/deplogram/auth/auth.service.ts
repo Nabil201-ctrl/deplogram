@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import type { Viewer } from '../types.js';
@@ -10,7 +10,7 @@ import type { Viewer } from '../types.js';
  */
 @Injectable()
 export class AuthService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   async signIn(email: string, password: string): Promise<Viewer> {
     return this.db.signIn(email, password);

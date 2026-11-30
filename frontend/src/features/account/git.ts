@@ -47,7 +47,7 @@ export function useConnectGitHub() {
     mutationFn: () => apiFetch("/v1/git/connection", { method: "POST", schema: z.object({ url: z.string() }) }),
     onSuccess: ({ url }) => {
       if (/^https?:/.test(url)) return window.location.assign(url)
-      // Connected without leaving (the mock): refresh what depends on it.
+      // No redirect (e.g. already connected): refresh what depends on it.
       return queryClient.invalidateQueries({ queryKey: ["git"] })
     },
   })

@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Req } from '@nestjs/common';
+import { Controller, Get, HttpCode, Inject, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TrafficService } from './traffic.service.js';
@@ -16,7 +16,7 @@ import { requireUser } from '../auth/require-auth.js';
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/traffic')
 export class TrafficController {
-  constructor(private readonly traffic: TrafficService) {}
+  constructor(@Inject(TrafficService) private readonly traffic: TrafficService) {}
 
   /** Every request of the last ~65 seconds across the user's live projects. */
   @Get()

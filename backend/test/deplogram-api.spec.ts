@@ -183,14 +183,38 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
 
   // ── github oauth ────────────────────────────────────────────────────────────
 
-  it('POST /v1/git/connection returns the GitHub authorization URL', async () => {
+  it('POST /v1/git/connection returns the GitHub authorization URL when OAuth is configured', async () => {
     await agent
       .post('/v1/auth/sign-in')
       .send({ email: 'ada@example.com', password: 'analytical-engine' })
       .expect(200);
-    const res = await agent.post('/v1/git/connection').expect(200);
-    expect(res.body.url).toContain('github.com/login/oauth/authorize');
-    expect(res.body.url).toContain('client_id=');
+    const previousId = process.env.GITHUB_CLIENT_ID;
+    const previousSecret = process.env.GITHUB_CLIENT_SECRET;
+    process.env.GITHUB_CLIENT_ID = 'test-client-id';
+    process.env.GITHUB_CLIENT_SECRET = 'test-client-secret';
+    try {
+      const res = await agent.post('/v1/git/connection').expect(200);
+      expect(res.body.url).toContain('github.com/login/oauth/authorize');
+      expect(res.body.url).toContain('client_id=test-client-id');
+    } finally {
+      if (previousId === undefined) delete process.env.GITHUB_CLIENT_ID;
+      else process.env.GITHUB_CLIENT_ID = previousId;
+      if (previousSecret === undefined) delete process.env.GITHUB_CLIENT_SECRET;
+      else process.env.GITHUB_CLIENT_SECRET = previousSecret;
+    }
+  });
+
+  it('POST /v1/git/connection answers 503 instead of inventing a demo connection', async () => {
+    const previousId = process.env.GITHUB_CLIENT_ID;
+    const previousSecret = process.env.GITHUB_CLIENT_SECRET;
+    delete process.env.GITHUB_CLIENT_ID;
+    delete process.env.GITHUB_CLIENT_SECRET;
+    try {
+      await agent.post('/v1/git/connection').expect(503);
+    } finally {
+      if (previousId !== undefined) process.env.GITHUB_CLIENT_ID = previousId;
+      if (previousSecret !== undefined) process.env.GITHUB_CLIENT_SECRET = previousSecret;
+    }
   });
 
   // ── cors ────────────────────────────────────────────────────────────────────

@@ -8,8 +8,8 @@ import { projectKeys } from "@/features/projects/projects"
 
 /**
  * CodePad: small standalone projects ("pads") edited in the browser — a few files and a runtime —
- * that can be run, previewed and deployed as a real project. Endpoint shapes are the frontend's
- * proposal until the backend contract is agreed; src/mocks/handlers.ts implements them meanwhile.
+ * that can be run, previewed and deployed as a real project. The backend serves these endpoints
+ * under /v1.
  *
  *   GET    /v1/pads                      → PadSummary[]
  *   POST   /v1/pads  { name, template }  → Pad

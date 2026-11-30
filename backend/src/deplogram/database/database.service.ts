@@ -1,9 +1,8 @@
 /**
  * `DatabaseService` is the single persistence entry point used by every feature
- * service and controller. It delegates to either the in-memory engine (default,
- * used locally and in tests) or the Postgres engine when `DATABASE_URL` is set
- * (Postgres, Supabase, Neon, …), so data and sessions survive deploys and cold
- * starts.
+ * service and controller. MongoDB is the sole persistence engine. The service
+ * fails fast when MongoDB is missing or unreachable, so sessions and workspace
+ * ownership cannot silently disappear on a cold start.
  *
  * There is no shared singleton current user: every method takes an explicit
  * `userId` / `workspaceId`, and the HTTP layer resolves the requesting user from
@@ -12,46 +11,72 @@
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 
 import { Database } from './database.js';
-import { InMemoryDatabase } from './in-memory-database.js';
-import { PostgresDatabase } from './postgres-database.js';
 import { MongoDatabase } from './mongo-database.js';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit {
+  static instance: DatabaseService | null = null;
   private readonly logger = new Logger(DatabaseService.name);
-  private db: Database;
+  private db: MongoDatabase;
 
   constructor() {
-    if (process.env.MONGODB_URI) {
-      this.db = new MongoDatabase();
-    } else if (process.env.DATABASE_URL) {
-      this.db = new PostgresDatabase(process.env.DATABASE_URL);
-    } else {
-      this.db = new InMemoryDatabase();
+    DatabaseService.instance = this;
+    const mongoUri = process.env.MONGODB_URI?.trim() || process.env.DATABASE_URL?.trim();
+    if (!mongoUri || !/^mongodb(\+srv)?:\/\//i.test(mongoUri)) {
+      throw new Error('MongoDB is required. Set MONGODB_URI or DATABASE_URL to a mongodb:// URI.');
     }
+    process.env.MONGODB_URI = mongoUri;
+    this.db = new MongoDatabase();
+    return;
+    /*
+    const databaseUrl = process.env.DATABASE_URL?.trim();
+    const envMongoUri = process.env.MONGODB_URI?.trim();
+    const isTest = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
+    const mongoUri =
+      envMongoUri ??
+      (databaseUrl && /^mongodb(\+srv)?:\/\//i.test(databaseUrl) ? databaseUrl : undefined);
+    const postgresUrl =
+      databaseUrl && /^postgres(ql)?:\/\//i.test(databaseUrl) ? databaseUrl : undefined;
+
+    if (engine === 'memory' || (isTest && !mongoUri && !postgresUrl)) {
+      if (!isTest) {
+        this.logger.warn('DB_ENGINE=memory — using the non-persistent in-memory store (development/tests only)');
+      }
+      this.db = new InMemoryDatabase();
+      return;
+    }
+
+    if (engine === 'mongo' || (!engine && mongoUri)) {
+      if (!mongoUri) {
+        throw new Error('DB_ENGINE=mongo requires MONGODB_URI (or a mongodb:// DATABASE_URL)');
+      }
+      // MongoDatabase reads the connection string from the environment.
+      process.env.MONGODB_URI = mongoUri;
+      this.db = new MongoDatabase();
+      return;
+    }
+
+    if (engine === 'postgres' || (!engine && postgresUrl)) {
+      if (!postgresUrl) {
+        throw new Error('DB_ENGINE=postgres requires DATABASE_URL=postgres://…');
+      }
+      this.db = new PostgresDatabase(postgresUrl);
+      return;
+    }
+
+    throw new Error(
+      'No database configured. Set DATABASE_URL (postgres://… or mongodb://…) or MONGODB_URI. ' +
+        'For throwaway local development only, set DB_ENGINE=memory.',
+    );*/
   }
 
   async onModuleInit(): Promise<void> {
-    if (this.db instanceof PostgresDatabase || this.db instanceof MongoDatabase) {
-      try {
-        await this.db.connect();
-      } catch (error) {
-        this.logger.warn(`Database unavailable (${(error as Error).message}), falling back to in-memory store`);
-        this.db = new InMemoryDatabase();
-      }
-    }
+    await this.db.connect();
+    this.logger.log('Database ready: MongoDB');
   }
 
   /** The engine currently in use, for tests that need to inspect state. */
   get engine(): Database {
-    return this.db;
-  }
-
-  /** Raw access to the in-memory engine (tests only). */
-  get inMemory(): InMemoryDatabase {
-    if (!(this.db instanceof InMemoryDatabase)) {
-      throw new Error('in-memory engine is not active');
-    }
     return this.db;
   }
 
@@ -571,5 +596,10 @@ export class DatabaseService implements OnModuleInit {
     request: { method: 'GET' | 'POST'; path: string; body?: Record<string, unknown> },
   ): Promise<{ status: number; durationMs: number; body: unknown }> {
     return this.db.tryApi(request);
+  }
+
+  /** Expose a raw MongoDB collection for ad-hoc storage (e.g. migrations). */
+  getCollection(name: string): any {
+    return this.db.collection(name);
   }
 }

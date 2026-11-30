@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import {
@@ -33,7 +33,7 @@ const STEP_LABELS: Record<BuildStepId, string> = {
 
 @Injectable()
 export class DeploymentService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   /** The state of every build step, keyed by deployment — the build-log UI. */
   private readonly builds = new Map<string, BuildStep[]>();

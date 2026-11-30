@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import { Plan, Usage, UsageLimit, UsageLimitId } from '../types.js';
@@ -51,7 +51,7 @@ function trafficByHour(points: import('../types.js').TrafficPoint[]): number[][]
 
 @Injectable()
 export class UsageService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   async current(userId: string): Promise<Usage> {
     const workspace = await this.db.currentWorkspace(userId);

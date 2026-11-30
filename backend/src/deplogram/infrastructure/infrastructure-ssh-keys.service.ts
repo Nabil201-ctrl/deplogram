@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Inject, ConflictException, Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -45,7 +45,7 @@ function parseOpenSshPublicKey(value: string): { type: string; fingerprint: stri
 
 @Injectable()
 export class InfrastructureSshKeysService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   async list(userId: string): Promise<InfrastructureSshKey[]> {
     const workspace = await this.db.currentWorkspace(userId);

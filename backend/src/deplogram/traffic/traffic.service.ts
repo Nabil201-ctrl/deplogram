@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import { Traffic, TrafficPoint } from '../types.js';
@@ -7,7 +7,7 @@ const RECENT_WINDOW_MS = 65 * 1000;
 
 @Injectable()
 export class TrafficService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   /** Every request of the last ~65 seconds across the user's live projects. */
   async current(userId: string): Promise<Traffic> {

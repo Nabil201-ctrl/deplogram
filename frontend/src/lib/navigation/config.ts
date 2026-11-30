@@ -56,9 +56,9 @@ const workspace: NavScope = {
       label: "Manage",
       items: [
         { id: "git", label: "Git connections", href: "/dashboard/settings/git", icon: "github", keywords: ["github", "git", "repositories", "connect"] },
-        { id: "managed-instances", label: "Managed instances", href: "/dashboard/infrastructure/instances", icon: "server", keywords: ["create", "start", "stop", "restart", "delete", "compute"] },
-        { id: "infrastructure-resources", label: "Compute resources", href: "/dashboard/infrastructure/resources", icon: "server", keywords: ["instances", "clusters", "nodes", "servers", "compute"] },
+        { id: "instances", label: "Instances", href: "/dashboard/instances", icon: "server", keywords: ["create", "start", "stop", "restart", "delete", "compute", "vps"] },
         { id: "infrastructure-ssh-keys", label: "Infrastructure SSH keys", href: "/dashboard/infrastructure/ssh-keys", icon: "key-round", keywords: ["compute", "servers", "ssh"] },
+        { id: "migrations", label: "Migrations", href: "/dashboard/migrations", icon: "arrow-up-right", keywords: ["migrate", "transfer", "legacy", "import"] },
         { id: "usage", label: "Usage & limits", href: "/dashboard/usage", icon: "gauge", keywords: ["plan", "quota", "active deployments", "upgrade"] },
         { id: "team", label: "Team", href: "/dashboard/team", icon: "users", soon: true, keywords: ["members", "invite", "roles"] },
         { id: "settings", label: "Settings", href: "/dashboard/settings", icon: "settings", keywords: ["account", "profile", "preferences"] },

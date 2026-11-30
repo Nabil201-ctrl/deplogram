@@ -5,6 +5,7 @@ import {
   ConflictException,
   Get,
   HttpCode,
+  Inject,
   Post,
   Query,
   Req,
@@ -36,7 +37,7 @@ const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 @ApiTags('auth')
 @Controller('v1/auth')
 export class AuthController {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   @Post('sign-in')
   @HttpCode(200)

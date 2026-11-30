@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureResource, InfrastructureResourceKind, InfrastructureResourceStatus } from '../database/database.js';
 
@@ -7,7 +7,7 @@ const RESOURCE_STATUSES = new Set<InfrastructureResourceStatus>(['provisioning',
 
 @Injectable()
 export class InfrastructureResourcesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   async workspaceId(userId: string): Promise<string> {
     const workspace = await this.db.currentWorkspace(userId);

@@ -11,21 +11,6 @@ export const galleyNav: readonly { label: string; icon: IconName }[] = [
   { label: "Settings", icon: "settings" },
 ]
 
-export type MockProject = {
-  name: string
-  runtime: string
-  branch: string
-  state: "RUNNING" | "BUILDING" | "QUEUED" | "BUILD_FAILED"
-  updated: string
-}
-
-// Illustrative data for the Galley mock — not real customers.
-export const galleyProjects: readonly MockProject[] = [
-  { name: "orders-api", runtime: "Node.js", branch: "main", state: "RUNNING", updated: "2m ago" },
-  { name: "admin-dashboard", runtime: "Next.js", branch: "main", state: "BUILDING", updated: "just now" },
-  { name: "docs-site", runtime: "Static Sites", branch: "gh-pages", state: "BUILD_FAILED", updated: "1h ago" },
-]
-
 /** CodePad — primary actions (brief §3): Run, Save, Deploy, with Preview where applicable. */
 export const codepadActions: readonly { label: string; icon: IconName; shortcut: string }[] = [
   { label: "Run", icon: "play", shortcut: "⌘ ↵" },

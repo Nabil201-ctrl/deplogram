@@ -3,12 +3,14 @@ import {
   Delete,
   Get,
   HttpCode,
+  Inject,
   NotFoundException,
   Param,
   Post,
   Query,
   Req,
   Res,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -39,7 +41,7 @@ import { requireUser } from '../auth/require-auth.js';
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/git')
 export class GitController {
-  constructor(private readonly store: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly store: DatabaseService) {}
 
   @Get('connection')
   @HttpCode(200)
@@ -56,19 +58,29 @@ export class GitController {
   @ApiOperation({ summary: 'Start connecting a GitHub account (returns the authorize URL)' })
   @ApiResponse({ status: 200, description: 'Authorize URL', type: GitConnectionResultDto })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 503, description: 'GitHub OAuth is not configured on the API' })
   async connect(@Req() req: Request) {
     const userId = requireUser(req).id;
+    if (!process.env.GITHUB_CLIENT_ID || !process.env.GITHUB_CLIENT_SECRET) {
+      throw new ServiceUnavailableException(
+        'GitHub OAuth is not configured on this API. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to enable Git connections.',
+      );
+    }
     return this.store.connectGit(userId);
   }
 
   @Get('callback')
   @ApiOperation({ summary: 'GitHub OAuth callback' })
   async callback(@Query('code') code: string, @Query('state') state: string, @Res() res: Response) {
-    const { userId, account } = await this.store.githubAuthCallback(code ?? '', state ?? '');
-    // Redirect back to the dashboard with the connected account. In production
-    // this should point at the frontend origin.
     const redirect = process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000';
-    return res.redirect(`${redirect}/dashboard/settings/git?connected=1&userId=${encodeURIComponent(userId)}&account=${encodeURIComponent(account)}`);
+    try {
+      const { userId, account } = await this.store.githubAuthCallback(code ?? '', state ?? '');
+      // Redirect back to the dashboard with the connected account.
+      return res.redirect(`${redirect}/dashboard/settings/git?connected=1&userId=${encodeURIComponent(userId)}&account=${encodeURIComponent(account)}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'GitHub connection failed';
+      return res.redirect(`${redirect}/dashboard/settings/git?error=${encodeURIComponent(message)}`);
+    }
   }
 
   @Delete('connection')

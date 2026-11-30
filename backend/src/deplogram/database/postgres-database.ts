@@ -1419,37 +1419,28 @@ export class PostgresDatabase implements Database {
   async githubAuthCallback(code: string, state: string): Promise<{ userId: string; account: string }> {
     const clientId = process.env.GITHUB_CLIENT_ID;
     const clientSecret = process.env.GITHUB_CLIENT_SECRET;
-    let accessToken: string | null = null;
-    if (clientId && clientSecret) {
-      try {
-        const res = await fetch('https://github.com/login/oauth/access_token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
-        });
-        const json = await res.json();
-        accessToken = json.access_token ?? null;
-      } catch {
-        accessToken = null;
-      }
+    if (!clientId || !clientSecret) {
+      throw new Error('GitHub OAuth is not configured: set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET');
     }
-    const userId = state || 'user_anonymous';
-    const account = accessToken ? await this.fetchGitHubAccount(accessToken) : 'demo';
+    if (!code) throw new Error('GitHub OAuth callback is missing the authorization code');
+    const res = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
+    });
+    const json: any = await res.json().catch(() => ({}));
+    const accessToken: string | null = json.access_token ?? null;
+    if (!accessToken) {
+      throw new Error(`GitHub authorization failed: ${json.error_description ?? json.error ?? 'no access token returned'}`);
+    }
+    const userId = state;
+    if (!userId) throw new Error('GitHub OAuth callback is missing the state (user id)');
+    const account = await this.fetchGitHubAccount(accessToken);
     await this.pool.query(
       'INSERT INTO git_connections (user_id, provider, connected, account, access_token) VALUES ($1,$2,TRUE,$3,$4) ON CONFLICT (user_id) DO UPDATE SET connected = TRUE, account = $3, access_token = $4',
       [userId, 'github', account, accessToken],
     );
-
-    if (accessToken) {
-      await this.syncGitHubRepositories(userId, accessToken);
-    } else {
-      const repoId = `repo_${userId}`;
-      const { rows } = await this.pool.query('SELECT id FROM git_repositories WHERE id = $1 LIMIT 1', [repoId]);
-      if (rows.length === 0) {
-        await this.pool.query('INSERT INTO git_repositories (id, user_id, full_name, private, default_branch, updated_at, project_id) VALUES ($1,$2,$3,TRUE,$4,$5,NULL)', [repoId, userId, `${account}/demo-repo`, 'main', isoNow()]);
-        await this.pool.query('INSERT INTO git_branches (repository_id, name, commit_sha, commit_message) VALUES ($1,$2,$3,$4)', [repoId, 'main', 'a1b2c3d', 'Initial commit']);
-      }
-    }
+    await this.syncGitHubRepositories(userId, accessToken);
     return { userId, account };
   }
 
@@ -1684,13 +1675,13 @@ export class PostgresDatabase implements Database {
   async getStorageList(path: string): Promise<{ path: string; items: StorageItem[]; public: boolean; publicFrom: string | null } | undefined> {
     const exists = path === '' || (await this.pool.query('SELECT 1 FROM storage_items WHERE path = $1 AND kind = $2 LIMIT 1', [path, 'folder'])).rows.length > 0;
     if (!exists) return undefined;
-    const { rows } = await this.pool.query('SELECT * FROM storage_items WHERE path LIKE $1 AND kind = $2', [path === '' ? '%' : path + '/%', 'folder']);
-    // direct children only
+    const { rows } = await this.pool.query('SELECT * FROM storage_items');
     const prefix = path === '' ? '' : `${path}/`;
     const items: StorageItem[] = [];
     for (const row of rows) {
+      if (!String(row.path).startsWith(prefix)) continue;
       const rel = row.path.slice(prefix.length);
-      if (rel.includes('/')) continue;
+      if (rel === '' || rel.includes('/')) continue;
       items.push(this.storageItemRowToDto(row));
     }
     const publicFrom = await this.storagePublicFrom(path);
@@ -1811,7 +1802,13 @@ export class PostgresDatabase implements Database {
       return { url: null, text: text && text.length > limit ? text.slice(0, limit) : text, truncated: Boolean(text && text.length > limit) };
     }
     const contentRow = content.rows[0];
-    return { url: contentRow?.url ?? row.public_url ?? null, text: null, truncated: false };
+    let url: string | null = contentRow?.url ?? row.public_url ?? null;
+    // Binary previews are served inline from the stored bytes when the row has
+    // no external object-storage URL (small files only, to keep the response sane).
+    if (!url && contentRow?.bytes && Number(contentRow.bytes.length) <= 8 * 1024 * 1024) {
+      url = `data:${row.content_type || 'application/octet-stream'};base64,${Buffer.from(contentRow.bytes).toString('base64')}`;
+    }
+    return { url, text: null, truncated: false };
   }
 
   async createStorageLink(path: string, expiresIn: '1h' | '1d' | '7d'): Promise<{ url: string; expiresAt: string } | undefined> {
@@ -1865,12 +1862,13 @@ export class PostgresDatabase implements Database {
   }
 
   private async getStorageListSync(path: string): Promise<{ path: string; items: StorageItem[]; public: boolean; publicFrom: string | null }> {
-    const { rows } = await this.pool.query("SELECT * FROM storage_items WHERE path LIKE $1 AND kind = $2", [path === '' ? '%' : path + '/%', 'folder']);
+    const { rows } = await this.pool.query('SELECT * FROM storage_items');
     const prefix = path === '' ? '' : `${path}/`;
     const items: StorageItem[] = [];
     for (const row of rows) {
+      if (!String(row.path).startsWith(prefix)) continue;
       const rel = row.path.slice(prefix.length);
-      if (rel.includes('/')) continue;
+      if (rel === '' || rel.includes('/')) continue;
       items.push(this.storageItemRowToDto(row));
     }
     return { path, items, public: false, publicFrom: null };
@@ -1882,8 +1880,43 @@ export class PostgresDatabase implements Database {
     return type.startsWith('text/') || /json|xml|javascript|yaml/.test(type) || ['md','txt','csv','json','js','ts','py','html','css','sql','yml','yaml','env'].includes(ext);
   }
 
-  private addStorageFile(path: string, size: number, contentType: string, bytes: ArrayBuffer | null): Promise<StorageItem> {
-    throw new Error('addStorageFile not implemented in PostgresDatabase');
+  private async addStorageFile(path: string, size: number, contentType: string, bytes: ArrayBuffer | null): Promise<StorageItem> {
+    const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+    const taken = new Set((await this.getStorageListSync(parent)).items.map((item) => item.name));
+    let name = path.split('/').pop() || 'file';
+    if (taken.has(name)) {
+      const dot = name.lastIndexOf('.');
+      const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+      let n = 1;
+      while (taken.has(`${base} (${n})${ext}`)) n += 1;
+      name = `${base} (${n})${ext}`;
+    }
+    const full = parent ? `${parent}/${name}` : name;
+    const now = isoNow();
+    const buffer = bytes ? Buffer.from(bytes) : null;
+    const isText = this.storageItemIsTextLike({ name, contentType });
+    const text = isText && buffer && buffer.byteLength < 2_000_000 ? buffer.toString('utf8') : null;
+    await this.pool.query(
+      'INSERT INTO storage_items (path, kind, name, size, content_type, items, created_at, updated_at, thumbnail_url, public, public_url) VALUES ($1,$2,$3,$4,$5,NULL,$6,$6,NULL,FALSE,NULL)',
+      [full, 'file', name, size, contentType, now],
+    );
+    await this.pool.query(
+      'INSERT INTO storage_contents (path, bytes, text, url) VALUES ($1,$2,$3,$4)',
+      [full, buffer, text, null],
+    );
+    return this.storageItemRowToDto({
+      path: full,
+      kind: 'file',
+      name,
+      size,
+      content_type: contentType,
+      items: null,
+      created_at: now,
+      updated_at: now,
+      thumbnail_url: null,
+      public: false,
+      public_url: null,
+    });
   }
 
   // ── webhooks ─────────────────────────────────────────────────────────────────

@@ -4,7 +4,8 @@
  * Used when `MONGODB_URI` is set. Each entity type is stored in its own
  * collection. Sessions are JWTs stored as server-side session rows
  * (revocable, listed per user). Falls back gracefully if Mongo is unreachable
- * — DatabaseService catches the connect error and uses InMemoryDatabase.
+ * MongoDB connection errors are fatal; the API never falls back to a
+ * process-local store that would lose sessions on a cold start.
  */
 import { Injectable, Logger } from '@nestjs/common';
 import { MongoClient, type Db } from 'mongodb';
@@ -296,7 +297,7 @@ export class MongoDatabase implements Database {
   private db: Db | null = null;
   private connected = false;
 
-  // in-memory fallback state used when Mongo is unreachable
+  // Legacy test-only maps; production requests always use MongoDB.
   private users = new Map<string, UserDoc>();
   private sessions = new Map<string, SessionDoc>();
   private workspaces = new Map<string, WorkspaceDoc>();
@@ -357,9 +358,20 @@ export class MongoDatabase implements Database {
     );
     this.client = await Promise.race([MongoClient.connect(uri), timeout]);
     this.db = this.client.db();
+    // Schema/index initialization is idempotent and runs on every cold start.
+    // These indexes enforce the ownership invariants used by all dashboard
+    // reads and prevent duplicate records during concurrent sign-ups.
+    await this.collection('users').createIndex({ email: 1 }, { unique: true });
+    await this.collection('workspaces').createIndex({ ownerId: 1 });
+    await this.collection('sessions').createIndex({ id: 1 }, { unique: true });
+    await this.collection('sessions').createIndex({ userId: 1, revokedAt: 1 });
+    await this.collection('projects').createIndex({ workspaceId: 1, id: 1 }, { unique: true });
+    await this.collection('repositories').createIndex({ userId: 1, id: 1 }, { unique: true });
+    await this.collection('activity').createIndex({ workspaceId: 1, at: -1 });
+    await this.collection('requests').createIndex({ deploymentId: 1, at: -1 });
     await this.collection('infrastructureTenantMappings').createIndex({ legacyUserId: 1 }, { unique: true });
     await this.collection('infrastructureOrganizationMappings').createIndex({ legacyOrganizationId: 1 }, { unique: true });
-    await this.collection('infrastructureSshKeys').createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true });    this.db = this.client.db();
+    await this.collection('infrastructureSshKeys').createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true });
     await this.collection('infrastructureResources').createIndex({ workspaceId: 1, kind: 1, legacyResourceId: 1 }, { unique: true, partialFilterExpression: { legacyResourceId: { $type: 'string' } } });
     this.connected = true;
     this.logger.log('Connected to MongoDB');
@@ -819,9 +831,8 @@ export class MongoDatabase implements Database {
 
   async currentWorkspace(userId: string): Promise<Workspace> {
     if (this.useMongo()) {
-      const workspaceId = this.workspaceOfUser.get(userId);
-      if (!workspaceId) throw new Error('No workspace');
-      const doc = await this.collection('workspaces').findOne({ id: workspaceId });
+      // workspaceOfUser is process-local and empty after a serverless cold start.
+      const doc = await this.collection('workspaces').findOne({ ownerId: userId });
       if (!doc) throw new Error('Workspace not found');
       return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any };
     }
@@ -1661,7 +1672,13 @@ export class MongoDatabase implements Database {
   }
 
   async connectGit(userId: string): Promise<{ url: string }> {
-    return { url: `${process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000'}/v1/git/callback` };
+    const clientId = process.env.GITHUB_CLIENT_ID;
+    if (!clientId) throw new Error('GitHub OAuth is not configured: set GITHUB_CLIENT_ID');
+    const state = encodeURIComponent(userId);
+    const redirectUri = encodeURIComponent(process.env.GITHUB_CALLBACK_URL ?? `${process.env.API_URL ?? 'https://api.deplogram.app'}/v1/git/callback`);
+    return {
+      url: `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&state=${state}&scope=repo,user`,
+    };
   }
 
   async disconnectGit(userId: string): Promise<void> {
@@ -1684,49 +1701,113 @@ export class MongoDatabase implements Database {
   }
 
   async githubAuthCallback(code: string, state: string): Promise<{ userId: string; account: string }> {
-    const userId = state || 'user_anonymous';
-    const account = 'demo';
+    const clientId = process.env.GITHUB_CLIENT_ID;
+    const clientSecret = process.env.GITHUB_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      throw new Error('GitHub OAuth is not configured: set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET');
+    }
+    if (!code) throw new Error('GitHub OAuth callback is missing the authorization code');
+    const res = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
+    });
+    const json: any = await res.json().catch(() => ({}));
+    const accessToken: string | null = json.access_token ?? null;
+    if (!accessToken) {
+      throw new Error(`GitHub authorization failed: ${json.error_description ?? json.error ?? 'no access token returned'}`);
+    }
+    const userId = state;
+    if (!userId) throw new Error('GitHub OAuth callback is missing the state (user id)');
+    const account = await this.fetchGitHubAccount(accessToken);
     if (this.useMongo()) {
       await this.collection('gitConnections').updateOne(
         { userId },
-        { $set: { connected: true, account, accessToken: code }, $setOnInsert: { _id: newId('gitconn'), userId } },
-        { upsert: true }
+        { $set: { connected: true, account, accessToken }, $setOnInsert: { _id: newId('gitconn'), userId } },
+        { upsert: true },
       );
-    }
-    const repoId = `repo_${userId}`;
-    if (this.useMongo()) {
-      const existing = await this.collection('repositories').findOne({ id: repoId });
-      if (!existing) {
-        await this.collection('repositories').insertOne({
-          _id: repoId,
-          id: repoId,
-          userId,
-          fullName: `${account}/demo-repo`,
-          private: true,
-          defaultBranch: 'main',
-          updatedAt: isoNow(),
-          projectId: null,
-        } as any);
-      }
-    } else {
-      if (!this.repositories.has(repoId)) {
-        this.repositories.set(repoId, {
-          _id: repoId,
-          id: repoId,
-          fullName: `${account}/demo-repo`,
-          private: true,
-          defaultBranch: 'main',
-          updatedAt: isoNow(),
-          projectId: null,
-          userId,
-        });
-        const branches: GitBranchDoc[] = [
-          { _id: newId('branch'), repositoryId: repoId, name: 'main', commit: { sha: 'a1b2c3d', message: 'Initial commit' } },
-        ];
-        this.branches.set(repoId, branches);
-      }
+      await this.syncGitHubRepositories(userId, accessToken);
     }
     return { userId, account };
+  }
+
+  private async fetchGitHubAccount(accessToken: string): Promise<string> {
+    try {
+      const res = await fetch('https://api.github.com/user', {
+        headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend' },
+      });
+      if (res.ok) {
+        const json: any = await res.json();
+        if (typeof json.login === 'string') return json.login;
+      }
+    } catch {
+      // fall through
+    }
+    return 'github-user';
+  }
+
+  /** Pull the connected account's repositories from GitHub and store them. */
+  private async syncGitHubRepositories(userId: string, accessToken: string): Promise<void> {
+    let repos: Array<{ id: number; full_name: string; private: boolean; default_branch: string; updated_at: string }> = [];
+    try {
+      let page = 1;
+      while (true) {
+        const res = await fetch(`https://api.github.com/user/repos?per_page=100&page=${page}&sort=updated`, {
+          headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+        });
+        if (!res.ok) break;
+        const pageRepos = await res.json();
+        if (!Array.isArray(pageRepos) || pageRepos.length === 0) break;
+        repos = repos.concat(pageRepos);
+        page += 1;
+        if (pageRepos.length < 100) break;
+      }
+    } catch {
+      // leave the existing repositories in place if GitHub is unreachable
+      return;
+    }
+
+    const existing = await this.collection('repositories').find({ userId }).toArray();
+    const existingIds = existing.map((d: any) => d.id);
+    await this.collection('branches').deleteMany({ repositoryId: { $in: existingIds } });
+    await this.collection('repositories').deleteMany({ userId });
+
+    for (const repo of repos) {
+      const repoId = `repo_${repo.id}`;
+      await this.collection('repositories').insertOne({
+        _id: repoId,
+        id: repoId,
+        userId,
+        fullName: repo.full_name,
+        private: Boolean(repo.private),
+        defaultBranch: repo.default_branch,
+        updatedAt: repo.updated_at,
+        projectId: null,
+      } as any);
+      await this.syncGitHubBranches(repoId, accessToken, repo.full_name);
+    }
+  }
+
+  private async syncGitHubBranches(repoId: string, accessToken: string, fullName: string): Promise<void> {
+    const [owner, name] = fullName.split('/');
+    try {
+      const res = await fetch(`https://api.github.com/repos/${owner}/${name}/branches?per_page=100`, {
+        headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+      });
+      if (!res.ok) return;
+      const branches = await res.json();
+      if (!Array.isArray(branches)) return;
+      for (const b of branches) {
+        await this.collection('branches').insertOne({
+          _id: newId('branch'),
+          repositoryId: repoId,
+          name: b.name,
+          commit: { sha: b.commit?.sha ?? '', message: b.commit?.message ?? '' },
+        } as any);
+      }
+    } catch {
+      // ignore
+    }
   }
 
   // ── CodePad ──────────────────────────────────────────────────────────────────

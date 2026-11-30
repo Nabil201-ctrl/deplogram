@@ -8,8 +8,10 @@ export class WebhooksService {
   constructor(private readonly store: DatabaseService) {}
 
   async endpoint(workspaceId: string) {
-    const endpoint = await this.store.getWebhookEndpoint(workspaceId);
-    if (!endpoint) throw new NotFoundException('No webhook endpoint yet.');
+    let endpoint = await this.store.getWebhookEndpoint(workspaceId);
+    // A workspace always has a capture URL: create one on first read instead of
+    // answering 404 and leaving the tester with a permanent skeleton.
+    if (!endpoint) endpoint = await this.store.rotateWebhookEndpoint(workspaceId);
     return endpoint;
   }
 

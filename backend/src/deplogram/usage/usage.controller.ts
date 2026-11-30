@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Req } from '@nestjs/common';
+import { Controller, Get, HttpCode, Inject, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { UsageService } from './usage.service.js';
@@ -16,7 +16,7 @@ import { requireUser } from '../auth/require-auth.js';
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/usage')
 export class UsageController {
-  constructor(private readonly usage: UsageService) {}
+  constructor(@Inject(UsageService) private readonly usage: UsageService) {}
 
   @Get()
   @HttpCode(200)

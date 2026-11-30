@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Req, UnauthorizedException } from '@nestjs/common';
+import { Controller, Get, HttpCode, Inject, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -12,7 +12,7 @@ import { requireUser } from '../auth/require-auth.js';
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/workspace')
 export class WorkspaceController {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   @Get()
   @HttpCode(200)

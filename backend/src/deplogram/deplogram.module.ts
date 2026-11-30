@@ -38,6 +38,9 @@ import { InfrastructureResourcesService } from './infrastructure/infrastructure-
 import { InfrastructureInstancesController } from './infrastructure/infrastructure-instances.controller.js';
 import { InfrastructureControlPlaneController } from './infrastructure/infrastructure-control-plane.controller.js';
 import { NairaCloudControlPlaneClient } from './infrastructure/nairacloud-control-plane.client.js';
+import { DocsController } from './docs/docs.controller.js';
+import { MigrationsController } from './migrations/migrations.controller.js';
+import { MigrationsService } from './migrations/migrations.service.js';
 
 /**
  * Everything the web frontend needs under `/v1/*` — the product's API.
@@ -71,6 +74,8 @@ import { NairaCloudControlPlaneClient } from './infrastructure/nairacloud-contro
     InfrastructureResourcesController,
     InfrastructureInstancesController,
     InfrastructureControlPlaneController,
+    DocsController,
+    MigrationsController,
   ],
   providers: [
     AuthService,
@@ -88,6 +93,7 @@ import { NairaCloudControlPlaneClient } from './infrastructure/nairacloud-contro
     InfrastructureSshKeysService,
     InfrastructureResourcesService,
     NairaCloudControlPlaneClient,
+    MigrationsService,
   ],
   exports: [DatabaseService],
 })

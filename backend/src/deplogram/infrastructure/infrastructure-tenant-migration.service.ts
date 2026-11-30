@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureTenantMapping } from '../database/database.js';
@@ -12,7 +12,7 @@ import type { InfrastructureTenantMapping } from '../database/database.js';
  */
 @Injectable()
 export class InfrastructureTenantMigrationService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   async mapLegacyIdentity(input: {
     legacyUserId: string;

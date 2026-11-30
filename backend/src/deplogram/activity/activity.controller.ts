@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Query, Req } from '@nestjs/common';
+import { Controller, Get, HttpCode, Inject, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -29,7 +29,7 @@ const FILTER_TYPES: Record<string, ActivityType[]> = {
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/activity')
 export class ActivityController {
-  constructor(private readonly store: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly store: DatabaseService) {}
 
   @Get()
   @HttpCode(200)

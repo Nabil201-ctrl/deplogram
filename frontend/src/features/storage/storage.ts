@@ -7,9 +7,8 @@ import type { IconName } from "@/components/shared/icon"
 /**
  * Storage: one private drive per workspace, organised in folders. Files are private; sharing is
  * by links that expire — or a folder is made public (website images, downloads) and its files get
- * a permanent address. (Buckets may come later — they'd sit above these folders.) Endpoint
- * shapes are the frontend's proposal until the backend contract is agreed; src/mocks/handlers.ts
- * implements them meanwhile.
+ * a permanent address. (Buckets may come later — they'd sit above these folders.) The backend
+ * serves these endpoints under /v1.
  *
  *   GET  /v1/storage/list?path=assets/logos   → { path, items, public, publicFrom }
  *   GET  /v1/storage/search?q=logo            → { items }         across the whole drive
@@ -254,15 +253,12 @@ export function uniqueName(name: string, taken: ReadonlySet<string>) {
 
 // ── Uploading ───────────────────────────────────────────────────────────────────────
 
-const MOCKING = process.env.NEXT_PUBLIC_API_MOCKING === "enabled" || process.env.NEXT_PUBLIC_API_MOCKING === "partial"
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? ""
 
 /**
  * Upload one file: ask for an upload URL, then PUT the bytes there with progress. Rejects with an
- * ApiError (e.g. 413, not enough space) or an AbortError when cancelled.
- *
- * The mock API can't report real progress (MSW answers instantly), so with mocking on, progress
- * is simulated at a believable speed before the PUT. Against the real API this is pure XHR.
+ * ApiError (e.g. 413, not enough space) or an AbortError when cancelled. Progress is always real:
+ * it comes from the browser's XHR upload events.
  */
 export async function uploadFile(path: string, file: File, onProgress: (ratio: number) => void, signal: AbortSignal): Promise<StorageItem> {
   const { uploadUrl } = await apiFetch("/v1/storage/uploads", {
@@ -272,27 +268,12 @@ export async function uploadFile(path: string, file: File, onProgress: (ratio: n
     signal,
   })
 
-  if (MOCKING) {
-    const duration = Math.min(9000, 700 + file.size / 6_000) // ~6 MB/s
-    const started = performance.now()
-    await new Promise<void>((resolve, reject) => {
-      const tick = () => {
-        if (signal.aborted) return reject(new DOMException("Upload cancelled", "AbortError"))
-        const ratio = Math.min(1, (performance.now() - started) / duration)
-        onProgress(ratio * 0.97)
-        if (ratio >= 1) resolve()
-        else window.setTimeout(tick, 120)
-      }
-      tick()
-    })
-  }
-
   return new Promise<StorageItem>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open("PUT", uploadUrl.startsWith("http") ? uploadUrl : `${API_URL}${uploadUrl}`)
     xhr.withCredentials = true
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream")
-    if (!MOCKING) xhr.upload.onprogress = (event) => event.lengthComputable && onProgress(event.loaded / event.total)
+    xhr.upload.onprogress = (event) => event.lengthComputable && onProgress(event.loaded / event.total)
     xhr.onload = () => {
       let body: unknown = null
       try {

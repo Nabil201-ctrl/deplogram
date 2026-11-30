@@ -1,6 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
+import { raw } from 'express';
 import type { INestApplication } from '@nestjs/common';
 
 /**
@@ -11,6 +12,14 @@ import type { INestApplication } from '@nestjs/common';
 export function configureApp(app: INestApplication): void {
   app.use(cookieParser());
 
+  // Storage uploads PUT raw bytes (any content type) to a one-shot URL. Parse
+  // that request as a Buffer; POST /storage/uploads stays JSON.
+  const rawUpload = raw({ type: () => true, limit: '128mb' });
+  app.use('/v1/storage/uploads', (req: any, res: any, next: any) => {
+    if (req.method !== 'PUT') return next();
+    return rawUpload(req, res, next);
+  });
+
   // The web client sends `credentials: "include"`, so the browser requires an
   // exact origin (never `*`) plus `Access-Control-Allow-Credentials`. Without
   // CORS_ORIGIN we reflect the caller's origin; in production set it to a
@@ -18,6 +27,8 @@ export function configureApp(app: INestApplication): void {
   const allowedOrigins = [
     ...(process.env.CORS_ORIGIN ?? '').split(',').map((origin) => origin.trim()).filter(Boolean),
     'https://deplogram.app',
+    'https://www.deplogram.app',
+    'https://console.deplogram.app',
     'https://deplogram.onrender.com',
   ];
   app.enableCors({
@@ -58,52 +69,30 @@ export function configureApp(app: INestApplication): void {
       'Production',
     )
     .build();
-  const document = SwaggerModule.createDocument(app, config);
-  // Register the session-cookie security scheme referenced by
-  // `ApiCookieAuth('deplogram_session')` on every protected route.
-  (document.components ??= {} as any).securitySchemes = {
-    ...(document.components?.securitySchemes ?? {}),
-    de: {
-      type: 'apiKey',
-      in: 'cookie',
-      name: 'nairacloud_session',
-      description:
-        'Signed session cookie. Obtain it by signing in at POST /v1/auth/sign-in or signing up at POST /v1/auth/sign-up.',
-    },
-  };
-  app.use('/api/docs-json', (req: any, res: any) => {
-    res.setHeader('Content-Type', 'application/json');
-    res.send(document);
-  });
-  // Serve Swagger UI from CDN so it works in serverless environments.
-  app.use('/api/docs', (req: any, res: any) => {
-    res.setHeader('Content-Type', 'text/html');
-    res.send(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>NairaCloud API — Swagger UI</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.9.1/swagger-ui.css" />
-  <style>html { box-sizing: border-box; overflow-y: scroll; } *, *:before, *:after { box-sizing: inherit; } body { margin: 0; background: #fafafa; }</style>
-</head>
-<body>
-  <div id="swagger-ui"></div>
-  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.9.1/swagger-ui-bundle.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.9.1/swagger-ui-standalone-preset.js"></script>
-  <script>
-    window.onload = function() {
-      const ui = SwaggerUIBundle({
-        url: '/api/docs-json',
-        dom_id: '#swagger-ui',
-        domNode: document.getElementById('swagger-ui'),
-        deepLinking: true,
-        presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
-        layout: 'StandaloneLayout',
-      });
-      window.ui = ui;
+  try {
+    const document = SwaggerModule.createDocument(app, config);
+    // Register the session-cookie security scheme referenced by
+    // `ApiCookieAuth('deplogram_session')` on every protected route.
+    (document.components ??= {} as any).securitySchemes = {
+      ...(document.components?.securitySchemes ?? {}),
+      de: {
+        type: 'apiKey',
+        in: 'cookie',
+        name: 'nairacloud_session',
+        description:
+          'Signed session cookie. Obtain it by signing in at POST /v1/auth/sign-in or signing up at POST /v1/auth/sign-up.',
+      },
     };
-  </script>
-</body>
-</html>`);
-  });
+    SwaggerModule.setup('api/docs', app, document, {
+      swaggerOptions: {
+        url: '/api/docs-json',
+      },
+    });
+    app.use('/api/docs-json', (req: any, res: any) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.send(document);
+    });
+  } catch (error) {
+    console.error('Swagger setup failed:', error);
+  }
 }

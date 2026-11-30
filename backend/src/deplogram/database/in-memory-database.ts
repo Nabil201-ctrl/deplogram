@@ -1261,50 +1261,33 @@ export class InMemoryDatabase implements Database {
   }
 
   async githubAuthCallback(code: string, state: string): Promise<{ userId: string; account: string }> {
-    // Exchanges the OAuth code for a GitHub access token when a real client
-    // secret is configured; otherwise records a demo connection keyed by state.
+    // Exchange the OAuth code for a GitHub access token. There is no demo
+    // connection: if GitHub OAuth is not configured or the exchange fails we
+    // surface an error instead of inventing a repository.
     const clientId = process.env.GITHUB_CLIENT_ID;
     const clientSecret = process.env.GITHUB_CLIENT_SECRET;
-    let accessToken: string | null = null;
-    if (clientId && clientSecret) {
-      try {
-        const res = await fetch('https://github.com/login/oauth/access_token', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
-        });
-        const json = await res.json();
-        accessToken = json.access_token ?? null;
-      } catch {
-        accessToken = null;
-      }
+    if (!clientId || !clientSecret) {
+      throw new Error('GitHub OAuth is not configured: set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET');
     }
-    const userId = state || 'user_anonymous';
-    const account = accessToken ? await this.fetchGitHubAccount(accessToken) : 'demo';
+    if (!code) throw new Error('GitHub OAuth callback is missing the authorization code');
+    const res = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
+    });
+    const json: any = await res.json().catch(() => ({}));
+    const accessToken: string | null = json.access_token ?? null;
+    if (!accessToken) {
+      throw new Error(`GitHub authorization failed: ${json.error_description ?? json.error ?? 'no access token returned'}`);
+    }
+    const userId = state;
+    if (!userId) throw new Error('GitHub OAuth callback is missing the state (user id)');
+    const account = await this.fetchGitHubAccount(accessToken);
     this.gitConnections.set(userId, { connected: true, account, accessToken });
-
-    if (accessToken) {
-      await this.syncGitHubRepositories(userId, accessToken);
-    } else {
-      const repoId = `repo_${userId}`;
-      if (!this.repositories.has(repoId)) {
-        this.repositories.set(repoId, {
-          id: repoId,
-          fullName: `${account}/demo-repo`,
-          private: true,
-          defaultBranch: 'main',
-          updatedAt: isoNow(),
-          projectId: null,
-          userId,
-        });
-        this.branches.set(repoId, [
-          { name: 'main', commit: { sha: 'a1b2c3d', message: 'Initial commit' } },
-        ]);
-      }
-    }
+    await this.syncGitHubRepositories(userId, accessToken);
     return { userId, account };
   }
 

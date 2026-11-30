@@ -43,7 +43,14 @@ export class WebhookTesterService implements OnModuleInit {
       },
     );
 
-    this.server.listen(0, () => {
+    // Keep the optional test listener loopback-only. Binding to the wildcard
+    // address can fail in restricted containers and should never prevent the
+    // main API from starting.
+    this.server.on('error', (error: Error) => {
+      this.logger.warn(`Webhook tester disabled: ${error.message}`);
+      this.server = undefined;
+    });
+    this.server.listen(0, '127.0.0.1', () => {
       const port = this.server.address().port;
       this.logger.log(`Webhook tester listening on port ${port}`);
     });

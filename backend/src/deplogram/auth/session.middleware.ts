@@ -22,19 +22,20 @@ export interface AuthenticatedRequest extends Request {
  */
 @Injectable()
 export class SessionMiddleware implements NestMiddleware {
-  constructor(private readonly db: DatabaseService) {}
+  constructor() {}
 
   use(req: Request, res: Response, next: NextFunction): void {
+    const db = DatabaseService.instance;
     (req as AuthenticatedRequest).user = undefined;
     (req as AuthenticatedRequest).userId = undefined;
     const token = req.cookies?.[SESSION_COOKIE] ?? null;
-    if (!token) return next();
+    if (!token || !db) return next();
     Promise.resolve()
-      .then(() => this.db.getSession(token))
+      .then(() => db.getSession(token))
       .then((session) => {
         if (!session) return;
         (req as AuthenticatedRequest).userId = session.userId;
-        return this.db.getUser(session.userId);
+        return db.getUser(session.userId);
       })
       .then((user) => {
         if (user) {
@@ -50,7 +51,7 @@ export class SessionMiddleware implements NestMiddleware {
         // A malformed or revoked session simply means no authenticated user.
       })
       .finally(() => {
-        if (token) void this.db.touchSession(token);
+        if (db && token) void db.touchSession(token);
         next();
       });
   }
