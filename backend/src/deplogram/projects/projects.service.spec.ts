@@ -32,6 +32,7 @@ describe('ProjectsService workspace access', () => {
       getInfrastructureResource: vi.fn().mockResolvedValue({ id: 'infra_123', workspaceId: 'workspace_a', kind: 'instance', name: 'api-prod', status: 'running', provider: 'contabo', region: 'eu-central', legacyResourceId: 'inst_123', cpu: 4, memoryMb: 8192, diskGb: 80, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }),
       createProject: vi.fn().mockResolvedValue(project),
       createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
+      getDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
       deploymentsOfProject: vi.fn().mockResolvedValue([]),
     };
     const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn(async (deployment) => deployment) } as never);
@@ -83,6 +84,7 @@ describe('ProjectsService workspace access', () => {
       }),
       createProject: vi.fn().mockResolvedValue(project),
       createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
+      getDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
       deploymentsOfProject: vi.fn().mockResolvedValue([]),
     };
     const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn(async (deployment) => deployment) } as never);
