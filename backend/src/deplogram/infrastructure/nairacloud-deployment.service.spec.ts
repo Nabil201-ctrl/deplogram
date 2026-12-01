@@ -17,6 +17,7 @@ describe('NairaCloudDeploymentService release reconciliation', () => {
       engine: {
         finishDeployment,
         unmarkLive,
+        currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_1' }),
         getDeployment: vi.fn().mockResolvedValue({ ...deployment, live: false }),
       },
     };
@@ -30,7 +31,7 @@ describe('NairaCloudDeploymentService release reconciliation', () => {
     };
     const service = new NairaCloudDeploymentService(database as never, controlPlane as never);
 
-    await service.sync(deployment as never);
+    await service.sync(deployment as never, 'user_1');
 
     expect(finishDeployment).toHaveBeenCalledWith('deployment_old', 'RUNNING');
     expect(unmarkLive).toHaveBeenCalledWith('project_1', 'deployment_old');
@@ -49,6 +50,7 @@ describe('NairaCloudDeploymentService release reconciliation', () => {
       engine: {
         finishDeployment: vi.fn().mockResolvedValue(undefined),
         unmarkLive,
+        currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_1' }),
         markLive: vi.fn().mockResolvedValue(undefined),
         getDeployment: vi.fn().mockResolvedValue(deployment),
       },
