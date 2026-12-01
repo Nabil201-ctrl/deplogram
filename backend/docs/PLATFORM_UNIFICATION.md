@@ -20,9 +20,11 @@ The intended customer flow is:
 
 The repository already contains a copy of the NairaCloud control plane under `backend/nairacloud`, including its API, worker, WebSocket gateway, domain packages, provider adapters, and Go node agent.
 
-The Deplogram API currently has customer-facing infrastructure controllers and a `NairaCloudControlPlaneClient`. Deployment and instance operations still cross an HTTP partner-API boundary. The NairaCloud worker owns the durable release queue, artifact storage, health gate, and route activation.
+The Deplogram API owns customer sessions, workspace authorization, projects, deployments, customer-facing infrastructure resources, and usage views. Its `NairaCloudControlPlaneClient` now calls a private workspace-scoped internal API signed with a replay-protected HMAC service identity. Release submission/status/rollback, compute plan discovery, instance provisioning/status/lifecycle/deletion, and usage reconciliation use this boundary; Deplogram no longer sends a partner bearer token.
 
-This is a transitional integration, not yet a native in-process module integration. The two backend applications also have materially different dependency stacks (Deplogram uses NestJS 12 and the MongoDB driver; the embedded NairaCloud service uses NestJS 11 and Mongoose). Blindly importing the NairaCloud Nest modules into Deplogram's Nest application would create dependency and lifecycle conflicts.
+The NairaCloud internal API resolves a deterministic service principal and organization per Deplogram workspace, verifies organization ownership, and checks instance ownership for release operations. The infrastructure worker still owns the durable release queue, immutable artifact storage, build execution, health gate, and route activation.
+
+This remains a transitional service boundary, not yet a native in-process module integration. The two backend applications have materially different dependency stacks (Deplogram uses NestJS 12 and the MongoDB driver; the embedded NairaCloud service uses NestJS 11 and Mongoose). Blindly importing the NairaCloud Nest modules into Deplogram's Nest application would create dependency and lifecycle conflicts.
 
 ## Required consolidation sequence
 
@@ -34,7 +36,7 @@ Keep the existing NairaCloud domain packages, provider adapters, worker, and Go 
 
 Deplogram's authenticated session and workspace membership must be the only customer identity boundary. Every project, deployment, instance, volume, domain, secret, and usage record must resolve to the same workspace ID.
 
-The partner bearer token and `x-nairacloud-workspace-id` header are transitional service-to-service credentials, not a customer authorization mechanism. The final internal command path must receive a verified workspace context from Deplogram and re-check project/resource ownership before performing privileged operations.
+The Deplogram-to-NairaCloud boundary uses a private HMAC service identity with short-lived timestamps, unique nonces, exact request-path/body signing, constant-time signature verification, and Redis-backed replay prevention. The customer session is never forwarded. NairaCloud derives the service principal and organization from the authenticated workspace context and re-checks resource ownership before privileged release operations.
 
 ### 3. Extract infrastructure capabilities behind application ports
 
@@ -50,7 +52,7 @@ Keep the Go node agent as a separate host-side daemon. It is not part of the cus
 
 ### 4. Replace partner HTTP calls with native internal dispatch
 
-Once the infrastructure domain packages are dependency-compatible, Deplogram's deployment and infrastructure services should call application ports directly and enqueue jobs on the shared durable queue. Remove `NAIRACLOUD_API_URL` and `NAIRACLOUD_PARTNER_TOKEN` from the customer deployment path only after the direct path has passed integration tests.
+The current HMAC internal API is an interim boundary, not the final target. Once the infrastructure domain packages are dependency-compatible, Deplogram's deployment and infrastructure services should call application ports directly and enqueue jobs on the shared durable queue. The Deplogram partner bearer-token dependency has already been removed; `NAIRACLOUD_API_URL` remains as the private internal service origin until the native dispatch path is ready.
 
 Do not make an HTTP request back into Deplogram or expose internal worker operations as public customer endpoints.
 
@@ -81,6 +83,6 @@ Run one customer API and one customer dashboard. Run the infrastructure worker a
 
 ## Current change
 
-The deployment service now requires the real NairaCloud release service and no longer falls back to the in-memory simulated build path for redeploy and rollback. This is an intentional fail-closed step: it prevents the UI from presenting a fake deployment as if it had reached production.
+The deployment service now requires the real NairaCloud release service and no longer falls back to the in-memory simulated build path. The Deplogram adapter uses the private HMAC API for release and compute lifecycle operations. The usage endpoint also reconciles workspace compute telemetry and maps provider instance identifiers back to Deplogram resource IDs before returning customer data.
 
-The remaining work is the native infrastructure module extraction and replacement of the transitional partner API boundary. Those changes require dependency and persistence integration tests; they must not be represented as complete merely because both codebases live in one Git repository.
+The remaining work is the native infrastructure module/worker contract extraction, shared persistence boundary, charge reconciliation in Deplogram's billing ledger, static/container runtime adapters, and end-to-end deployment/rollback validation. The API and worker are still separate processes; this must not be represented as a completed single-backend merge merely because both codebases live in one Git repository.
