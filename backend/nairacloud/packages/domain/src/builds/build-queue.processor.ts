@@ -177,6 +177,7 @@ export class BuildQueueProcessor extends WorkerHost {
     let edgeAdapter: any = null;
     let edgeRef: any = null;
     let activationAttempted = false;
+    let activeStep: 'build' | 'runtime' | 'deploy' = 'deploy';
     let candidatePort = Number(release.candidatePort) || this.candidatePort(releaseKey);
     const releaseDir = `/opt/nairacloud/deplogram/releases/${releaseKey}`;
     const archivePath = `/tmp/deplogram-${releaseKey}.tar.gz`;
@@ -275,6 +276,7 @@ export class BuildQueueProcessor extends WorkerHost {
           if (recovered) Object.assign(release, recovered);
         }
         const hasBuiltArtifact = Boolean(release.artifactFileId && release.artifactSha256);
+        activeStep = 'build';
         await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'running', message: hasBuiltArtifact ? 'Restoring previously built immutable artifact' : 'Preparing source artifact for build' });
         const artifact = hasBuiltArtifact
           ? await this.releases.getArtifact(release)
@@ -311,6 +313,9 @@ export class BuildQueueProcessor extends WorkerHost {
           `tar --no-same-owner --no-same-permissions ${release.stripTopLevel ? '--strip-components=1' : ''} -xzf ${this.shellQuote(archivePath)} -C ${this.shellQuote(releaseDir)} && rm -f ${this.shellQuote(archivePath)}`,
           120_000,
         );
+        if (hasBuiltArtifact) {
+          await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'succeeded', message: 'Restored immutable build artifact without rebuilding' });
+        }
 
         if (!hasBuiltArtifact && release.buildCommand) {
           await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'running', message: 'Running configured application build command' });
@@ -343,6 +348,7 @@ export class BuildQueueProcessor extends WorkerHost {
         }
       }
 
+      activeStep = 'runtime';
       await this.releases.recordEvent(releaseKey, partnerId, { step: 'runtime', state: 'running', message: 'Starting candidate application process' });
       const runDirectory = release.rootDirectory
         ? `${releaseDir}/${release.rootDirectory}`
@@ -406,6 +412,7 @@ export class BuildQueueProcessor extends WorkerHost {
           hosts: hostsForRoute(route, instance.hostname, node.ip, node.ipv6),
         }));
 
+      activeStep = 'deploy';
       await this.releases.recordEvent(releaseKey, partnerId, { step: 'deploy', state: 'running', message: 'Switching production traffic to the healthy candidate' });
       activationAttempted = true;
       await edgeAdapter.setInstanceRoutes(edgeRef, edgePayload(nextRoutes));
@@ -496,7 +503,7 @@ export class BuildQueueProcessor extends WorkerHost {
         await ssh.exec(`if [ -f ${this.shellQuote(pidPath)} ]; then kill "$(cat ${this.shellQuote(pidPath)})" 2>/dev/null || true; fi`, 10_000, { enableGroqObserver: false }).catch(() => undefined);
       }
       const message = error instanceof Error ? error.message : String(error);
-      await this.releases.recordEvent(releaseKey, partnerId, { step: 'deploy', state: isFinalAttempt ? 'failed' : 'running', message: recoveryFailed ? 'Activation failed and automatic route recovery needs operator attention' : isFinalAttempt ? 'Deployment failed; the previous production release was preserved' : 'Deployment attempt failed; retry scheduled' }).catch(() => undefined);
+      await this.releases.recordEvent(releaseKey, partnerId, { step: activeStep, state: isFinalAttempt ? 'failed' : 'running', message: recoveryFailed ? 'Activation failed and automatic route recovery needs operator attention' : isFinalAttempt ? 'Deployment failed; the previous production release was preserved' : 'Deployment attempt failed; retry scheduled' }).catch(() => undefined);
       await this.releases.update(releaseKey, partnerId, {
         status: recoveryFailed && isFinalAttempt
           ? 'RECOVERY_REQUIRED'
