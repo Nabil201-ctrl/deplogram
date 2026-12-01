@@ -184,6 +184,7 @@ export class NairaCloudControlPlaneClient {
     instanceId: string;
     artifactSha256: string | null;
     status: string;
+    isActive: boolean;
     error: string | null;
   }> {
     const response = await this.request<unknown>(
