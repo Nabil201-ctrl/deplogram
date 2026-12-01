@@ -54,8 +54,8 @@ export class DeploymentService {
     page: number;
     pageSize: number;
   }): Promise<{ items: Deployment[]; total: number; page: number; pageSize: number }> {
-    const workspace = await this.db.currentWorkspace(userId);
-    const deployments = await this.db.allDeployments(workspace.id);
+    const workspace = await this.db.engine.currentWorkspace(userId);
+    const deployments = await this.db.engine.allDeployments(workspace.id);
     const statusGroups = params.status ?? [];
     const sorted = deployments.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
@@ -90,12 +90,12 @@ export class DeploymentService {
   // ── detail ───────────────────────────────────────────────────────────────────
 
   async getDeployment(id: string, userId: string): Promise<Deployment> {
-    const deployment = await this.db.getDeployment(id);
+    const deployment = await this.db.engine.getDeployment(id);
     if (!deployment) throw new NotFoundException('That deployment does not exist.');
 
     const [project, workspace] = await Promise.all([
-      this.db.getProject(deployment.projectId),
-      this.db.currentWorkspace(userId),
+      this.db.engine.getProject(deployment.projectId),
+      this.db.engine.currentWorkspace(userId),
     ]);
     if (!project || !project.workspaceId || project.workspaceId !== workspace.id) {
       // Do not disclose whether a deployment owned by another workspace exists.
@@ -108,7 +108,7 @@ export class DeploymentService {
 
   async getLogs(id: string, after: number, userId: string): Promise<DeploymentLogs> {
     const deployment = await this.getDeployment(id, userId);
-    const { lines } = await this.db.getBuildLog(id, after);
+    const { lines } = await this.db.engine.getBuildLog(id, after);
     return {
       lines,
       steps: this.buildsFor(id),
@@ -121,7 +121,7 @@ export class DeploymentService {
   /** Builds the same commit again — used by "Redeploy" on a finished deployment. */
   async redeploy(id: string, userId: string): Promise<Deployment> {
     const deployment = await this.getDeployment(id, userId);
-    const fresh = await this.db.createDeployment(deployment.projectId, {
+    const fresh = await this.db.engine.createDeployment(deployment.projectId, {
       trigger: 'redeploy',
       commitSha: deployment.commit.sha,
       commitMessage: deployment.commit.message,
@@ -149,12 +149,12 @@ export class DeploymentService {
       throw new ConflictException('This deployment has no immutable NairaCloud artifact to restore.');
     }
 
-    const currentLive = (await this.db.deploymentsOfProject(target.projectId)).find(
+    const currentLive = (await this.db.engine.deploymentsOfProject(target.projectId)).find(
       (deployment) => deployment.live,
     );
     const previousLiveId = currentLive?.id ?? null;
 
-    const rollbackDeployment = await this.db.createDeployment(target.projectId, {
+    const rollbackDeployment = await this.db.engine.createDeployment(target.projectId, {
       trigger: 'rollback',
       commitSha: target.commit.sha,
       commitMessage: target.commit.message,
