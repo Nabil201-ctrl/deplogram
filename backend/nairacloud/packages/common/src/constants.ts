@@ -27,6 +27,7 @@ export const REDIS_KEYS = {
   adminOverview: 'cache:admin:overview',
   csrf: (userId: string) => `csrf:${userId}`,
   instanceUsageAlert: (userId: string) => `usage:alert:${userId}`,
+  port: (hostPort: string) => `port:${hostPort}`,
 } as const;
 
 export const QUEUES = {
@@ -69,6 +70,7 @@ export const JOBS = {
   SLA_BREACH_ALERT: 'sla-breach-alert',
   AUTO_ASSIGN_TICKET: 'auto-assign-ticket',
   BUILD_RUN: 'build-run',
+  DEPLOY_RELEASE: 'deplogram-release-deploy',
   PAYMENT_RECONCILE: 'payment-reconcile',
   VERIFY_PAYMENT: 'verify-payment',
   CLUSTER_PROVISION: 'cluster-provision',
