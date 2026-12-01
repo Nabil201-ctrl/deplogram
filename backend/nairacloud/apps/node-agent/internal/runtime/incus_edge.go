@@ -62,6 +62,8 @@ func (r *IncusRuntime) saveEdge(records map[string]edgeRecord) error {
 // SetRoutes persists the new route set and only acknowledges success after
 // the host edge has validated and reloaded its Caddy configuration.
 func (r *IncusRuntime) SetRoutes(instanceID string, routes []EdgeRoute) error {
+	r.edgeMu.Lock()
+	defer r.edgeMu.Unlock()
 	instanceID = normalizeInstanceID(instanceID)
 	if _, err := os.Stat(filepath.Join(r.metaFile, instanceID+".json")); err != nil {
 		return fmt.Errorf("incus instance %s is not registered on this node", instanceID)
@@ -127,6 +129,8 @@ func (r *IncusRuntime) SetDomains(instanceID string, domains []string, originPor
 }
 
 func (r *IncusRuntime) dropInstanceDomains(instanceID string) {
+	r.edgeMu.Lock()
+	defer r.edgeMu.Unlock()
 	all := r.loadEdge()
 	delete(all, normalizeInstanceID(instanceID))
 	if err := r.saveEdge(all); err != nil {
