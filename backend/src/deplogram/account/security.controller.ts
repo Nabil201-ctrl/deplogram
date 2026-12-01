@@ -115,7 +115,7 @@ export class SecurityController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   async newRecoveryCodes(@Req() req: Request): Promise<RecoveryCodesDto> {
     const viewer = this.viewer(req);
-    return this.db.newRecoveryCodes(viewer.id);
+    return { recoveryCodes: await this.db.newRecoveryCodes(viewer.id) };
   }
 
   @Get('sessions')
