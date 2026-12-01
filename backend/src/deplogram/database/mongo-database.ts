@@ -1683,8 +1683,8 @@ export class MongoDatabase implements Database {
     const { owner, repo: repoName } = this.parseGitHubRepo(repoDoc.fullName);
     const branchName = branch || repoDoc.defaultBranch || 'main';
     const files = (await this.fetchGitHubTree(accessToken, owner, repoName, branchName)) ?? [];
-    const root = rootDirectory.replace(/^\\/+|\\/+$/g, '');
-    if (root.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\\\'))) {
+    const root = rootDirectory.replace(/^\/+|\/+$/g, '');
+    if (root.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\'))) {
       throw new BadRequestException('Invalid project root directory.');
     }
     const prefix = root ? `${root}/` : '';
@@ -1755,8 +1755,8 @@ export class MongoDatabase implements Database {
     const accessToken = connDoc.accessToken;
     if (!accessToken) throw new NotFoundException('GitHub access token not found.');
 
-    const safePath = path.replace(/^\\/+|\\/+$/g, '');
-    if (safePath.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\\\'))) {
+    const safePath = path.replace(/^\/+|\/+$/g, '');
+    if (root.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\'))) {
       throw new BadRequestException('Invalid repository directory path.');
     }
     const encodedPath = safePath.split('/').filter(Boolean).map(encodeURIComponent).join('/');
