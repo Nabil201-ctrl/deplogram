@@ -39,6 +39,7 @@ import { InfrastructureInstancesController } from './infrastructure/infrastructu
 import { InfrastructureControlPlaneController } from './infrastructure/infrastructure-control-plane.controller.js';
 import { NairaCloudControlPlaneClient } from './infrastructure/nairacloud-control-plane.client.js';
 import { NairaCloudDeploymentService } from './infrastructure/nairacloud-deployment.service.js';
+import { INFRASTRUCTURE_EXECUTION_PORT } from './infrastructure/infrastructure-execution.port.js';
 import { FreeTierAllocationService } from './infrastructure/free-tier-allocation.service.js';
 import { DocsController } from './docs/docs.controller.js';
 import { MigrationsController } from './migrations/migrations.controller.js';
@@ -95,6 +96,7 @@ import { MigrationsService } from './migrations/migrations.service.js';
     InfrastructureSshKeysService,
     InfrastructureResourcesService,
     NairaCloudControlPlaneClient,
+    { provide: INFRASTRUCTURE_EXECUTION_PORT, useExisting: NairaCloudControlPlaneClient },
     NairaCloudDeploymentService,
     FreeTierAllocationService,
     MigrationsService,
