@@ -1,4 +1,4 @@
-import { Inject, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import { FreeTierAllocationService, freeTierEnabled } from '../infrastructure/free-tier-allocation.service.js';
