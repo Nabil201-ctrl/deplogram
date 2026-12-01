@@ -9,6 +9,32 @@ afterEach(() => {
 });
 
 describe('NairaCloudControlPlaneClient partner authentication', () => {
+
+  it('does not default to the public NairaCloud customer API', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', '');
+    vi.stubEnv('NAIRACLOUD_CONTROL_PLANE_URL', '');
+    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    expect(client.isConfigured()).toBe(false);
+    await expect(client.request('GET', '/v1/plans')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects plaintext HTTP control-plane URLs outside loopback', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'http://api.nairacloud.xyz');
+    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    expect(client.isConfigured()).toBe(false);
+    await expect(client.request('GET', '/v1/plans')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('uses the NairaCloud partner bearer token against the versioned API', async () => {
     vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
     vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
