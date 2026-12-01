@@ -20,6 +20,7 @@ describe('InfrastructureSshKeysService', () => {
 
   beforeEach(async () => {
     db = new DatabaseService();
+    await db.connect();
     service = new InfrastructureSshKeysService(db);
     const first = await db.signUp({ name: 'First Owner', email: 'ssh-first@example.test', password: 'test-password-123' });
     const second = await db.signUp({ name: 'Second Owner', email: 'ssh-second@example.test', password: 'test-password-123' });
