@@ -17,7 +17,7 @@ export class DeploymentTargetsController {
   @ApiOperation({
     summary: 'List deployment providers and their current integration readiness',
     description:
-      'Read-only provider discovery. A reachable NairaCloud health endpoint does not enable provisioning or deployment.',
+      'Reports capabilities backed by the authenticated NairaCloud partner API. Deployment to existing instances is enabled when credentials are valid; provisioning remains disabled.',
   })
   @ApiResponse({ status: 200, description: 'Provider readiness', type: Object })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
