@@ -11,12 +11,18 @@ import {
 } from '@nestjs/swagger';
 import { UsageDto } from './dto.js';
 import { requireUser } from '../auth/require-auth.js';
+import { DatabaseService } from '../database/database.service.js';
+import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 
 @ApiTags('usage')
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/usage')
 export class UsageController {
-  constructor(@Inject(UsageService) private readonly usage: UsageService) {}
+  constructor(
+    @Inject(UsageService) private readonly usage: UsageService,
+    private readonly db: DatabaseService,
+    private readonly controlPlane: NairaCloudControlPlaneClient,
+  ) {}
 
   @Get()
   @HttpCode(200)
@@ -26,5 +32,15 @@ export class UsageController {
   async current(@Req() req: Request): Promise<Usage> {
     const userId = requireUser(req).id;
     return this.usage.current(userId);
+  }
+
+  @Get('infrastructure')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Reconcile compute usage and wholesale infrastructure charges for the current workspace' })
+  @ApiResponse({ status: 200, description: 'Workspace-scoped infrastructure usage snapshot' })
+  async infrastructure(@Req() req: Request) {
+    const userId = requireUser(req).id;
+    const workspace = await this.db.currentWorkspace(userId);
+    return this.controlPlane.reconcileWorkspaceUsage(workspace.id);
   }
 }
