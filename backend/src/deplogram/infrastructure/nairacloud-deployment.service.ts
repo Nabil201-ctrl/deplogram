@@ -134,9 +134,14 @@ export class NairaCloudDeploymentService {
     try {
       const release = await this.controlPlane.getRelease(deployment.providerReleaseId);
       const db = this.database.engine;
-      if (release.status === 'ACTIVE') {
+      if (release.status === 'ACTIVE' && release.isActive) {
         await db.finishDeployment(deployment.id, 'RUNNING');
         if (!deployment.live) await db.markLive(deployment.projectId, deployment.id);
+      } else if (release.status === 'ACTIVE' || release.status === 'SUPERSEDED') {
+        // This artifact was activated in the past but is no longer the
+        // instance's current production pointer. Keep its deployment history
+        // successful without marking it live again.
+        await db.finishDeployment(deployment.id, 'RUNNING');
       } else if (release.status === 'FAILED' || release.status === 'RECOVERY_REQUIRED') {
         await db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
         this.logger.error(
