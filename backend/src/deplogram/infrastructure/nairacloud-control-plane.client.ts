@@ -160,7 +160,7 @@ export class NairaCloudControlPlaneClient {
     startCommand: string;
     port: number;
     healthPath?: string;
-  }): Promise<{ id: string; deploymentId: string; status: string; artifactSha256?: string | null }> {
+  }): Promise<{ id: string; deploymentId: string; status: string; url?: string | null; artifactSha256?: string | null }> {
     const response = await this.request<unknown>('POST', '/v1/partner/releases', input, undefined, 60_000);
     return this.unwrap(response);
   }
@@ -183,6 +183,7 @@ export class NairaCloudControlPlaneClient {
     id: string;
     deploymentId: string;
     instanceId: string;
+    url?: string | null;
     artifactSha256: string | null;
     status: string;
     isActive: boolean;
