@@ -19,8 +19,8 @@ export class DatabaseService implements OnModuleInit {
     this.db = new MongoDatabase();
   }
 
-  async getDirectoryContents(userId: string, repositoryId: string, path: string): Promise<{ name: string; type: 'file' | 'directory'; path: string; size: number }[]> {
-    return this.db.getDirectoryContents(userId, repositoryId, path);
+  async getDirectoryContents(userId: string, repositoryId: string, path: string, branch?: string): Promise<{ name: string; type: 'file' | 'directory'; path: string; size: number }[]> {
+    return this.db.getDirectoryContents(userId, repositoryId, path, branch);
   }
 
   async onModuleInit(): Promise<void> {
