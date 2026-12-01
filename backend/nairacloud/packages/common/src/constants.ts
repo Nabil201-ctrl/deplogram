@@ -72,6 +72,7 @@ export const JOBS = {
   BUILD_RUN: 'build-run',
   DEPLOY_RELEASE: 'deplogram-release-deploy',
   RECOVER_PENDING_RELEASES: 'recover-pending-deplogram-releases',
+  RECONCILE_RUNNING_RELEASES: 'reconcile-running-deplogram-releases',
   PAYMENT_RECONCILE: 'payment-reconcile',
   VERIFY_PAYMENT: 'verify-payment',
   CLUSTER_PROVISION: 'cluster-provision',
