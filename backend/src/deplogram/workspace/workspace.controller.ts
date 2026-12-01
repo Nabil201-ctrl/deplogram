@@ -21,6 +21,14 @@ export class WorkspaceController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   async current(@Req() req: Request): Promise<Workspace> {
     const user = requireUser(req);
-    return this.db.currentWorkspace(user.id);
+    const workspace = await this.db.currentWorkspace(user.id);
+    // Legacy persisted workspace rows may predate the workspace plan/kind
+    // fields. Preserve explicit values but provide safe defaults for existing
+    // personal workspaces so the API matches WorkspaceDto and the frontend.
+    return {
+      ...workspace,
+      kind: workspace.kind ?? 'personal',
+      plan: workspace.plan ?? 'free',
+    };
   }
 }
