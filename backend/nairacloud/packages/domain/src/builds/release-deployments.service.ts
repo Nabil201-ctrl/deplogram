@@ -269,6 +269,11 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       port: source.port,
       healthPath: source.healthPath,
       status: 'PENDING',
+      eventSequence: 2,
+      events: [
+        { sequence: 1, step: 'clone', state: 'skipped', message: 'Rollback uses a previously stored immutable artifact', at: new Date() },
+        { sequence: 2, step: 'install', state: 'skipped', message: 'Rollback restores the built artifact without reinstalling dependencies', at: new Date() },
+      ],
       previousRoutes: null,
       previousReleaseId: null,
       previousReleasePort: null,
