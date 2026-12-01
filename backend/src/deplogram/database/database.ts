@@ -407,6 +407,8 @@ export abstract class Database {
 
   abstract getConnection(userId: string): Promise<GitConnection>;
   abstract getRepositories(userId: string, q?: string): Promise<GitRepository[]>;
+  /** Download an authenticated GitHub source archive for an exact commit SHA. */
+  abstract getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer>;
   abstract getBranches(repositoryId: string): Promise<GitBranch[]>;
   abstract detect(repositoryId: string, branch: string): Promise<GitDetection>;
   abstract connectGit(userId: string): Promise<GitConnectionResult>;
