@@ -31,7 +31,7 @@ function normalizeInstanceStatus(status: string | undefined): InfrastructureReso
 }
 
 /**
- * Coordinates Deplogram releases with NairaCloud's partner deployment worker.
+ * Coordinates Deplogram releases with its private NairaCloud infrastructure worker.
  * NairaCloud owns the durable build job, immutable artifact, health gate and
  * production route activation. Deplogram only marks a deployment live after
  * NairaCloud reports that activation completed.
@@ -111,7 +111,7 @@ export class NairaCloudDeploymentService {
       env,
       startCommand: config.startCommand,
       port: config.port,
-    }, workspaceId);
+    }, workspace.id);
 
     if (!response?.id) {
       throw new Error('NairaCloud accepted the request without returning a release identifier.');
