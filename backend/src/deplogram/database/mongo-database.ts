@@ -1702,15 +1702,31 @@ export class MongoDatabase implements Database {
     if (!response.ok) {
       throw new BadRequestException(`GitHub could not provide the selected source revision (HTTP ${response.status}).`);
     }
+    const maximumBytes = 25 * 1024 * 1024;
     const declaredLength = Number(response.headers.get('content-length') ?? 0);
-    if (declaredLength > 25 * 1024 * 1024) {
+    if (declaredLength > maximumBytes) {
       throw new BadRequestException('Repository source archive exceeds the 25 MiB deployment limit.');
     }
-    const archive = Buffer.from(await response.arrayBuffer());
-    if (!archive.length || archive.length > 25 * 1024 * 1024) {
-      throw new BadRequestException('Repository source archive is empty or exceeds the 25 MiB deployment limit.');
+    if (!response.body) throw new BadRequestException('GitHub returned an empty source archive.');
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maximumBytes) {
+          await reader.cancel();
+          throw new BadRequestException('Repository source archive exceeds the 25 MiB deployment limit.');
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
     }
-    return archive;
+    if (!totalBytes) throw new BadRequestException('GitHub returned an empty source archive.');
+    return Buffer.concat(chunks, totalBytes);
   }
 
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
