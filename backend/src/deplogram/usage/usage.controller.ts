@@ -41,6 +41,22 @@ export class UsageController {
   async infrastructure(@Req() req: Request) {
     const userId = requireUser(req).id;
     const workspace = await this.db.currentWorkspace(userId);
-    return this.controlPlane.reconcileWorkspaceUsage(workspace.id);
+    const snapshot = await this.controlPlane.reconcileWorkspaceUsage(workspace.id);
+    // Keep provider wholesale rates and billing-principal identifiers private.
+    // The customer usage surface receives resource telemetry only.
+    return {
+      period: snapshot.period,
+      totals: {
+        instances: snapshot.totals.instances,
+        running: snapshot.totals.running,
+        samples: snapshot.totals.samples,
+      },
+      items: snapshot.items.map((item) => ({
+        instanceId: item.instanceId,
+        status: item.status,
+        plan: item.plan,
+        usage: item.usage,
+      })),
+    };
   }
 }
