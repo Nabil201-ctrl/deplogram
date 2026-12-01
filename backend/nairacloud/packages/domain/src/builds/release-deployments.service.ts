@@ -142,20 +142,22 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       if (existing.sourceArtifactSha256 !== actualSha) {
         throw new ConflictException('A deployment ID is immutable and already has a different artifact');
       }
-      if (existing.status === 'RECOVERY_REQUIRED') {
+      if (['ACTIVE', 'SUPERSEDED', 'RECOVERY_REQUIRED'].includes(existing.status)) {
         return this.publicRelease(existing);
       }
-      if (['RUNNING', 'ACTIVE'].includes(existing.status)) {
-        return this.publicRelease(existing);
-      }
-      if (existing.status !== 'PENDING') {
+      if (existing.status === 'FAILED') {
         await releases.updateOne(
-          { _id: existing._id, partnerId },
+          { _id: existing._id, partnerId, status: 'FAILED' },
           { $set: { status: 'PENDING', error: null, updatedAt: new Date() } },
         );
       }
-      await this.enqueueRelease(String(existing._id), partnerId);
-      return this.publicRelease({ ...existing, status: 'PENDING' });
+      if (['PENDING', 'RUNNING', 'FAILED'].includes(existing.status)) {
+        await this.enqueueRelease(String(existing._id), partnerId);
+      }
+      return this.publicRelease({
+        ...existing,
+        status: existing.status === 'RUNNING' ? 'RUNNING' : 'PENDING',
+      });
     }
 
     const sourceArtifactFileId = await this.storeSourceArtifact(
@@ -214,17 +216,22 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       if (existing.artifactSha256 !== source.artifactSha256) {
         throw new ConflictException('Deployment ID already belongs to a different immutable artifact');
       }
-      if (existing.status === 'RECOVERY_REQUIRED') return this.publicRelease(existing);
+      if (['ACTIVE', 'SUPERSEDED', 'RECOVERY_REQUIRED'].includes(existing.status)) {
+        return this.publicRelease(existing);
+      }
       if (existing.status === 'FAILED') {
         await this.db().collection('deplogramReleases').updateOne(
-          { _id: existing._id, partnerId },
+          { _id: existing._id, partnerId, status: 'FAILED' },
           { $set: { status: 'PENDING', error: null, updatedAt: new Date() } },
         );
-        await this.enqueueRelease(String(existing._id), partnerId);
-        return this.publicRelease({ ...existing, status: 'PENDING' });
       }
-      if (existing.status === 'PENDING') await this.enqueueRelease(String(existing._id), partnerId);
-      return this.publicRelease(existing);
+      if (['PENDING', 'RUNNING', 'FAILED'].includes(existing.status)) {
+        await this.enqueueRelease(String(existing._id), partnerId);
+      }
+      return this.publicRelease({
+        ...existing,
+        status: existing.status === 'RUNNING' ? 'RUNNING' : 'PENDING',
+      });
     }
     const doc = {
       partnerId,
@@ -259,34 +266,6 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       .select({ hostname: 1 })
       .lean() as any;
     return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
-  }
-
-  /**
-   * Idempotent queue dispatch. If the API wrote the release document but Redis
-   * was unavailable, a client retry must enqueue the orphaned PENDING release.
-   * A stable BullMQ job ID prevents concurrent retries from creating duplicates.
-   */
-  private async enqueue(releaseId: string, partnerId: string): Promise<void> {
-    const jobId = `deplogram-release-${releaseId}`;
-    const existing = await this.builds.getJob(jobId);
-    if (existing) {
-      const state = await existing.getState();
-      if (['waiting', 'active', 'delayed', 'waiting-children', 'prioritized'].includes(state)) {
-        return;
-      }
-      await existing.remove();
-    }
-    await this.builds.add(
-      JOBS.DEPLOY_RELEASE,
-      { releaseId, partnerId },
-      {
-        jobId,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: true,
-        removeOnFail: false,
-      },
-    );
   }
 
   async get(releaseId: string, partnerId: string) {
