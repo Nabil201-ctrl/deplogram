@@ -195,13 +195,6 @@ export class GitController {
     if (!repositories.some((repository) => repository.id === repositoryId)) {
       throw new NotFoundException('That repository is not available to this account.');
     }
-    const coll = this.store.getCollection('repositories');
-    const repoDoc = await coll.findOne({ id: repositoryId, userId });
-    if (!repoDoc) throw new NotFoundException('Repository not found.');
-    await coll.updateOne(
-      { id: repositoryId },
-      { $set: { rootDirectory: body.directoryPath } },
-    );
-    return { success: true, directoryPath: body.directoryPath };
+    return this.store.setRepositoryRootDirectory(userId, repositoryId, body.directoryPath);
   }
 }
