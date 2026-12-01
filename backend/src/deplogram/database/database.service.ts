@@ -198,6 +198,55 @@ export class DatabaseService implements OnModuleInit {
 
   // ── infrastructure (instances) ────────────────────────────────────
 
+  createInfrastructureSshKey(input: Omit<import('./database.js').InfrastructureSshKey, 'id' | 'createdAt'>): Promise<import('./database.js').InfrastructureSshKey> {
+    return this.db.createInfrastructureSshKey(input);
+  }
+  listInfrastructureSshKeys(workspaceId: string): Promise<import('./database.js').InfrastructureSshKey[]> {
+    return this.db.listInfrastructureSshKeys(workspaceId);
+  }
+  deleteInfrastructureSshKey(workspaceId: string, id: string): Promise<boolean> {
+    return this.db.deleteInfrastructureSshKey(workspaceId, id);
+  }
+  createInfrastructureResource(input: Omit<import('./database.js').InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<import('./database.js').InfrastructureResource> {
+    return this.db.createInfrastructureResource(input);
+  }
+  listInfrastructureResources(workspaceId: string, kind?: import('./database.js').InfrastructureResourceKind): Promise<import('./database.js').InfrastructureResource[]> {
+    return this.db.listInfrastructureResources(workspaceId, kind);
+  }
+  deleteInfrastructureResource(workspaceId: string, id: string): Promise<boolean> {
+    return this.db.deleteInfrastructureResource(workspaceId, id);
+  }
+  updateInfrastructureResourceStatus(workspaceId: string, id: string, status: import('./database.js').InfrastructureResourceStatus): Promise<import('./database.js').InfrastructureResource | undefined> {
+    return this.db.updateInfrastructureResourceStatus(workspaceId, id, status);
+  }
+  createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
+    return this.db.createInfrastructureTenantMapping(mapping);
+  }
+  getInfrastructureTenantMapping(legacyUserId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    return this.db.getInfrastructureTenantMapping(legacyUserId);
+  }
+  getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
+    return this.db.getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId);
+  }
+  createInfrastructureOrganizationMapping(mapping: import('./database.js').InfrastructureOrganizationMapping): Promise<void> {
+    return this.db.createInfrastructureOrganizationMapping(mapping);
+  }
+  getInfrastructureOrganizationMapping(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    return this.db.getInfrastructureOrganizationMapping(legacyOrganizationId);
+  }
+  getInfrastructureOrganizationMappingByWorkspaceId(workspaceId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
+    return this.db.getInfrastructureOrganizationMappingByWorkspaceId(workspaceId);
+  }
+  saveNairaCloudConnection(connection: import('./database.js').EncryptedProviderConnection): Promise<void> {
+    return this.db.saveNairaCloudConnection(connection);
+  }
+  getNairaCloudConnection(userId: string): Promise<import('./database.js').EncryptedProviderConnection | undefined> {
+    return this.db.getNairaCloudConnection(userId);
+  }
+  deleteNairaCloudConnection(userId: string): Promise<void> {
+    return this.db.deleteNairaCloudConnection(userId);
+  }
+
   getInfrastructureResource(workspaceId: string, id: string): Promise<import('../types.js').InfrastructureResource | undefined> {
     return this.db.getInfrastructureResource(workspaceId, id);
   }
