@@ -186,6 +186,32 @@ export class NairaCloudControlPlaneClient {
     return this.internalRequest('DELETE', path);
   }
 
+  /** Reconcile workspace compute usage against the platform wholesale billing principal. */
+  async reconcileWorkspaceUsage(workspaceId: string): Promise<{
+    workspaceId: string;
+    billingPrincipalId: string;
+    period: { start: string; asOf: string };
+    totals: { instances: number; running: number; samples: number; estimatedMonthlyNgn: number };
+    items: Array<{
+      instanceId: string;
+      status: string;
+      planId: string;
+      plan: string;
+      unitPriceNgn: number;
+      usage: {
+        averageCpuPct: number;
+        peakRamMb: number;
+        peakDiskGb: number;
+        latestNetworkMb: number;
+        samples: number;
+      };
+    }>;
+  }> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/usage`;
+    return this.internalRequest('GET', path, undefined, 30_000);
+  }
+
   async submitRelease(input: {
     deploymentId: string;
     instanceId: string;
