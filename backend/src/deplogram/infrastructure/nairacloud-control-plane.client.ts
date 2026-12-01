@@ -48,14 +48,21 @@ export type NairaCloudInstance = {
 @Injectable()
 export class NairaCloudControlPlaneClient {
   private readonly config: Required<ControlPlaneConfig> = {
-    baseUrl: (process.env.NAIRACLOUD_API_URL ?? process.env.NAIRACLOUD_CONTROL_PLANE_URL ?? 'https://api.nairacloud.xyz').replace(/\/$/, ''),
+    baseUrl: (process.env.NAIRACLOUD_API_URL ?? process.env.NAIRACLOUD_CONTROL_PLANE_URL ?? '').replace(/\/$/, ''),
     partnerToken: process.env.NAIRACLOUD_PARTNER_TOKEN ?? '',
     timeoutMs: Math.min(30_000, Math.max(1_000, Number(process.env.NAIRACLOUD_API_TIMEOUT_MS) || 8000)),
   };
   private readonly fetcher: typeof fetch = fetch;
 
   isConfigured(): boolean {
-    return Boolean(this.config.baseUrl && this.config.partnerToken.startsWith('nc_partner_'));
+    if (!this.config.partnerToken.startsWith('nc_partner_')) return false;
+    try {
+      const base = new URL(this.config.baseUrl);
+      return base.protocol === 'https:' ||
+        (base.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(base.hostname));
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -271,7 +278,7 @@ export class NairaCloudControlPlaneClient {
         reachable: false,
         provisioningEnabled: false,
         checkedAt,
-        message: 'NairaCloud partner API credentials have not been configured.',
+        message: 'The internal NairaCloud control-plane URL and partner credential have not been configured.',
       };
     }
     try {
