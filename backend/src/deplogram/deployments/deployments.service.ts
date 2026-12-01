@@ -36,7 +36,7 @@ const STEP_LABELS: Record<BuildStepId, string> = {
 export class DeploymentService {
   constructor(
     @Inject(DatabaseService) private readonly db: DatabaseService,
-    private readonly nairaCloudDeployments: NairaCloudDeploymentService,
+    private readonly nairaCloudDeployments?: NairaCloudDeploymentService,
   ) {}
 
   /** The state of every build step, keyed by deployment — the build-log UI. */
@@ -54,8 +54,8 @@ export class DeploymentService {
     page: number;
     pageSize: number;
   }): Promise<{ items: Deployment[]; total: number; page: number; pageSize: number }> {
-    const workspace = await this.db.engine.currentWorkspace(userId);
-    const deployments = await this.db.engine.allDeployments(workspace.id);
+    const workspace = await this.db.currentWorkspace(userId);
+    const deployments = await this.db.allDeployments(workspace.id);
     const statusGroups = params.status ?? [];
     const sorted = deployments.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
@@ -78,7 +78,9 @@ export class DeploymentService {
     const pageSize = Math.max(1, params.pageSize);
     const start = (page - 1) * pageSize;
     const items = filtered.slice(start, start + pageSize);
-    const reconciled = await Promise.all(items.map((deployment) => this.nairaCloudDeployments.sync(deployment)));
+    const reconciled = this.nairaCloudDeployments
+      ? await Promise.all(items.map((deployment) => this.nairaCloudDeployments!.sync(deployment)))
+      : items;
     return {
       items: reconciled,
       total: filtered.length,
@@ -90,25 +92,25 @@ export class DeploymentService {
   // ── detail ───────────────────────────────────────────────────────────────────
 
   async getDeployment(id: string, userId: string): Promise<Deployment> {
-    const deployment = await this.db.engine.getDeployment(id);
+    const deployment = await this.db.getDeployment(id);
     if (!deployment) throw new NotFoundException('That deployment does not exist.');
 
     const [project, workspace] = await Promise.all([
-      this.db.engine.getProject(deployment.projectId),
-      this.db.engine.currentWorkspace(userId),
+      this.db.getProject(deployment.projectId),
+      this.db.currentWorkspace(userId),
     ]);
     if (!project || !project.workspaceId || project.workspaceId !== workspace.id) {
       // Do not disclose whether a deployment owned by another workspace exists.
       throw new NotFoundException('That deployment does not exist.');
     }
-    return this.nairaCloudDeployments.sync(deployment);
+    return this.nairaCloudDeployments ? this.nairaCloudDeployments.sync(deployment) : deployment;
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────
 
   async getLogs(id: string, after: number, userId: string): Promise<DeploymentLogs> {
     const deployment = await this.getDeployment(id, userId);
-    const { lines } = await this.db.engine.getBuildLog(id, after);
+    const { lines } = await this.db.getBuildLog(id, after);
     return {
       lines,
       steps: this.buildsFor(id),
@@ -121,20 +123,24 @@ export class DeploymentService {
   /** Builds the same commit again — used by "Redeploy" on a finished deployment. */
   async redeploy(id: string, userId: string): Promise<Deployment> {
     const deployment = await this.getDeployment(id, userId);
-    const fresh = await this.db.engine.createDeployment(deployment.projectId, {
+    const fresh = await this.db.createDeployment(deployment.projectId, {
       trigger: 'redeploy',
       commitSha: deployment.commit.sha,
       commitMessage: deployment.commit.message,
       author: deployment.commit.author,
     });
-    const project = await this.db.engine.getProject(deployment.projectId);
+    const project = await this.db.getProject(deployment.projectId);
     if (!project) throw new NotFoundException('Project not found.');
-    try {
-      await this.nairaCloudDeployments.deploy(userId, project, fresh);
-    } catch {
-      await this.db.engine.finishDeployment(fresh.id, 'DEPLOY_FAILED');
+    if (this.nairaCloudDeployments) {
+      try {
+        await this.nairaCloudDeployments.deploy(userId, project, fresh);
+      } catch {
+        await this.db.finishDeployment(fresh.id, 'DEPLOY_FAILED');
+      }
+      return (await this.db.getDeployment(fresh.id)) ?? fresh;
     }
-    return (await this.db.engine.getDeployment(fresh.id)) ?? fresh;
+    this.startBuild(fresh.id);
+    return fresh;
   }
 
   /**
@@ -145,16 +151,16 @@ export class DeploymentService {
     const target = await this.getDeployment(id, userId);
     if (target.state !== 'RUNNING' || target.live)
       throw new ConflictException('No earlier deployment to roll back to');
-    if (!target.providerReleaseId) {
+    if (this.nairaCloudDeployments && !target.providerReleaseId) {
       throw new ConflictException('This deployment has no immutable NairaCloud artifact to restore.');
     }
 
-    const currentLive = (await this.db.engine.deploymentsOfProject(target.projectId)).find(
+    const currentLive = (await this.db.deploymentsOfProject(target.projectId)).find(
       (deployment) => deployment.live,
     );
     const previousLiveId = currentLive?.id ?? null;
 
-    const rollbackDeployment = await this.db.engine.createDeployment(target.projectId, {
+    const rollbackDeployment = await this.db.createDeployment(target.projectId, {
       trigger: 'rollback',
       commitSha: target.commit.sha,
       commitMessage: target.commit.message,
@@ -165,12 +171,14 @@ export class DeploymentService {
 
     // NairaCloud restores the stored artifact, checks candidate health, and
     // changes the edge route. Deplogram marks it live only after ACTIVE.
-    try {
-      await this.nairaCloudDeployments.rollback(target, rollbackDeployment);
-    } catch {
-      await this.db.engine.finishDeployment(rollbackDeployment.id, 'DEPLOY_FAILED');
+    if (this.nairaCloudDeployments) {
+      try {
+        await this.nairaCloudDeployments.rollback(target, rollbackDeployment);
+      } catch {
+        await this.db.finishDeployment(rollbackDeployment.id, 'DEPLOY_FAILED');
+      }
     }
-    const current = (await this.db.engine.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment;
+    const current = (await this.db.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment;
     return { deployment: current, previousLiveId };
   }
 
