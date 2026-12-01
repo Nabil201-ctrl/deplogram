@@ -1,4 +1,17 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["nairacloud", "node_modules", "dist", "test"]
+  "compilerOptions": {
+    "rootDir": "./src"
+  },
+  "include": [
+    "src",
+    "declare_modules"
+  ],
+  "exclude": [
+    "nairacloud",
+    "node_modules",
+    "dist",
+    "test",
+    "**/*spec.ts"
+  ]
 }
