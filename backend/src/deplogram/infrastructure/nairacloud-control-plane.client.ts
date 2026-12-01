@@ -3,7 +3,6 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 
 type ControlPlaneConfig = {
   baseUrl?: string;
-  partnerToken?: string;
   timeoutMs?: number;
 };
 
@@ -50,7 +49,6 @@ export type NairaCloudInstance = {
 export class NairaCloudControlPlaneClient {
   private readonly config: Required<ControlPlaneConfig> = {
     baseUrl: (process.env.NAIRACLOUD_API_URL ?? process.env.NAIRACLOUD_CONTROL_PLANE_URL ?? '').replace(/\/$/, ''),
-    partnerToken: process.env.NAIRACLOUD_PARTNER_TOKEN ?? '',
     timeoutMs: Math.min(30_000, Math.max(1_000, Number(process.env.NAIRACLOUD_API_TIMEOUT_MS) || 8000)),
   };
   private readonly fetcher: typeof fetch = fetch;
@@ -124,120 +122,6 @@ export class NairaCloudControlPlaneClient {
     if (!responseText) return undefined as T;
     try { return this.unwrap<T>(JSON.parse(responseText)); }
     catch { throw new BadGatewayException('Private infrastructure service returned an invalid response.'); }
-  }
-
-  isConfigured(): boolean {
-    return this.isInternalConfigured();
-  }
-
-  /**
-   * Reads a public NairaCloud catalog endpoint (no partner credential needed),
-   * e.g. `/v1/plans`. The partner token is only required for provisioning and
-   * billing calls.
-   */
-  async publicGet<T>(pathAndQuery: string): Promise<T> {
-    let target: URL;
-    try {
-      const base = new URL(this.config.baseUrl);
-      target = new URL(pathAndQuery, base);
-      if (
-        target.origin !== base.origin ||
-        target.username ||
-        target.password ||
-        !target.pathname.startsWith('/v1/') ||
-        pathAndQuery.includes('#') ||
-        pathAndQuery.includes('\\')
-      ) {
-        throw new Error('origin or path mismatch');
-      }
-      if (base.protocol !== 'https:' && base.hostname !== 'localhost' && base.hostname !== '127.0.0.1') {
-        throw new Error('HTTPS required');
-      }
-    } catch {
-      throw new ServiceUnavailableException('NairaCloud API URL must be a valid HTTPS origin.');
-    }
-
-    let response: Response;
-    try {
-      response = await this.fetcher(target, {
-        method: 'GET',
-        headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(this.config.timeoutMs),
-        redirect: 'error',
-      });
-    } catch {
-      throw new BadGatewayException('Unable to reach the NairaCloud API.');
-    }
-    if (!response.ok) {
-      throw new BadGatewayException(`NairaCloud API returned HTTP ${response.status}.`);
-    }
-    const text = await response.text();
-    if (!text) return undefined as T;
-    try {
-      return JSON.parse(text) as T;
-    } catch {
-      throw new BadGatewayException('NairaCloud API returned an invalid response.');
-    }
-  }
-
-  async request<T>(
-    method: 'GET' | 'POST' | 'DELETE',
-    pathAndQuery: string,
-    payload?: unknown,
-    workspaceId?: string,
-    timeoutMs?: number,
-  ): Promise<T> {
-    if (!this.isConfigured()) {
-      throw new ServiceUnavailableException('NairaCloud partner integration is not configured.');
-    }
-    if (!pathAndQuery.startsWith('/v1/') || pathAndQuery.includes('#') || pathAndQuery.includes('\\')) {
-      throw new ServiceUnavailableException('Invalid NairaCloud API path.');
-    }
-
-    let target: URL;
-    try {
-      const base = new URL(this.config.baseUrl);
-      target = new URL(pathAndQuery, base);
-      if (target.origin !== base.origin || target.username || target.password || !target.pathname.startsWith('/v1/')) {
-        throw new Error('origin or path mismatch');
-      }
-      if (base.protocol !== 'https:' && base.hostname !== 'localhost' && base.hostname !== '127.0.0.1') {
-        throw new Error('HTTPS required');
-      }
-    } catch {
-      throw new ServiceUnavailableException('NairaCloud API URL must be a valid HTTPS origin.');
-    }
-
-    const body = payload === undefined ? undefined : JSON.stringify(payload);
-    let response: Response;
-    try {
-      response = await this.fetcher(target, {
-        method,
-        headers: {
-          accept: 'application/json',
-          authorization: `Bearer ${this.config.partnerToken}`,
-          ...(workspaceId ? { 'x-nairacloud-workspace-id': workspaceId } : {}),
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        ...(body ? { body } : {}),
-        signal: AbortSignal.timeout(timeoutMs ?? this.config.timeoutMs),
-        redirect: 'error',
-      });
-    } catch {
-      throw new BadGatewayException('Unable to reach the NairaCloud API.');
-    }
-
-    const responseText = await response.text();
-    if (!response.ok) {
-      // Do not forward upstream response bodies: they may contain internal details.
-      throw new BadGatewayException(`NairaCloud API returned HTTP ${response.status}.`);
-    }
-    if (!responseText) return undefined as T;
-    try {
-      return JSON.parse(responseText) as T;
-    } catch {
-      throw new BadGatewayException('NairaCloud API returned an invalid response.');
-    }
   }
 
   private unwrap<T>(response: any): T {
