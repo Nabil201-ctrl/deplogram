@@ -346,6 +346,11 @@ export class MongoDatabase implements Database {
     digest: 'weekly',
   };
 
+  /** Exposes a named collection to controlled migration utilities. */
+  getCollection(name: string): any {
+    return this.collection(name);
+  }
+
   private collection(name: string): any {
     if (!this.db) throw new Error('Mongo not connected');
     return this.db.collection(name);
