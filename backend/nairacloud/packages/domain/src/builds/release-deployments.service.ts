@@ -188,8 +188,11 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       port: input.port,
       healthPath: input.healthPath ?? '/',
       status: 'PENDING',
-      eventSequence: 0,
-      events: [],
+      eventSequence: 2,
+      events: [
+        { sequence: 1, step: 'clone', state: 'succeeded', message: 'Source archive uploaded and SHA-256 verified', at: new Date() },
+        { sequence: 2, step: 'install', state: 'skipped', message: 'No separate dependency-install stage is configured', at: new Date() },
+      ],
       previousRoutes: null,
       previousReleaseId: null,
       previousReleasePort: null,
