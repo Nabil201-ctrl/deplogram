@@ -103,12 +103,23 @@ export class DatabaseService implements OnModuleInit {
   async createProject(userId: string, input: import('../types.js').CreateProjectInput): Promise<import('../types.js').Project> {
     return this.db.createProject(userId, input);
   }
+  currentWorkspace(userId: string): Promise<import('../types.js').Workspace> {
+    return this.db.currentWorkspace(userId);
+  }
+
   getProject(projectId: string): Promise<import('../types.js').Project | undefined> {
     return this.db.getProject(projectId);
   }
   listProjects(userId: string): Promise<import('../types.js').Project[]> {
     return this.db.listProjects(userId);
   }
+  getEnvVars(projectId: string): Promise<import('../types.js').EnvVarRecord[]> {
+    return this.db.getEnvVars(projectId);
+  }
+  saveEnvVars(projectId: string, values: { key: string; value: string | null }[]): Promise<import('../types.js').EnvVarRecord[]> {
+    return this.db.saveEnvVars(projectId, values);
+  }
+
   async updateProject(projectId: string, updates: import('../types.js').UpdateProjectInput): Promise<void> {
     await this.db.updateProject(projectId, updates);
   }
@@ -127,6 +138,34 @@ export class DatabaseService implements OnModuleInit {
   listDeployments(projectId: string): Promise<import('../types.js').Deployment[]> {
     return this.db.listDeployments(projectId);
   }
+  deploymentsOfProject(projectId: string): Promise<import('../types.js').Deployment[]> {
+    return this.db.deploymentsOfProject(projectId);
+  }
+  allDeployments(workspaceId: string): Promise<import('../types.js').Deployment[]> {
+    return this.db.allDeployments(workspaceId);
+  }
+  latestDeployment(projectId: string): Promise<import('../types.js').Deployment | undefined> {
+    return this.db.latestDeployment(projectId);
+  }
+  markLive(projectId: string, deploymentId: string): Promise<void> {
+    return this.db.markLive(projectId, deploymentId);
+  }
+  rollbackTo(projectId: string, deploymentId: string): Promise<import('../types.js').Deployment | undefined> {
+    return this.db.rollbackTo(projectId, deploymentId);
+  }
+  finishDeployment(deploymentId: string, state: import('../types.js').DeploymentState): Promise<void> {
+    return this.db.finishDeployment(deploymentId, state);
+  }
+  setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void> {
+    return this.db.setDeploymentProviderReleaseId(deploymentId, releaseId);
+  }
+  getBuildLog(deploymentId: string, after: number): Promise<{ lines: import('../types.js').BuildLogLine[]; end: number }> {
+    return this.db.getBuildLog(deploymentId, after);
+  }
+  getRuntimeLog(deploymentId: string, after: number): Promise<{ lines: import('../types.js').RuntimeLogLine[]; end: number }> {
+    return this.db.getRuntimeLog(deploymentId, after);
+  }
+
   async updateDeploymentStatus(deploymentId: string, status: import('../types.js').DeploymentState): Promise<void> {
     await this.db.updateDeploymentStatus(deploymentId, status);
   }
@@ -153,6 +192,10 @@ export class DatabaseService implements OnModuleInit {
   }
 
   // ── infrastructure (instances) ────────────────────────────────────
+
+  getInfrastructureResource(workspaceId: string, id: string): Promise<import('../types.js').InfrastructureResource | undefined> {
+    return this.db.getInfrastructureResource(workspaceId, id);
+  }
 
   async createInfrastructureInstance(userId: string, input: import('../types.js').CreateInfrastructureInstanceInput): Promise<import('../types.js').InfrastructureResource> {
     return this.db.createInfrastructureInstance(userId, input);
@@ -246,6 +289,16 @@ export class DatabaseService implements OnModuleInit {
   }
 
   // ── storage ───────────────────────────────────────────────────────
+
+  getRequests(): Promise<import('../types.js').TrafficPoint[]> {
+    return this.db.getRequests();
+  }
+  requestsOfProject(projectId: string): Promise<import('../types.js').TrafficPoint[]> {
+    return this.db.requestsOfProject(projectId);
+  }
+  getLiveDeployments(): Promise<import('../types.js').Deployment[]> {
+    return this.db.getLiveDeployments();
+  }
 
   async createStorageUpload(input: import('../types.js').CreateStorageUploadInput): Promise<import('../types.js').StorageUploadInfo> {
     return this.db.createStorageUpload(input);
