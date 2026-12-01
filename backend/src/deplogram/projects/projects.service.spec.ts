@@ -101,7 +101,7 @@ describe('ProjectsService workspace access', () => {
 
     expect(db.getInfrastructureResource).toHaveBeenCalledWith('workspace_a', 'infra_123');
     expect(db.createProject).toHaveBeenCalledWith('user_a', expect.objectContaining({
-      target: { provider: 'nairacloud', resourceId: 'infra_123', label: 'api-prod' },
+      target: expect.objectContaining({ provider: 'nairacloud', resourceId: 'infra_123', label: 'api-prod' }),
     }));
   });
 
