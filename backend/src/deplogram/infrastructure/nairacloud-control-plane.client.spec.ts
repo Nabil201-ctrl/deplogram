@@ -19,7 +19,8 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
   it('does not default to the public NairaCloud customer API', async () => {
     vi.stubEnv('NAIRACLOUD_API_URL', '');
     vi.stubEnv('NAIRACLOUD_CONTROL_PLANE_URL', '');
-    configureInternalApi();
+    vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'deplogram-platform');
+    vi.stubEnv('DEPLOGRAM_SERVICE_SECRET', 'integration-test-secret');
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
