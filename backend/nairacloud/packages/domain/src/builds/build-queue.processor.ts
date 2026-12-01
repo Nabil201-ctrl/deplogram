@@ -12,8 +12,8 @@ import { SshSession, SshLiveEvent } from '../nodes/onboarding/ssh-executor';
 import { ProvisioningService } from '../provisioning/provisioning.service';
 import { LogsService } from '../logs/logs.service';
 import { BillingService } from '../billing/billing.service';
-import { releaseJobId } from './release-job-dispatcher';
-import type { DeployReleaseJob } from './release-job-dispatcher';
+import { isReleaseJobPayload } from './release-job.contract';
+import type { ReleaseJobPayload } from './release-job.contract';
 
 const BUILD_TIMEOUT_MS = 300_000;
 const INSTANCE_READY_TIMEOUT_MS = 300_000;
@@ -34,19 +34,11 @@ export class BuildQueueProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job<{ buildId?: string; instanceId?: string } & Partial<DeployReleaseJob>>): Promise<void> {
+  async process(job: Job<{ buildId?: string; instanceId?: string } & Partial<ReleaseJobPayload>>): Promise<void> {
     if (job.name === JOBS.DEPLOY_RELEASE) {
       try {
-        if (!job.data.releaseId || !job.data.partnerId) throw new Error('Release job is missing its release or workspace service principal');
-        const expectedJobId = releaseJobId(job.data.releaseId);
-        if (String(job.id) !== expectedJobId) throw new Error('Release job ID does not match its deterministic idempotency key');
-        // schemaVersion is optional only for already-enqueued v0 jobs during
-        // rolling deployments; all newly dispatched messages are version 1.
-        if (job.data.schemaVersion !== undefined && job.data.schemaVersion !== 1) {
-          throw new Error('Unsupported release job schema version');
-        }
-        if (job.data.idempotencyKey !== undefined && job.data.idempotencyKey !== expectedJobId) {
-          throw new Error('Release job idempotency key does not match its release');
+        if (!isReleaseJobPayload(job.data, job.id === undefined ? undefined : String(job.id))) {
+          throw new Error('Release job payload is invalid or does not match its deterministic queue identity');
         }
         const maxAttempts = Number(job.opts.attempts ?? 1);
         const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
