@@ -2,26 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { JOBS, QUEUES } from '@nairacloud/common';
-
-/**
- * Versioned message contract shared by release orchestration and the worker.
- * partnerId is the workspace-bound NairaCloud service principal; the worker
- * must use it for every release and instance lookup.
- */
-export type DeployReleaseJob = {
-  schemaVersion: 1;
-  releaseId: string;
-  partnerId: string;
-  idempotencyKey: string;
-};
+import { releaseJobId } from './release-job.contract';
+import type { DeployReleaseJob } from './release-job.contract';
 
 export const RELEASE_JOB_DISPATCHER = Symbol('RELEASE_JOB_DISPATCHER');
 
 export interface ReleaseJobDispatcher {
   dispatchRelease(input: Omit<DeployReleaseJob, 'schemaVersion' | 'idempotencyKey'>): Promise<void>;
 }
-
-export const releaseJobId = (releaseId: string): string => `deplogram-release-${releaseId}`;
 
 /** BullMQ implementation; the interface permits a native Deplogram dispatcher later. */
 @Injectable()
