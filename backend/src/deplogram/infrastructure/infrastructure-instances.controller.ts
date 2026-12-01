@@ -9,7 +9,7 @@ import {
   Max, MaxLength, Min, MinLength,
 } from 'class-validator';
 import {
-  ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags,
+  ApiOperation, ApiParam, ApiQuery, ApiResponse,
 } from '@nestjs/swagger';
 import { requireUser } from '../auth/require-auth.js';
 import { DatabaseService } from '../database/database.service.js';
