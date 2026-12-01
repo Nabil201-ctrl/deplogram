@@ -1257,6 +1257,27 @@ export class MongoDatabase implements Database {
     if (deployment) deployment.providerReleaseId = releaseId;
   }
 
+  async setDeploymentUrl(deploymentId: string, url: string): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { url } });
+      return;
+    }
+    const deployment = this.deployments.get(deploymentId);
+    if (deployment) deployment.url = url;
+  }
+
+  async setProjectUrl(projectId: string, url: string): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('projects').updateOne({ id: projectId }, { $set: { url, updatedAt: isoNow() } });
+      return;
+    }
+    const project = this.projects.get(projectId);
+    if (project) {
+      project.url = url;
+      project.updatedAt = isoNow();
+    }
+  }
+
   async finishDeployment(deploymentId: string, state: DeploymentState): Promise<void> {
     if (this.useMongo()) {
       await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { state } });
