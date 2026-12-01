@@ -6,7 +6,7 @@ import {
   Deployment,
   DeploymentState,
   DeploymentLogs,
-  BuildStep,
+  type BuildStep,
 } from '../types.js';
 
 const IN_PROGRESS_STATES: readonly DeploymentState[] = [
@@ -135,7 +135,7 @@ export class DeploymentService {
           }
         }
         return {
-          n: stored.end + event.sequence,
+          n: 1_000_000 + event.sequence,
           at: event.at,
           step: event.step,
           stream: event.state === 'failed' ? 'stderr' as const : 'stdout' as const,
