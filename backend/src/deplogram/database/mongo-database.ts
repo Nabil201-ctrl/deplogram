@@ -3,9 +3,8 @@
  *
  * Used when `MONGODB_URI` is set. Each entity type is stored in its own
  * collection. Sessions are JWTs stored as server-side session rows
- * (revocable, listed per user). Falls back gracefully if Mongo is unreachable
- * MongoDB connection errors are fatal; the API never falls back to a
- * process-local store that would lose sessions on a cold start.
+ * (revocable, listed per user). MongoDB connection errors are fatal; the API
+ * never falls back to a process-local store that would lose sessions on a cold start.
  */
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { MongoClient, type Db } from 'mongodb';
@@ -70,7 +69,9 @@ function newId(prefix: string): string {
 }
 
 function jwtSecret(): string {
-  return process.env.JWT_SECRET ?? 'deplogram-dev-secret-do-not-use-in-production';
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error('JWT_SECRET env var is required');
+  return secret;
 }
 
 function signSessionToken(userId: string, jti: string): string {
@@ -298,54 +299,6 @@ export class MongoDatabase implements Database {
   private db: Db | null = null;
   private connected = false;
 
-  // Legacy test-only maps; production requests always use MongoDB.
-  private users = new Map<string, UserDoc>();
-  private sessions = new Map<string, SessionDoc>();
-  private workspaces = new Map<string, WorkspaceDoc>();
-  private workspaceOfUser = new Map<string, string>();
-  private workspaceOwner = new Map<string, string>();
-  private projects = new Map<string, ProjectDoc>();
-  private projectWorkspace = new Map<string, string>();
-  private deployments = new Map<string, DeploymentDoc>();
-  private repositories = new Map<string, GitRepositoryDoc>();
-  private branches = new Map<string, GitBranchDoc[]>();
-  private activity = new Map<string, ActivityDoc>();
-  private activityOrder: ActivityDoc[] = [];
-  private requests: RequestDoc[] = [];
-  private preferences = new Map<string, PreferenceDoc>();
-  private storage = new Map<string, StorageDoc>();
-  private pads = new Map<string, PadDoc>();
-  private apiKeys: ApiKeyDoc[] = [];
-  private infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
-  private infrastructureOrganizationMappings = new Map<string, import('./database.js').InfrastructureOrganizationMapping>();
-  private infrastructureSshKeys = new Map<string, import('./database.js').InfrastructureSshKey>();
-  private infrastructureResources = new Map<string, import('./database.js').InfrastructureResource>();
-  private nairaCloudConnections = new Map<string, import('./database.js').EncryptedProviderConnection>();
-  private apiRequests: ApiRequestDoc[] = [];
-  private webhookRequests: WebhookRequestDoc[] = [];
-  private webhookSeq = 0;
-
-  twoFactorEnabled = false;
-  twoFactorEnabledAt: string | null = null;
-  recoveryCodes: string[] = [];
-  passwordChangedAt: string | null = null;
-
-  notificationSettings: { email: string; events: Record<string, boolean>; digest: 'off' | 'weekly' } = {
-    email: '',
-    events: {
-      deploy_failed: true,
-      service_crashed: true,
-      deploy_succeeded: false,
-      limit_near: true,
-      limit_reached: true,
-      new_sign_in: true,
-      api_keys: true,
-      product_updates: false,
-      tips: false,
-    },
-    digest: 'weekly',
-  };
-
   /** Exposes a named collection to controlled migration utilities. */
   getCollection(name: string): any {
     return this.collection(name);
@@ -358,24 +311,12 @@ export class MongoDatabase implements Database {
 
   async connect(): Promise<void> {
     const uri = process.env.MONGODB_URI;
-    if (!uri) {
-      // Unit/API tests deliberately use the in-memory maps. Do not turn a
-      // missing external MongoDB service into an application-startup failure
-      // in that mode; production still requires an explicit Mongo URI.
-      if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
-        this.logger.debug('Using in-memory database adapter for tests');
-        return;
-      }
-      throw new Error('MONGODB_URI not set');
-    }
+    if (!uri) throw new Error('MONGODB_URI not set');
     const timeout = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('Mongo connection timeout')), 8000)
     );
     this.client = await Promise.race([MongoClient.connect(uri), timeout]);
     this.db = this.client.db();
-    // Schema/index initialization is idempotent and runs on every cold start.
-    // These indexes enforce the ownership invariants used by all dashboard
-    // reads and prevent duplicate records during concurrent sign-ups.
     await this.collection('users').createIndex({ email: 1 }, { unique: true });
     await this.collection('workspaces').createIndex({ ownerId: 1 });
     await this.collection('sessions').createIndex({ id: 1 }, { unique: true });
@@ -390,10 +331,6 @@ export class MongoDatabase implements Database {
     await this.collection('infrastructureResources').createIndex({ workspaceId: 1, kind: 1, legacyResourceId: 1 }, { unique: true, partialFilterExpression: { legacyResourceId: { $type: 'string' } } });
     this.connected = true;
     this.logger.log('Connected to MongoDB');
-  }
-
-  private useMongo(): boolean {
-    return this.connected && this.db !== null;
   }
 
   // ── helpers ──────────────────────────────────────────────────────────────────
@@ -427,18 +364,11 @@ export class MongoDatabase implements Database {
       revokedAt: null,
     };
 
-    if (this.useMongo()) {
-      await this.collection('sessions').insertOne(session);
-      await this.collection('sessions').updateMany(
-        { userId, _id: { $ne: jti } },
-        { $set: { current: false } }
-      );
-    } else {
-      for (const s of this.sessions.values()) {
-        if (s.userId === userId && s.current) s.current = false;
-      }
-      this.sessions.set(jti, session);
-    }
+    await this.collection('sessions').insertOne(session);
+    await this.collection('sessions').updateMany(
+      { userId, _id: { $ne: jti } },
+      { $set: { current: false } }
+    );
 
     const viewer: Viewer = { id: userId, name, email, image };
     return { viewer, sessionToken: token };
@@ -453,31 +383,16 @@ export class MongoDatabase implements Database {
 
   async findUserByEmail(email: string): Promise<User | undefined> {
     const needle = email.toLowerCase();
-    if (this.useMongo()) {
-      const doc = await this.collection('users').findOne({ email: needle });
-      if (!doc) return undefined;
-      const { passwordHash, ...rest } = doc;
-      return rest as unknown as User;
-    }
-    for (const u of this.users.values()) {
-      if (u.email === needle) {
-        const { passwordHash, ...rest } = u;
-        return rest as unknown as User;
-      }
-    }
-    return undefined;
+    const doc = await this.collection('users').findOne({ email: needle });
+    if (!doc) return undefined;
+    const { passwordHash, ...rest } = doc;
+    return rest as unknown as User;
   }
 
   async getUser(id: string): Promise<User | undefined> {
-    if (this.useMongo()) {
-      const doc = await this.collection('users').findOne({ id });
-      if (!doc) return undefined;
-      const { passwordHash, ...rest } = doc;
-      return rest as unknown as User;
-    }
-    const row = this.users.get(id);
-    if (!row) return undefined;
-    const { passwordHash, ...rest } = row;
+    const doc = await this.collection('users').findOne({ id });
+    if (!doc) return undefined;
+    const { passwordHash, ...rest } = doc;
     return rest as unknown as User;
   }
 
@@ -497,11 +412,7 @@ export class MongoDatabase implements Database {
       passwordHash,
       createdAt: now,
     };
-    if (this.useMongo()) {
-      await this.collection('users').insertOne(user);
-    } else {
-      this.users.set(id, user);
-    }
+    await this.collection('users').insertOne(user);
     await this.ensurePersonalWorkspace(id, id, now);
     const viewer: Viewer = { id, name: input.name.trim(), email, image: null };
     return this.createSessionAuth(id, input.name.trim(), email, null);
@@ -530,98 +441,48 @@ export class MongoDatabase implements Database {
       passwordHash: null,
       createdAt: now,
     };
-    if (this.useMongo()) {
-      await this.collection('users').insertOne(user);
-    } else {
-      this.users.set(id, user);
-    }
+    await this.collection('users').insertOne(user);
     await this.ensurePersonalWorkspace(id, id, now);
     return { id, name: name.trim(), email: normalized, image };
   }
 
   private findUserRowByEmail(email: string): Promise<UserDoc | undefined> {
     const needle = email.toLowerCase();
-    if (this.useMongo()) {
-      return this.collection('users').findOne({ email: needle }) as unknown as Promise<UserDoc | undefined>;
-    }
-    for (const u of this.users.values()) {
-      if (u.email === needle) return Promise.resolve(u);
-    }
-    return Promise.resolve(undefined);
+    return this.collection('users').findOne({ email: needle }) as unknown as Promise<UserDoc | undefined>;
   }
 
   async changePassword(userId: string, current: string, next: string): Promise<void> {
-    if (this.useMongo()) {
-      const doc = await this.collection('users').findOne({ id: userId });
-      if (!doc || !(await bcrypt.compare(current, doc.passwordHash ?? ''))) {
-        throw new Error('Current password is incorrect');
-      }
-      const passwordHash = await this.hashPassword(next);
-      await this.collection('users').updateOne({ id: userId }, { $set: { passwordHash } });
-      this.passwordChangedAt = new Date().toISOString();
-      return;
-    }
-    const user = this.users.get(userId);
-    if (!user || !(await this.verifyPassword(current, user.passwordHash))) {
+    const doc = await this.collection('users').findOne({ id: userId });
+    if (!doc || !(await bcrypt.compare(current, doc.passwordHash ?? ''))) {
       throw new Error('Current password is incorrect');
     }
-    user.passwordHash = await this.hashPassword(next);
-    this.passwordChangedAt = new Date().toISOString();
+    const passwordHash = await this.hashPassword(next);
+    await this.collection('users').updateOne({ id: userId }, { $set: { passwordHash } });
+    return;
   }
 
   async deleteAccount(userId: string): Promise<void> {
-    if (this.useMongo()) {
-      const workspaceId = this.workspaceOfUser.get(userId);
-      await this.collection('users').deleteOne({ id: userId });
-      await this.collection('sessions').deleteMany({ userId });
-      await this.collection('nairaCloudConnections').deleteOne({ userId });
-      if (workspaceId) {
-        await this.collection('workspaces').deleteOne({ id: workspaceId });
-        await this.collection('projects').deleteMany({ workspaceId });
-      }
-      this.workspaceOfUser.delete(userId);
-      if (workspaceId) this.workspaceOwner.delete(workspaceId);
-      return;
-    }
-    this.users.delete(userId);
-    this.nairaCloudConnections.delete(userId);
-    const workspaceId = this.workspaceOfUser.get(userId);
-    this.workspaceOfUser.delete(userId);
+    const workspaceId = await this.collection('workspaces').findOne({ ownerId: userId })?.id;
+    await this.collection('users').deleteOne({ id: userId });
+    await this.collection('sessions').deleteMany({ userId });
+    await this.collection('nairaCloudConnections').deleteOne({ userId });
     if (workspaceId) {
-      this.workspaceOwner.delete(workspaceId);
-      this.workspaces.delete(workspaceId);
+      await this.collection('workspaces').deleteOne({ id: workspaceId });
+      await this.collection('projects').deleteMany({ workspaceId });
     }
-    for (const [token, session] of this.sessions.entries()) {
-      if (session.userId === userId) this.sessions.delete(token);
-    }
-    if (workspaceId) {
-      for (const [pid, wid] of this.projectWorkspace.entries()) {
-        if (wid === workspaceId) {
-          this.projects.delete(pid);
-          this.projectWorkspace.delete(pid);
-        }
-      }
-    }
+    return;
   }
 
   // ── preferences / account settings ───────────────────────────────────────────
 
   async preferencesOf(userId: string): Promise<AccountPreferences> {
-    if (this.useMongo()) {
-      let doc = await this.collection('preferences').findOne({ userId });
-      if (!doc) {
-        const prefs: AccountPreferences = { defaultRuntime: 'nextjs', deploymentEmails: true, productUpdates: true };
-        await this.collection('preferences').insertOne({ _id: newId('pref'), userId, ...prefs } as any);
-        return prefs;
-      }
-      return { defaultRuntime: doc.defaultRuntime, deploymentEmails: doc.deploymentEmails, productUpdates: doc.productUpdates };
+    let doc = await this.collection('preferences').findOne({ userId });
+    if (!doc) {
+      const prefs: AccountPreferences = { defaultRuntime: 'nextjs', deploymentEmails: true, productUpdates: true };
+      await this.collection('preferences').insertOne({ _id: newId('pref'), userId, ...prefs } as any);
+      return prefs;
     }
-    let preferences = this.preferences.get(userId);
-    if (!preferences) {
-      preferences = { _id: newId('pref'), userId, defaultRuntime: 'nextjs', deploymentEmails: true, productUpdates: true } as any;
-      this.preferences.set(userId, preferences as PreferenceDoc);
-    }
-    return preferences as AccountPreferences;
+    return { defaultRuntime: doc.defaultRuntime, deploymentEmails: doc.deploymentEmails, productUpdates: doc.productUpdates };
   }
 
   async getAccountSettings(userId: string): Promise<AccountSettings> {
@@ -640,45 +501,37 @@ export class MongoDatabase implements Database {
   }
 
   async updateAccountSettings(userId: string, settings: AccountSettings): Promise<void> {
-    if (this.useMongo()) {
-      const user = await this.collection('users').findOne({ id: userId });
-      if (!user) throw new Error('Not signed in');
-      await this.collection('users').updateOne({ id: userId }, { $set: { name: settings.name } });
-      const prefs = await this.collection('preferences').findOne({ userId });
-      if (prefs) {
-        await this.collection('preferences').updateOne(
-          { userId },
-          { $set: { defaultRuntime: settings.preferences.defaultRuntime, deploymentEmails: settings.preferences.deploymentEmails, productUpdates: settings.preferences.productUpdates } }
-        );
-      } else {
-        await this.collection('preferences').insertOne({
-          _id: newId('pref'),
-          userId,
-          defaultRuntime: settings.preferences.defaultRuntime,
-          deploymentEmails: settings.preferences.deploymentEmails,
-          productUpdates: settings.preferences.productUpdates,
-        } as any);
-      }
-      return;
+    const user = await this.collection('users').findOne({ id: userId });
+    if (!user) throw new Error('Not signed in');
+    await this.collection('users').updateOne({ id: userId }, { $set: { name: settings.name } });
+    const prefs = await this.collection('preferences').findOne({ userId });
+    if (prefs) {
+      await this.collection('preferences').updateOne(
+        { userId },
+        { $set: { defaultRuntime: settings.preferences.defaultRuntime, deploymentEmails: settings.preferences.deploymentEmails, productUpdates: settings.preferences.productUpdates } }
+      );
+    } else {
+      await this.collection('preferences').insertOne({
+        _id: newId('pref'),
+        userId,
+        defaultRuntime: settings.preferences.defaultRuntime,
+        deploymentEmails: settings.preferences.deploymentEmails,
+        productUpdates: settings.preferences.productUpdates,
+      } as any);
     }
-    const userRow = this.users.get(userId);
-    if (!userRow) throw new Error('Not signed in');
-    userRow.name = settings.name;
-    const preferences = await this.preferencesOf(userId);
-    preferences.defaultRuntime = settings.preferences.defaultRuntime;
-    preferences.deploymentEmails = settings.preferences.deploymentEmails;
-    preferences.productUpdates = settings.preferences.productUpdates;
+    return;
   }
 
   // ── security / two-factor / notifications ────────────────────────────────────
 
   async getSecurityOverview(userId: string): Promise<SecurityOverviewDto> {
+    const user = await this.collection('users').findOne({ id: userId });
     return {
-      passwordChangedAt: this.passwordChangedAt,
+      passwordChangedAt: user?.passwordChangedAt ?? null,
       twoFactor: {
-        enabled: this.twoFactorEnabled,
-        enabledAt: this.twoFactorEnabledAt,
-        recoveryCodesLeft: this.recoveryCodes.length,
+        enabled: user?.twoFactorEnabled ?? false,
+        enabledAt: user?.twoFactorEnabledAt ?? null,
+        recoveryCodesLeft: user?.recoveryCodes?.length ?? 0,
       },
     };
   }
@@ -689,56 +542,69 @@ export class MongoDatabase implements Database {
     ).join('');
     return {
       secret,
-      otpauthUrl: `otpauth://totp/NairaCloud:${encodeURIComponent(userId)}?secret=${secret}`,
+      otpauthUrl: `otpauth://totp/Deplogram:${encodeURIComponent(userId)}?secret=${secret}`,
     };
   }
 
   async enableTwoFactor(userId: string, code: string): Promise<{ recoveryCodes: string[] }> {
     if (!/^\d{6}$/.test(code)) throw new Error('Invalid code');
-    this.twoFactorEnabled = true;
-    this.twoFactorEnabledAt = new Date().toISOString();
-    this.recoveryCodes = Array.from({ length: 10 }, () =>
+    const recoveryCodes = Array.from({ length: 10 }, () =>
       Array.from({ length: 8 }, () =>
         'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'[Math.floor(Math.random() * 36)],
       ).join(''),
     );
-    return { recoveryCodes: [...this.recoveryCodes] };
+    await this.collection('users').updateOne(
+      { id: userId },
+      { $set: { twoFactorEnabled: true, twoFactorEnabledAt: isoNow(), recoveryCodes } },
+    );
+    return { recoveryCodes };
   }
 
   async disableTwoFactor(userId: string, code: string): Promise<void> {
     if (!/^\d{6}$/.test(code)) throw new Error('Invalid code');
-    this.twoFactorEnabled = false;
-    this.twoFactorEnabledAt = null;
-    this.recoveryCodes = [];
+    await this.collection('users').updateOne(
+      { id: userId },
+      { $set: { twoFactorEnabled: false, twoFactorEnabledAt: null, recoveryCodes: [] } },
+    );
   }
 
   async newRecoveryCodes(userId: string): Promise<{ recoveryCodes: string[] }> {
-    if (!this.twoFactorEnabled) throw new Error('Two-factor is not enabled');
-    this.recoveryCodes = Array.from({ length: 10 }, () =>
+    const user = await this.collection('users').findOne({ id: userId });
+    if (!user?.twoFactorEnabled) throw new Error('Two-factor is not enabled');
+    const recoveryCodes = Array.from({ length: 10 }, () =>
       Array.from({ length: 8 }, () =>
         'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'[Math.floor(Math.random() * 36)],
       ).join(''),
     );
-    return { recoveryCodes: [...this.recoveryCodes] };
+    await this.collection('users').updateOne(
+      { id: userId },
+      { $set: { recoveryCodes } },
+    );
+    return { recoveryCodes };
   }
 
   async getNotificationSettings(userId: string): Promise<{ email: string; events: Record<string, boolean>; digest: 'off' | 'weekly' }> {
-    return { ...this.notificationSettings };
+    const doc = await this.collection('users').findOne({ id: userId });
+    return {
+      email: doc?.email ?? '',
+      events: doc?.notificationSettings?.events ?? {},
+      digest: doc?.notificationSettings?.digest ?? 'off',
+    };
   }
 
   async updateNotificationSettings(
     userId: string,
     update: { events?: Partial<Record<string, boolean>>; digest?: 'off' | 'weekly' },
   ): Promise<{ email: string; events: Record<string, boolean>; digest: 'off' | 'weekly' }> {
-    if (update.events) {
-      const merged: Record<string, boolean> = {};
-      for (const k of Object.keys(this.notificationSettings.events)) {
-        merged[k] = update.events![k] ?? this.notificationSettings.events[k];
-      }
-      this.notificationSettings.events = merged;
-    }
-    if (update.digest) this.notificationSettings.digest = update.digest;
-    return { ...this.notificationSettings };
+    const doc = await this.collection('users').findOne({ id: userId });
+    const current = doc?.notificationSettings ?? { events: {}, digest: 'off' };
+    const mergedEvents: Record<string, boolean> = { ...current.events, ...(update.events ?? {}) };
+    const digest = update.digest ?? current.digest;
+    await this.collection('users').updateOne(
+      { id: userId },
+      { $set: { notificationSettings: { events: mergedEvents, digest } } },
+    );
+    return { email: doc?.email ?? '', events: mergedEvents, digest };
   }
 
   // ── sessions ─────────────────────────────────────────────────────────────────
@@ -762,109 +628,57 @@ export class MongoDatabase implements Database {
       current: true,
       revokedAt: null,
     };
-    if (this.useMongo()) {
-      await this.collection('sessions').insertOne(session);
-      await this.collection('sessions').updateMany(
-        { userId, _id: { $ne: jti } },
-        { $set: { current: false } }
-      );
-    } else {
-      for (const s of this.sessions.values()) {
-        if (s.userId === userId && s.current) s.current = false;
-      }
-      this.sessions.set(jti, session);
-    }
+    await this.collection('sessions').insertOne(session);
+    await this.collection('sessions').updateMany(
+      { userId, _id: { $ne: jti } },
+      { $set: { current: false } }
+    );
     return token;
   }
 
   async getSession(token: string): Promise<{ userId: string } | undefined> {
     const decoded = decodeSessionToken(token);
     if (!decoded) return undefined;
-    if (this.useMongo()) {
-      const doc = await this.collection('sessions').findOne({ id: decoded.jti, userId: decoded.userId, revokedAt: null });
-      if (!doc) return undefined;
-      return { userId: doc.userId };
-    }
-    const session = this.sessions.get(decoded.jti);
-    if (!session || session.userId !== decoded.userId || session.revokedAt) return undefined;
-    return { userId: session.userId };
+    const doc = await this.collection('sessions').findOne({ id: decoded.jti, userId: decoded.userId, revokedAt: null });
+    if (!doc) return undefined;
+    return { userId: doc.userId };
   }
 
   async touchSession(token: string): Promise<void> {
     const decoded = decodeSessionToken(token);
     if (!decoded) return;
     const now = isoNow();
-    if (this.useMongo()) {
-      await this.collection('sessions').updateOne({ id: decoded.jti }, { $set: { lastActiveAt: now } });
-      return;
-    }
-    const session = this.sessions.get(decoded.jti);
-    if (session) session.lastActiveAt = now;
+    await this.collection('sessions').updateOne({ id: decoded.jti }, { $set: { lastActiveAt: now } });
   }
 
   async getSessions(userId: string): Promise<SessionDto[]> {
-    if (this.useMongo()) {
-      const docs = await this.collection('sessions').find({ userId }).sort({ createdAt: -1 }).toArray();
-      return docs.map((d: any) => ({ id: d.id, browser: d.browser, os: d.os, device: d.device, location: d.location, ip: d.ip, lastActiveAt: d.lastActiveAt, createdAt: d.createdAt, current: d.current }));
-    }
-    return Array.from(this.sessions.values())
-      .filter(s => s.userId === userId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map(s => ({ id: s.id, browser: s.browser, os: s.os, device: s.device, location: s.location, ip: s.ip, lastActiveAt: s.lastActiveAt, createdAt: s.createdAt, current: s.current }));
+    const docs = await this.collection('sessions').find({ userId }).sort({ createdAt: -1 }).toArray();
+    return docs.map((d: any) => ({ id: d.id, browser: d.browser, os: d.os, device: d.device, location: d.location, ip: d.ip, lastActiveAt: d.lastActiveAt, createdAt: d.createdAt, current: d.current }));
   }
 
   async endSession(token: string): Promise<boolean> {
     const decoded = decodeSessionToken(token);
     if (!decoded) return false;
-    if (this.useMongo()) {
-      const res = await this.collection('sessions').updateOne({ id: decoded.jti }, { $set: { revokedAt: isoNow(), current: false } });
-      return res.modifiedCount > 0;
-    }
-    const session = this.sessions.get(decoded.jti);
-    if (!session) return false;
-    session.revokedAt = isoNow();
-    session.current = false;
-    return true;
+    const res = await this.collection('sessions').updateOne({ id: decoded.jti }, { $set: { revokedAt: isoNow(), current: false } });
+    return res.modifiedCount > 0;
   }
 
   async endOtherSessions(currentSessionToken: string): Promise<void> {
     const decoded = decodeSessionToken(currentSessionToken);
     if (!decoded) return;
-    if (this.useMongo()) {
-      await this.collection('sessions').updateMany({ userId: decoded.userId, _id: { $ne: decoded.jti } }, { $set: { revokedAt: isoNow(), current: false } });
-      return;
-    }
-    for (const s of this.sessions.values()) {
-      if (s.userId === decoded.userId && s.id !== decoded.jti) {
-        s.revokedAt = isoNow();
-        s.current = false;
-      }
-    }
+    await this.collection('sessions').updateMany({ userId: decoded.userId, _id: { $ne: decoded.jti } }, { $set: { revokedAt: isoNow(), current: false } });
   }
 
   // ── workspaces ───────────────────────────────────────────────────────────────
 
   async currentWorkspace(userId: string): Promise<Workspace> {
-    if (this.useMongo()) {
-      // workspaceOfUser is process-local and empty after a serverless cold start.
-      const doc = await this.collection('workspaces').findOne({ ownerId: userId });
-      if (!doc) throw new Error('Workspace not found');
-      return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any };
-    }
-    const workspaceId = this.workspaceOfUser.get(userId);
-    if (!workspaceId) throw new Error('No workspace');
-    const doc = this.workspaces.get(workspaceId);
+    const doc = await this.collection('workspaces').findOne({ ownerId: userId });
     if (!doc) throw new Error('Workspace not found');
     return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any };
   }
 
   async getWorkspace(id: string): Promise<Workspace | undefined> {
-    if (this.useMongo()) {
-      const doc = await this.collection('workspaces').findOne({ id });
-      if (!doc) return undefined;
-      return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any };
-    }
-    const doc = this.workspaces.get(id);
+    const doc = await this.collection('workspaces').findOne({ id });
     if (!doc) return undefined;
     return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any };
   }
@@ -880,13 +694,7 @@ export class MongoDatabase implements Database {
       ownerId,
       createdAt: now,
     };
-    if (this.useMongo()) {
-      await this.collection('workspaces').insertOne(workspace);
-    } else {
-      this.workspaces.set(id, workspace);
-    }
-    this.workspaceOfUser.set(userId, id);
-    this.workspaceOwner.set(id, ownerId);
+    await this.collection('workspaces').insertOne(workspace);
   }
 
   // ── projects ─────────────────────────────────────────────────────────────────
@@ -910,7 +718,7 @@ export class MongoDatabase implements Database {
     id?: string,
   ): Promise<Project> {
     const projectId = id ?? newId('project');
-    const workspaceId = this.projectWorkspace.get(projectId) ?? (await this.currentWorkspace(userId)).id;
+    const workspaceId = (await this.currentWorkspace(userId)).id;
     const now = isoNow();
     const project: ProjectDoc = {
       _id: projectId,
@@ -936,12 +744,7 @@ export class MongoDatabase implements Database {
       env: input.env.map((e: { key: string; value: string }) => ({ key: e.key, value: e.value, updatedAt: now })),
       target: input.target ?? null,
     };
-    if (this.useMongo()) {
-      await this.collection('projects').insertOne(project);
-    } else {
-      this.projects.set(projectId, project);
-    }
-    this.projectWorkspace.set(projectId, workspaceId);
+    await this.collection('projects').insertOne(project);
     return {
       id: projectId,
       name: project.name,
@@ -964,12 +767,7 @@ export class MongoDatabase implements Database {
   }
 
   async getProject(id: string): Promise<Project | undefined> {
-    if (this.useMongo()) {
-      const doc = await this.collection('projects').findOne({ id });
-      if (!doc) return undefined;
-      return this.docToProject(doc);
-    }
-    const doc = this.projects.get(id);
+    const doc = await this.collection('projects').findOne({ id });
     if (!doc) return undefined;
     return this.docToProject(doc);
   }
@@ -998,13 +796,8 @@ export class MongoDatabase implements Database {
   }
 
   async listProjects(workspaceId: string): Promise<Project[]> {
-    if (this.useMongo()) {
-      const docs = await this.collection('projects').find({ workspaceId }).toArray();
-      return docs.map((d: any) => this.docToProject(d));
-    }
-    return Array.from(this.projects.values())
-      .filter(p => p.workspaceId === workspaceId)
-      .map(p => this.docToProject(p));
+    const docs = await this.collection('projects').find({ workspaceId }).toArray();
+    return docs.map((d: any) => this.docToProject(d));
   }
 
   async updateProject(
@@ -1020,58 +813,31 @@ export class MongoDatabase implements Database {
       };
     },
   ): Promise<Project | undefined> {
-    if (this.useMongo()) {
-      const set: Record<string, unknown> = { updatedAt: isoNow() };
-      if (update.name !== undefined) set.name = update.name;
-      if (update.branch !== undefined) set.branch = update.branch;
-      if (update.config) {
-        if (update.config.buildCommand !== undefined) set['config.buildCommand'] = update.config.buildCommand;
-        if (update.config.startCommand !== undefined) set['config.startCommand'] = update.config.startCommand;
-        if (update.config.port !== undefined) set['config.port'] = update.config.port;
-        if (update.config.rootDirectory !== undefined) set['config.rootDirectory'] = update.config.rootDirectory;
-      }
-      await this.collection('projects').updateOne({ id }, { $set: set });
-      const doc = await this.collection('projects').findOne({ id });
-      if (!doc) return undefined;
-      return this.docToProject(doc);
-    }
-    const doc = this.projects.get(id);
-    if (!doc) return undefined;
-    if (update.name !== undefined) doc.name = update.name;
-    if (update.branch !== undefined) doc.branch = update.branch;
+    const set: Record<string, unknown> = { updatedAt: isoNow() };
+    if (update.name !== undefined) set.name = update.name;
+    if (update.branch !== undefined) set.branch = update.branch;
     if (update.config) {
-      if (update.config.buildCommand !== undefined) doc.config.buildCommand = update.config.buildCommand;
-      if (update.config.startCommand !== undefined) doc.config.startCommand = update.config.startCommand;
-      if (update.config.port !== undefined) doc.config.port = update.config.port;
-      if (update.config.rootDirectory !== undefined) doc.config.rootDirectory = update.config.rootDirectory;
+      if (update.config.buildCommand !== undefined) set['config.buildCommand'] = update.config.buildCommand;
+      if (update.config.startCommand !== undefined) set['config.startCommand'] = update.config.startCommand;
+      if (update.config.port !== undefined) set['config.port'] = update.config.port;
+      if (update.config.rootDirectory !== undefined) set['config.rootDirectory'] = update.config.rootDirectory;
     }
-    doc.updatedAt = isoNow();
+    await this.collection('projects').updateOne({ id }, { $set: set });
+    const doc = await this.collection('projects').findOne({ id });
+    if (!doc) return undefined;
     return this.docToProject(doc);
   }
 
   async deleteProject(id: string): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('projects').deleteOne({ id });
-      await this.collection('deployments').deleteMany({ projectId: id });
-      this.projectWorkspace.delete(id);
-      return;
-    }
-    this.projects.delete(id);
-    this.projectWorkspace.delete(id);
-    for (const [did, dep] of this.deployments.entries()) {
-      if (dep.projectId === id) this.deployments.delete(did);
-    }
+    await this.collection('projects').deleteOne({ id });
+    await this.collection('deployments').deleteMany({ projectId: id });
+    return;
   }
 
   async getEnvVars(projectId: string): Promise<EnvVarRecord[]> {
-    if (this.useMongo()) {
-      const doc = await this.collection('projects').findOne({ id: projectId });
-      if (!doc) return [];
-      return doc.env.map((e: any) => ({ key: e.key, updatedAt: e.updatedAt }));
-    }
-    const doc = this.projects.get(projectId);
+    const doc = await this.collection('projects').findOne({ id: projectId });
     if (!doc) return [];
-    return doc.env.map(e => ({ key: e.key, updatedAt: e.updatedAt }));
+    return doc.env.map((e: any) => ({ key: e.key, updatedAt: e.updatedAt }));
   }
 
   async saveEnvVars(
@@ -1079,16 +845,9 @@ export class MongoDatabase implements Database {
     values: { key: string; value: string | null }[],
   ): Promise<EnvVarRecord[]> {
     const now = isoNow();
-    if (this.useMongo()) {
-      const env = values.map(v => ({ key: v.key, value: v.value, updatedAt: now }));
-      await this.collection('projects').updateOne({ id: projectId }, { $set: { env, updatedAt: now } });
-      return env.map(e => ({ key: e.key, updatedAt: e.updatedAt }));
-    }
-    const doc = this.projects.get(projectId);
-    if (!doc) return [];
-    doc.env = values.map(v => ({ key: v.key, value: v.value, updatedAt: now }));
-    doc.updatedAt = now;
-    return doc.env.map(e => ({ key: e.key, updatedAt: e.updatedAt }));
+    const env = values.map(v => ({ key: v.key, value: v.value, updatedAt: now }));
+    await this.collection('projects').updateOne({ id: projectId }, { $set: { env, updatedAt: now } });
+    return env.map(e => ({ key: e.key, updatedAt: e.updatedAt }));
   }
 
   // ── deployments ──────────────────────────────────────────────────────────────
@@ -1128,11 +887,7 @@ export class MongoDatabase implements Database {
       previousLiveId: options.previousLiveId ?? null,
       providerReleaseId: options.providerReleaseId ?? null,
     };
-    if (this.useMongo()) {
-      await this.collection('deployments').insertOne(deployment);
-    } else {
-      this.deployments.set(deploymentId, deployment);
-    }
+    await this.collection('deployments').insertOne(deployment);
     return {
       id: deployment.id,
       projectId: deployment.projectId,
@@ -1152,12 +907,7 @@ export class MongoDatabase implements Database {
   }
 
   async getDeployment(id: string): Promise<Deployment | undefined> {
-    if (this.useMongo()) {
-      const doc = await this.collection('deployments').findOne({ id });
-      if (!doc) return undefined;
-      return this.docToDeployment(doc);
-    }
-    const doc = this.deployments.get(id);
+    const doc = await this.collection('deployments').findOne({ id });
     if (!doc) return undefined;
     return this.docToDeployment(doc);
   }
@@ -1182,77 +932,39 @@ export class MongoDatabase implements Database {
   }
 
   async deploymentsOfProject(projectId: string): Promise<Deployment[]> {
-    if (this.useMongo()) {
-      const docs = await this.collection('deployments').find({ projectId }).sort({ createdAt: -1 }).toArray();
-      return docs.map((d: any) => this.docToDeployment(d));
-    }
-    return Array.from(this.deployments.values())
-      .filter(d => d.projectId === projectId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((d: any) => this.docToDeployment(d));
+    const docs = await this.collection('deployments').find({ projectId }).sort({ createdAt: -1 }).toArray();
+    return docs.map((d: any) => this.docToDeployment(d));
   }
 
   async allDeployments(workspaceId: string): Promise<Deployment[]> {
-    if (this.useMongo()) {
-      const projectIds = Array.from(this.projectWorkspace.entries())
-        .filter(([, wid]) => wid === workspaceId)
-        .map(([pid]) => pid);
-      const docs = await this.collection('deployments').find({ projectId: { $in: projectIds } }).sort({ createdAt: -1 }).toArray();
-      return docs.map((d: any) => this.docToDeployment(d));
-    }
-    const projectIds = Array.from(this.projectWorkspace.entries())
-      .filter(([, wid]) => wid === workspaceId)
-      .map(([pid]) => pid);
-    return Array.from(this.deployments.values())
-      .filter(d => projectIds.includes(d.projectId))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((d: any) => this.docToDeployment(d));
+    const projectIds = Array.from(await this.collection('projects').find({ workspaceId }, { projection: { id: 1 } }).toArray()).map((p: any) => p.id);
+    const docs = await this.collection('deployments').find({ projectId: { $in: projectIds } }).sort({ createdAt: -1 }).toArray();
+    return docs.map((d: any) => this.docToDeployment(d));
   }
 
   async latestDeployment(projectId: string): Promise<Deployment | undefined> {
-    if (this.useMongo()) {
-      const doc = await this.collection('deployments').findOne({ projectId }, { sort: { createdAt: -1 } });
-      if (!doc) return undefined;
-      return this.docToDeployment(doc);
-    }
-    const deployments = Array.from(this.deployments.values()).filter(d => d.projectId === projectId);
-    if (deployments.length === 0) return undefined;
-    deployments.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return this.docToDeployment(deployments[0]);
+    const doc = await this.collection('deployments').findOne({ projectId }, { sort: { createdAt: -1 } });
+    if (!doc) return undefined;
+    return this.docToDeployment(doc);
   }
 
   async markLive(projectId: string, deploymentId: string): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('deployments').updateMany({ projectId }, { $set: { live: false } });
-      await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { live: true } });
-      await this.collection('projects').updateOne({ id: projectId }, { $set: { liveDeploymentId: deploymentId } });
-      return;
-    }
-    for (const d of this.deployments.values()) {
-      if (d.projectId === projectId) d.live = false;
-    }
-    const dep = this.deployments.get(deploymentId);
-    if (dep) dep.live = true;
-    const project = this.projects.get(projectId);
-    if (project) project.liveDeploymentId = deploymentId;
+    await this.collection('deployments').updateMany({ projectId }, { $set: { live: false } });
+    await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { live: true } });
+    await this.collection('projects').updateOne({ id: projectId }, { $set: { liveDeploymentId: deploymentId } });
+    return;
   }
 
   async unmarkLive(projectId: string, deploymentId: string): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('deployments').updateOne(
-        { id: deploymentId, projectId },
-        { $set: { live: false } },
-      );
-      await this.collection('projects').updateOne(
-        { id: projectId, liveDeploymentId: deploymentId },
-        { $set: { liveDeploymentId: null } },
-      );
-      return;
-    }
-    const deployment = this.deployments.get(deploymentId);
-    if (deployment && deployment.projectId === projectId) deployment.live = false;
-    const project = this.projects.get(projectId);
-    if (project && project.liveDeploymentId === deploymentId) project.liveDeploymentId = null;
+    await this.collection('deployments').updateOne(
+      { id: deploymentId, projectId },
+      { $set: { live: false } },
+    );
+    await this.collection('projects').updateOne(
+      { id: projectId, liveDeploymentId: deploymentId },
+      { $set: { liveDeploymentId: null } },
+    );
+    return;
   }
 
   async rollbackTo(projectId: string, deploymentId: string): Promise<Deployment | undefined> {
@@ -1260,45 +972,26 @@ export class MongoDatabase implements Database {
   }
 
   async setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('deployments').updateOne(
-        { id: deploymentId },
-        { $set: { providerReleaseId: releaseId } },
-      );
-      return;
-    }
-    const deployment = this.deployments.get(deploymentId);
-    if (deployment) deployment.providerReleaseId = releaseId;
+    await this.collection('deployments').updateOne(
+      { id: deploymentId },
+      { $set: { providerReleaseId: releaseId } },
+    );
+    return;
   }
 
   async setDeploymentUrl(deploymentId: string, url: string): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { url } });
-      return;
-    }
-    const deployment = this.deployments.get(deploymentId);
-    if (deployment) deployment.url = url;
+    await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { url } });
+    return;
   }
 
   async setProjectUrl(projectId: string, url: string): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('projects').updateOne({ id: projectId }, { $set: { url, updatedAt: isoNow() } });
-      return;
-    }
-    const project = this.projects.get(projectId);
-    if (project) {
-      project.url = url;
-      project.updatedAt = isoNow();
-    }
+    await this.collection('projects').updateOne({ id: projectId }, { $set: { url, updatedAt: isoNow() } });
+    return;
   }
 
   async finishDeployment(deploymentId: string, state: DeploymentState): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { state } });
-      return;
-    }
-    const dep = this.deployments.get(deploymentId);
-    if (dep) dep.state = state;
+    await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { state } });
+    return;
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────
@@ -1307,19 +1000,16 @@ export class MongoDatabase implements Database {
     deploymentId: string,
     entries: [BuildStepId, 'stdout' | 'stderr', string][],
   ): Promise<void> {
-    if (this.useMongo()) {
-      const existing = await this.collection('buildLogs').findOne({ deploymentId });
-      const lines: BuildLogLine[] = existing ? existing.lines : [];
-      let n = lines.length;
-      for (const [step, stream, text] of entries) {
-        lines.push({ n: ++n, at: isoNow(), step, stream, text });
-      }
-      if (existing) {
-        await this.collection('buildLogs').updateOne({ deploymentId }, { $set: { lines } });
-      } else {
-        await this.collection('buildLogs').insertOne({ _id: newId('buildlog'), deploymentId, lines });
-      }
-      return;
+    const existing = await this.collection('buildLogs').findOne({ deploymentId });
+    const lines: BuildLogLine[] = existing ? existing.lines : [];
+    let n = lines.length;
+    for (const [step, stream, text] of entries) {
+      lines.push({ n: ++n, at: isoNow(), step, stream, text });
+    }
+    if (existing) {
+      await this.collection('buildLogs').updateOne({ deploymentId }, { $set: { lines } });
+    } else {
+      await this.collection('buildLogs').insertOne({ _id: newId('buildlog'), deploymentId, lines });
     }
     return;
   }
@@ -1335,12 +1025,9 @@ export class MongoDatabase implements Database {
     deploymentId: string,
     after: number,
   ): Promise<{ lines: BuildLogLine[]; end: number }> {
-    if (this.useMongo()) {
-      const doc = await this.collection('buildLogs').findOne({ deploymentId });
-      const lines = doc ? doc.lines.filter((l: BuildLogLine) => l.n > after) : [];
-      return { lines, end: doc ? doc.lines.length : 0 };
-    }
-    return { lines: [], end: 0 };
+    const doc = await this.collection('buildLogs').findOne({ deploymentId });
+    const lines = doc ? doc.lines.filter((l: BuildLogLine) => l.n > after) : [];
+    return { lines, end: doc ? doc.lines.length : 0 };
   }
 
   async getRuntimeLog(
@@ -1373,15 +1060,8 @@ export class MongoDatabase implements Database {
       deployment: null,
       detail,
     };
-    if (this.useMongo()) {
-      await this.collection('activity').insertOne(doc);
-      this.activityOrder.push(doc);
-      if (this.activityOrder.length > MAX_ACTIVITY_LOG) this.activityOrder.shift();
-    } else {
-      this.activity.set(id, doc);
-      this.activityOrder.push(doc);
-      if (this.activityOrder.length > MAX_ACTIVITY_LOG) this.activityOrder.shift();
-    }
+    await this.collection('activity').insertOne(doc);
+    return;
   }
 
   async activityPage(
@@ -1389,22 +1069,10 @@ export class MongoDatabase implements Database {
     limit: number,
     workspaceId?: string,
   ): Promise<ActivityPage> {
-    let items: ActivityDoc[];
-    if (this.useMongo()) {
-      const filter: Record<string, unknown> = {};
-      if (workspaceId) filter.workspaceId = workspaceId;
-      const cursor = this.collection('activity').find(filter).sort({ at: -1 });
-      if (afterCursor) {
-        const ref = Array.from(this.activity.values()).find((a: ActivityDoc) => a.id === afterCursor);
-        if (ref) cursor.filter({ at: { $lt: ref.at } });
-      }
-      items = await cursor.limit(limit).toArray();
-    } else {
-      items = this.activityOrder
-        .filter(a => !workspaceId || a.workspaceId === workspaceId)
-        .filter(a => !afterCursor || a.at < (this.activity.get(afterCursor)?.at ?? ''))
-        .slice(0, limit);
-    }
+    const filter: Record<string, unknown> = {};
+    if (workspaceId) filter.workspaceId = workspaceId;
+    const cursor = this.collection('activity').find(filter).sort({ at: -1 });
+    const items = await cursor.limit(limit).toArray();
     const nextCursor = items.length > 0 ? items[items.length - 1].id : null;
     return {
       items: items.map((d: any) => ({
@@ -1439,295 +1107,180 @@ export class MongoDatabase implements Database {
     const id = newId('req');
     const at = isoNow();
     const doc: RequestDoc = { _id: id, deploymentId: deployment.id, error, city, status, latencyMs, path, at };
-    if (this.useMongo()) {
-      await this.collection('requests').insertOne(doc);
-      const count = await this.collection('requests').countDocuments();
-      if (count > MAX_REQUEST_LOG) {
-        const oldest = await this.collection('requests').find().sort({ at: 1 }).limit(count - MAX_REQUEST_LOG).toArray();
-        await this.collection('requests').deleteMany({ _id: { $in: oldest.map((d: any) => d._id) } });
-      }
-    } else {
-      this.requests.push(doc);
-      if (this.requests.length > MAX_REQUEST_LOG) this.requests.shift();
+    await this.collection('requests').insertOne(doc);
+    const count = await this.collection('requests').countDocuments();
+    if (count > MAX_REQUEST_LOG) {
+      const oldest = await this.collection('requests').find().sort({ at: 1 }).limit(count - MAX_REQUEST_LOG).toArray();
+      await this.collection('requests').deleteMany({ _id: { $in: oldest.map((d: any) => d._id) } });
     }
+    return;
   }
 
   async getRequests(): Promise<TrafficPoint[]> {
-    if (this.useMongo()) {
-      const docs = await this.collection('requests').find().sort({ at: -1 }).limit(1000).toArray();
-      return docs.map((d: any) => ({ at: d.at, projectId: '', error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
-    }
-    return this.requests.slice().reverse().slice(0, 1000).map((d: any) => ({ at: d.at, projectId: '', error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
+    const docs = await this.collection('requests').find().sort({ at: -1 }).limit(1000).toArray();
+    return docs.map((d: any) => ({ at: d.at, projectId: '', error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
   }
 
   async requestsOfProject(projectId: string): Promise<TrafficPoint[]> {
-    if (this.useMongo()) {
-      const docs = await this.collection('requests').find({ deploymentId: projectId }).sort({ at: -1 }).limit(1000).toArray();
-      return docs.map((d: any) => ({ at: d.at, projectId, error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
-    }
-    return this.requests
-      .filter(d => d.deploymentId === projectId)
-      .slice()
-      .reverse()
-      .slice(0, 1000)
-      .map((d: any) => ({ at: d.at, projectId, error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
+    const docs = await this.collection('requests').find({ deploymentId: projectId }).sort({ at: -1 }).limit(1000).toArray();
+    return docs.map((d: any) => ({ at: d.at, projectId, error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
   }
 
   async getLiveDeployments(): Promise<Deployment[]> {
-    if (this.useMongo()) {
-      const docs = await this.collection('deployments').find({ live: true }).toArray();
-      return docs.map((d: any) => this.docToDeployment(d));
-    }
-    return Array.from(this.deployments.values())
-      .filter(d => d.live)
-      .map((d: any) => this.docToDeployment(d));
+    const docs = await this.collection('deployments').find({ live: true }).toArray();
+    return docs.map((d: any) => this.docToDeployment(d));
   }
 
   // ── git ──────────────────────────────────────────────────────────────────────
 
   async saveNairaCloudConnection(connection: import('./database.js').EncryptedProviderConnection): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('nairaCloudConnections').updateOne(
-        { userId: connection.userId },
-        { $set: { ...connection }, $setOnInsert: { _id: connection.userId } },
-        { upsert: true },
-      );
-      return;
-    }
-    this.nairaCloudConnections.set(connection.userId, { ...connection });
+    await this.collection('nairaCloudConnections').updateOne(
+      { userId: connection.userId },
+      { $set: { ...connection }, $setOnInsert: { _id: connection.userId } },
+      { upsert: true },
+    );
+    return;
   }
 
   async getNairaCloudConnection(userId: string): Promise<import('./database.js').EncryptedProviderConnection | undefined> {
-    if (this.useMongo()) {
-      const row = await this.collection('nairaCloudConnections').findOne({ userId });
-      if (!row) return undefined;
-      return { userId: row.userId, ciphertext: row.ciphertext, iv: row.iv, authTag: row.authTag, keyHint: row.keyHint, updatedAt: row.updatedAt };
-    }
-    const row = this.nairaCloudConnections.get(userId);
-    return row ? { ...row } : undefined;
+    const row = await this.collection('nairaCloudConnections').findOne({ userId });
+    if (!row) return undefined;
+    return { userId: row.userId, ciphertext: row.ciphertext, iv: row.iv, authTag: row.authTag, keyHint: row.keyHint, updatedAt: row.updatedAt };
   }
 
   async deleteNairaCloudConnection(userId: string): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('nairaCloudConnections').deleteOne({ userId });
-      return;
-    }
-    this.nairaCloudConnections.delete(userId);
+    await this.collection('nairaCloudConnections').deleteOne({ userId });
+    return;
   }
 
   async createInfrastructureSshKey(input: Omit<import('./database.js').InfrastructureSshKey, 'id' | 'createdAt'>): Promise<import('./database.js').InfrastructureSshKey> {
     const key = { ...input, id: newId('sshkey'), createdAt: isoNow() };
-    if (this.useMongo()) {
-      await this.collection('infrastructureSshKeys').insertOne({ _id: key.id, ...key });
-    } else {
-      const duplicate = [...this.infrastructureSshKeys.values()].some((item) => item.workspaceId === input.workspaceId && item.fingerprint === input.fingerprint);
-      if (duplicate) throw new Error('SSH key fingerprint already exists in this workspace.');
-      this.infrastructureSshKeys.set(key.id, key);
-    }
+    await this.collection('infrastructureSshKeys').insertOne({ _id: key.id, ...key });
     return key;
   }
 
   async listInfrastructureSshKeys(workspaceId: string): Promise<import('./database.js').InfrastructureSshKey[]> {
-    if (this.useMongo()) {
-      const rows = await this.collection('infrastructureSshKeys').find({ workspaceId }).sort({ createdAt: -1 }).toArray();
-      return rows.map((row: any) => ({ id: row.id, workspaceId: row.workspaceId, name: row.name, publicKey: row.publicKey, fingerprint: row.fingerprint, createdAt: row.createdAt }));
-    }
-    return [...this.infrastructureSshKeys.values()].filter((key) => key.workspaceId === workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((key) => ({ ...key }));
+    const rows = await this.collection('infrastructureSshKeys').find({ workspaceId }).sort({ createdAt: -1 }).toArray();
+    return rows.map((row: any) => ({ id: row.id, workspaceId: row.workspaceId, name: row.name, publicKey: row.publicKey, fingerprint: row.fingerprint, createdAt: row.createdAt }));
   }
 
   async deleteInfrastructureSshKey(workspaceId: string, id: string): Promise<boolean> {
-    if (this.useMongo()) {
-      const result = await this.collection('infrastructureSshKeys').deleteOne({ _id: id, workspaceId });
-      return result.deletedCount === 1;
-    }
-    const key = this.infrastructureSshKeys.get(id);
-    if (!key || key.workspaceId !== workspaceId) return false;
-    return this.infrastructureSshKeys.delete(id);
+    const result = await this.collection('infrastructureSshKeys').deleteOne({ _id: id, workspaceId });
+    return result.deletedCount === 1;
   }
 
   async createInfrastructureResource(input: Omit<import('./database.js').InfrastructureResource, 'id' | 'createdAt' | 'updatedAt'>): Promise<import('./database.js').InfrastructureResource> {
-    const collection = this.useMongo() ? this.collection('infrastructureResources') : null;
-    if (input.legacyResourceId) {
-      const existing = collection ? await collection.findOne({ workspaceId: input.workspaceId, kind: input.kind, legacyResourceId: input.legacyResourceId }) : [...this.infrastructureResources.values()].find((item) => item.workspaceId === input.workspaceId && item.kind === input.kind && item.legacyResourceId === input.legacyResourceId);
-      if (existing) return this.mapInfrastructureResource(existing);
-    }
     const now = isoNow();
     const resource = { ...input, id: newId('infra'), createdAt: now, updatedAt: now };
-    if (collection) {
-      try { await collection.insertOne({ _id: resource.id, ...resource }); }
-      catch (error) {
-        if (input.legacyResourceId) {
-          const existing = await collection.findOne({ workspaceId: input.workspaceId, kind: input.kind, legacyResourceId: input.legacyResourceId });
-          if (existing) return this.mapInfrastructureResource(existing);
-        }
-        throw error;
-      }
-    } else this.infrastructureResources.set(resource.id, resource);
+    await this.collection('infrastructureResources').insertOne({ _id: resource.id, ...resource });
     return resource;
+  }
+
+  async listInfrastructureResources(workspaceId: string, kind?: import('./database.js').InfrastructureResourceKind): Promise<import('./database.js').InfrastructureResource[]> {
+    const query = kind ? { workspaceId, kind } : { workspaceId };
+    const rows = await this.collection('infrastructureResources').find(query).sort({ createdAt: -1 }).toArray();
+    return rows.map((row: any) => this.mapInfrastructureResource(row));
+  }
+
+  async deleteInfrastructureResource(workspaceId: string, id: string): Promise<boolean> {
+    const result = await this.collection('infrastructureResources').deleteOne({ _id: id, workspaceId });
+    return result.deletedCount === 1;
+  }
+
+  async updateInfrastructureResourceStatus(workspaceId: string, id: string, status: import('./database.js').InfrastructureResourceStatus): Promise<import('./database.js').InfrastructureResource | undefined> {
+    const updatedAt = isoNow();
+    await this.collection('infrastructureResources').updateOne(
+      { _id: id, workspaceId },
+      { $set: { status, updatedAt } },
+    );
+    return this.getInfrastructureResource(workspaceId, id);
+  }
+
+  async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
+    const row = await this.collection('infrastructureResources').findOne({ _id: id, workspaceId });
+    return row ? this.mapInfrastructureResource(row) : undefined;
   }
 
   private mapInfrastructureResource(row: any): import('./database.js').InfrastructureResource {
     return { id: row.id ?? row._id, workspaceId: row.workspaceId, kind: row.kind, name: row.name, status: row.status, provider: row.provider, region: row.region ?? null, legacyResourceId: row.legacyResourceId ?? null, cpu: row.cpu ?? null, memoryMb: row.memoryMb ?? null, diskGb: row.diskGb ?? null, createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
 
-  async listInfrastructureResources(workspaceId: string, kind?: import('./database.js').InfrastructureResourceKind): Promise<import('./database.js').InfrastructureResource[]> {
-    if (this.useMongo()) {
-      const query = kind ? { workspaceId, kind } : { workspaceId };
-      const rows = await this.collection('infrastructureResources').find(query).sort({ createdAt: -1 }).toArray();
-      return rows.map((row: any) => this.mapInfrastructureResource(row));
-    }
-    return [...this.infrastructureResources.values()].filter((item) => item.workspaceId === workspaceId && (!kind || item.kind === kind)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((item) => ({ ...item }));
-  }
-
-  async deleteInfrastructureResource(workspaceId: string, id: string): Promise<boolean> {
-    if (this.useMongo()) {
-      const result = await this.collection('infrastructureResources').deleteOne({ _id: id, workspaceId });
-      return result.deletedCount === 1;
-    }
-    const item = this.infrastructureResources.get(id);
-    if (!item || item.workspaceId !== workspaceId) return false;
-    return this.infrastructureResources.delete(id);
-  }
-
-  async updateInfrastructureResourceStatus(workspaceId: string, id: string, status: import('./database.js').InfrastructureResourceStatus): Promise<import('./database.js').InfrastructureResource | undefined> {
-    const updatedAt = isoNow();
-    if (this.useMongo()) {
-      await this.collection('infrastructureResources').updateOne(
-        { _id: id, workspaceId },
-        { $set: { status, updatedAt } },
-      );
-      return this.getInfrastructureResource(workspaceId, id);
-    }
-    const item = this.infrastructureResources.get(id);
-    if (!item || item.workspaceId !== workspaceId) return undefined;
-    const updated = { ...item, status, updatedAt };
-    this.infrastructureResources.set(id, updated);
-    return { ...updated };
-  }
-
-  async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
-    if (this.useMongo()) {
-      const row = await this.collection('infrastructureResources').findOne({ _id: id, workspaceId });
-      return row ? this.mapInfrastructureResource(row) : undefined;
-    }
-    const item = this.infrastructureResources.get(id);
-    return item?.workspaceId === workspaceId ? { ...item } : undefined;
-  }
-
   async createInfrastructureTenantMapping(mapping: import('./database.js').InfrastructureTenantMapping): Promise<void> {
-    if (this.useMongo()) {
-      const collection = this.collection('infrastructureTenantMappings');
-      const existing = await collection.findOne({ legacyUserId: mapping.legacyUserId });
-      if (existing) {
-        if (existing.legacyOrganizationId !== mapping.legacyOrganizationId ||
-            existing.deplogramUserId !== mapping.deplogramUserId || existing.workspaceId !== mapping.workspaceId) {
-          throw new Error('Legacy infrastructure identity is already mapped to a different Deplogram tenant.');
-        }
-        return;
+    const collection = this.collection('infrastructureTenantMappings');
+    const existing = await collection.findOne({ legacyUserId: mapping.legacyUserId });
+    if (existing) {
+      if (existing.legacyOrganizationId !== mapping.legacyOrganizationId ||
+          existing.deplogramUserId !== mapping.deplogramUserId || existing.workspaceId !== mapping.workspaceId) {
+        throw new Error('Legacy infrastructure identity is already mapped to a different Deplogram tenant.');
       }
-      await collection.insertOne({ _id: mapping.legacyUserId, ...mapping });
       return;
     }
-    const existing = this.infrastructureTenantMappings.get(mapping.legacyUserId);
-    if (existing && (existing.legacyOrganizationId !== mapping.legacyOrganizationId ||
-        existing.deplogramUserId !== mapping.deplogramUserId || existing.workspaceId !== mapping.workspaceId)) {
-      throw new Error('Legacy infrastructure identity is already mapped to a different Deplogram tenant.');
-    }
-    if (!existing) this.infrastructureTenantMappings.set(mapping.legacyUserId, { ...mapping });
+    await collection.insertOne({ _id: mapping.legacyUserId, ...mapping });
+    return;
   }
 
   async getInfrastructureTenantMapping(legacyUserId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
-    if (this.useMongo()) {
-      const row = await this.collection('infrastructureTenantMappings').findOne({ legacyUserId });
-      if (!row) return undefined;
-      return {
-        legacyUserId: row.legacyUserId,
-        legacyOrganizationId: row.legacyOrganizationId ?? null,
-        deplogramUserId: row.deplogramUserId,
-        workspaceId: row.workspaceId,
-        mappedAt: row.mappedAt,
-      };
-    }
-    const row = this.infrastructureTenantMappings.get(legacyUserId);
-    return row ? { ...row } : undefined;
+    const row = await this.collection('infrastructureTenantMappings').findOne({ legacyUserId });
+    if (!row) return undefined;
+    return {
+      legacyUserId: row.legacyUserId,
+      legacyOrganizationId: row.legacyOrganizationId ?? null,
+      deplogramUserId: row.deplogramUserId,
+      workspaceId: row.workspaceId,
+      mappedAt: row.mappedAt,
+    };
   }
 
   async getInfrastructureTenantMappingByLegacyOrganizationId(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureTenantMapping | undefined> {
-    if (this.useMongo()) {
-      const row = await this.collection('infrastructureTenantMappings').findOne({ legacyOrganizationId });
-      if (!row) return undefined;
-      return {
-        legacyUserId: row.legacyUserId,
-        legacyOrganizationId: row.legacyOrganizationId ?? null,
-        deplogramUserId: row.deplogramUserId,
-        workspaceId: row.workspaceId,
-        mappedAt: row.mappedAt,
-      };
-    }
-    const row = [...this.infrastructureTenantMappings.values()].find((item) => item.legacyOrganizationId === legacyOrganizationId);
-    return row ? { ...row } : undefined;
+    const row = await this.collection('infrastructureTenantMappings').findOne({ legacyOrganizationId });
+    if (!row) return undefined;
+    return {
+      legacyUserId: row.legacyUserId,
+      legacyOrganizationId: row.legacyOrganizationId ?? null,
+      deplogramUserId: row.deplogramUserId,
+      workspaceId: row.workspaceId,
+      mappedAt: row.mappedAt,
+    };
   }
 
   async createInfrastructureOrganizationMapping(mapping: import('./database.js').InfrastructureOrganizationMapping): Promise<void> {
-    if (this.useMongo()) {
-      const collection = this.collection('infrastructureOrganizationMappings');
-      const existing = await collection.findOne({ legacyOrganizationId: mapping.legacyOrganizationId });
-      if (existing) {
-        if (existing.workspaceId !== mapping.workspaceId) throw new Error('Legacy infrastructure organization is already mapped to another Deplogram workspace.');
-        return;
-      }
-      try {
-        await collection.insertOne({ _id: mapping.legacyOrganizationId, ...mapping });
-      } catch (error) {
-        const raced = await collection.findOne({ legacyOrganizationId: mapping.legacyOrganizationId });
-        if (raced?.workspaceId === mapping.workspaceId) return;
-        throw error;
-      }
+    const collection = this.collection('infrastructureOrganizationMappings');
+    const existing = await collection.findOne({ legacyOrganizationId: mapping.legacyOrganizationId });
+    if (existing) {
+      if (existing.workspaceId !== mapping.workspaceId) throw new Error('Legacy infrastructure organization is already mapped to another Deplogram workspace.');
       return;
     }
-    const existing = this.infrastructureOrganizationMappings.get(mapping.legacyOrganizationId);
-    if (existing && existing.workspaceId !== mapping.workspaceId) throw new Error('Legacy infrastructure organization is already mapped to another Deplogram workspace.');
-    if (!existing) this.infrastructureOrganizationMappings.set(mapping.legacyOrganizationId, { ...mapping });
+    try {
+      await collection.insertOne({ _id: mapping.legacyOrganizationId, ...mapping });
+    } catch (error) {
+      const raced = await collection.findOne({ legacyOrganizationId: mapping.legacyOrganizationId });
+      if (raced?.workspaceId === mapping.workspaceId) return;
+      throw error;
+    }
+    return;
   }
 
   async getInfrastructureOrganizationMapping(legacyOrganizationId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
-    if (this.useMongo()) {
-      const row = await this.collection('infrastructureOrganizationMappings').findOne({ legacyOrganizationId });
-      return row ? { legacyOrganizationId: row.legacyOrganizationId, workspaceId: row.workspaceId, mappedAt: row.mappedAt } : undefined;
-    }
-    const row = this.infrastructureOrganizationMappings.get(legacyOrganizationId);
-    return row ? { ...row } : undefined;
+    const row = await this.collection('infrastructureOrganizationMappings').findOne({ legacyOrganizationId });
+    return row ? { legacyOrganizationId: row.legacyOrganizationId, workspaceId: row.workspaceId, mappedAt: row.mappedAt } : undefined;
   }
 
-
   async getInfrastructureOrganizationMappingByWorkspaceId(workspaceId: string): Promise<import('./database.js').InfrastructureOrganizationMapping | undefined> {
-    if (this.useMongo()) {
-      const row = await this.collection('infrastructureOrganizationMappings').findOne({ workspaceId });
-      return row ? { legacyOrganizationId: row.legacyOrganizationId, workspaceId: row.workspaceId, mappedAt: row.mappedAt } : undefined;
-    }
-    const row = [...this.infrastructureOrganizationMappings.values()].find((item) => item.workspaceId === workspaceId);
-    return row ? { ...row } : undefined;
+    const row = await this.collection('infrastructureOrganizationMappings').findOne({ workspaceId });
+    return row ? { legacyOrganizationId: row.legacyOrganizationId, workspaceId: row.workspaceId, mappedAt: row.mappedAt } : undefined;
   }
 
   async getConnection(userId: string): Promise<GitConnection> {
-    if (this.useMongo()) {
-      const doc = await this.collection('gitConnections').findOne({ userId });
-      if (!doc) return { provider: 'github', connected: false, account: null };
-      return { provider: 'github', connected: doc.connected, account: doc.account };
-    }
-    return { provider: 'github', connected: false, account: null };
+    const doc = await this.collection('gitConnections').findOne({ userId });
+    if (!doc) return { provider: 'github', connected: false, account: null };
+    return { provider: 'github', connected: doc.connected, account: doc.account };
   }
 
   async getRepositories(userId: string, q?: string): Promise<GitRepository[]> {
-    if (this.useMongo()) {
-      const filter: Record<string, unknown> = { userId };
-      if (q) filter.fullName = { $regex: q, $options: 'i' };
-      const docs = await this.collection('repositories').find(filter).toArray();
-      return docs.map((d: any) => ({ id: d.id, fullName: d.fullName, private: d.private, defaultBranch: d.defaultBranch, updatedAt: d.updatedAt, projectId: d.projectId }));
-    }
-    return Array.from(this.repositories.values())
-      .filter(r => r.userId === userId && (!q || r.fullName.toLowerCase().includes(q.toLowerCase())))
-      .map(r => ({ id: r.id, fullName: r.fullName, private: r.private, defaultBranch: r.defaultBranch, updatedAt: r.updatedAt, projectId: r.projectId }));
+    const filter: Record<string, unknown> = { userId };
+    if (q) filter.fullName = { $regex: q, $options: 'i' };
+    const docs = await this.collection('repositories').find(filter).toArray();
+    return docs.map((d: any) => ({ id: d.id, fullName: d.fullName, private: d.private, defaultBranch: d.defaultBranch, updatedAt: d.updatedAt, projectId: d.projectId }));
   }
 
   async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
@@ -1783,11 +1336,7 @@ export class MongoDatabase implements Database {
   }
 
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
-    if (this.useMongo()) {
-      const docs = await this.collection('branches').find({ repositoryId }).toArray();
-      return docs.map((d: any) => ({ name: d.name, commit: d.commit }));
-    }
-    const docs = this.branches.get(repositoryId) ?? [];
+    const docs = await this.collection('branches').find({ repositoryId }).toArray();
     return docs.map((d: any) => ({ name: d.name, commit: d.commit }));
   }
 
@@ -1799,7 +1348,6 @@ export class MongoDatabase implements Database {
     const repoDoc = await db.collection('repositories').findOne({ id: repositoryId });
     if (!repoDoc) throw new NotFoundException('Repository not found.');
 
-    // The access token lives on the connection row, not the repository row.
     const connDoc = await db.collection('gitConnections').findOne({ userId: repoDoc.userId });
     const accessToken: string | undefined = connDoc?.accessToken;
     if (!accessToken) throw new NotFoundException('GitHub access token not found. Please reconnect your GitHub account.');
@@ -1817,7 +1365,6 @@ export class MongoDatabase implements Database {
       .map((file) => ({ ...file, path: prefix ? file.path.slice(prefix.length) : file.path }));
     const detection = this.detectRuntime(scopedFiles);
 
-    // Surface variable *names* from .env.example (never values).
     const envFile = scopedFiles.find((f) => f.type === 'blob' && (f.path === '.env.example' || f.path === '.env.sample' || f.path === '.env.template'));
     if (envFile) {
       try {
@@ -1858,10 +1405,6 @@ export class MongoDatabase implements Database {
     }
   }
 
-  /**
-   * Get the contents of a directory in a GitHub repository.
-   * Returns files and subdirectories at the given path.
-   */
   async getDirectoryContents(userId: string, repositoryId: string, path: string = '', branch?: string): Promise<{ name: string; type: 'file' | 'directory'; path: string; size: number }[]> {
     const db = this.db;
     if (!db) throw new NotFoundException('Database not connected.');
@@ -1973,8 +1516,6 @@ export class MongoDatabase implements Database {
   }
 
   private getFileContentFromTree(files: Array<{ path: string; type: string; size: number }>, fileName: string): string | null {
-    // In a real implementation, we would fetch the file content from GitHub API
-    // For now, return null as we only have file names from the tree
     return null;
   }
 
@@ -1989,10 +1530,8 @@ export class MongoDatabase implements Database {
   }
 
   async disconnectGit(userId: string): Promise<void> {
-    if (this.useMongo()) {
-      await this.collection('gitConnections').deleteOne({ userId });
-      return;
-    }
+    await this.collection('gitConnections').deleteOne({ userId });
+    return;
   }
 
   async getGitInstallations(userId: string): Promise<{
@@ -2027,33 +1566,25 @@ export class MongoDatabase implements Database {
     const userId = state;
     if (!userId) throw new Error('GitHub OAuth callback is missing the state (user id)');
     const account = await this.fetchGitHubAccount(accessToken);
-    if (this.useMongo()) {
-      await this.collection('gitConnections').updateOne(
-        { userId },
-        { $set: { connected: true, account, accessToken }, $setOnInsert: { _id: newId('gitconn'), userId } },
-        { upsert: true },
-      );
-      await this.syncGitHubRepositories(userId, accessToken);
-    }
+    await this.collection('gitConnections').updateOne(
+      { userId },
+      { $set: { connected: true, account, accessToken }, $setOnInsert: { _id: newId('gitconn'), userId } },
+      { upsert: true },
+    );
+    await this.syncGitHubRepositories(userId, accessToken);
     return { userId, account };
   }
 
   private async fetchGitHubAccount(accessToken: string): Promise<string> {
-    try {
-      const res = await fetch('https://api.github.com/user', {
-        headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend' },
-      });
-      if (res.ok) {
-        const json: any = await res.json();
-        if (typeof json.login === 'string') return json.login;
-      }
-    } catch {
-      // fall through
-    }
-    return 'github-user';
+    const res = await fetch('https://api.github.com/user', {
+      headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend' },
+    });
+    if (!res.ok) throw new Error('Failed to fetch GitHub account');
+    const json: any = await res.json();
+    if (typeof json.login === 'string') return json.login;
+    throw new Error('GitHub account login not found');
   }
 
-  /** Pull the connected account's repositories from GitHub and store them. */
   private async syncGitHubRepositories(userId: string, accessToken: string): Promise<void> {
     let repos: Array<{ id: number; full_name: string; private: boolean; default_branch: string; updated_at: string }> = [];
     try {
@@ -2070,7 +1601,6 @@ export class MongoDatabase implements Database {
         if (pageRepos.length < 100) break;
       }
     } catch {
-      // leave the existing repositories in place if GitHub is unreachable
       return;
     }
 
@@ -2080,10 +1610,6 @@ export class MongoDatabase implements Database {
     await this.collection('repositories').deleteMany({ userId });
 
     for (const repo of repos) {
-      // Repository rows are scoped per platform user: the same GitHub repo can
-      // be connected by more than one Deplogram account, so the GitHub id alone
-      // is not unique. Keying by user keeps the id deterministic per user and
-      // avoids duplicate-key failures on the shared `_id` index.
       const repoId = `repo_${userId}_${repo.id}`;
       await this.collection('repositories').updateOne(
         { _id: repoId },
@@ -2103,7 +1629,6 @@ export class MongoDatabase implements Database {
       if (!res.ok) return;
       const branches = await res.json();
       if (!Array.isArray(branches)) return;
-      // Clear previous rows so re-syncing does not duplicate branches.
       await this.collection('branches').deleteMany({ repositoryId: repoId });
       for (const b of branches) {
         await this.collection('branches').insertOne({
@@ -2121,22 +1646,12 @@ export class MongoDatabase implements Database {
   // ── CodePad ──────────────────────────────────────────────────────────────────
 
   async listPads(userId: string): Promise<CodePadSummary[]> {
-    if (this.useMongo()) {
-      const docs = await this.collection('pads').find({ userId }).toArray();
-      return docs.map((d: any) => ({ id: d.id, name: d.name, runtime: d.runtime, fileCount: d.files.length, paths: d.files.map((f: any) => f.path), updatedAt: d.updatedAt, projectId: d.projectId }));
-    }
-    return Array.from(this.pads.values())
-      .filter(p => p.userId === userId)
-      .map(p => ({ id: p.id, name: p.name, runtime: p.runtime, fileCount: p.files.length, paths: p.files.map(f => f.path), updatedAt: p.updatedAt, projectId: p.projectId }));
+    const docs = await this.collection('pads').find({ userId }).toArray();
+    return docs.map((d: any) => ({ id: d.id, name: d.name, runtime: d.runtime, fileCount: d.files.length, paths: d.files.map((f: any) => f.path), updatedAt: d.updatedAt, projectId: d.projectId }));
   }
 
   async getPad(id: string): Promise<CodePad | undefined> {
-    if (this.useMongo()) {
-      const doc = await this.collection('pads').findOne({ id });
-      if (!doc) return undefined;
-      return { id: doc.id, name: doc.name, runtime: doc.runtime, entry: doc.entry, projectId: doc.projectId, updatedAt: doc.updatedAt, files: doc.files };
-    }
-    const doc = this.pads.get(id);
+    const doc = await this.collection('pads').findOne({ id });
     if (!doc) return undefined;
     return { id: doc.id, name: doc.name, runtime: doc.runtime, entry: doc.entry, projectId: doc.projectId, updatedAt: doc.updatedAt, files: doc.files };
   }
@@ -2155,93 +1670,50 @@ export class MongoDatabase implements Database {
       updatedAt: now,
       files: [{ path: 'index.html', content: '<h1>Hello</h1>', updatedAt: now }],
     };
-    if (this.useMongo()) {
-      await this.collection('pads').insertOne(pad);
-    } else {
-      this.pads.set(id, pad);
-    }
+    await this.collection('pads').insertOne(pad);
     return { id: pad.id, name: pad.name, runtime: pad.runtime, entry: pad.entry, projectId: pad.projectId, updatedAt: pad.updatedAt, files: pad.files };
   }
 
   async updatePad(id: string, name: string): Promise<CodePad | undefined> {
-    if (this.useMongo()) {
-      await this.collection('pads').updateOne({ id }, { $set: { name, updatedAt: isoNow() } });
-      const doc = await this.collection('pads').findOne({ id });
-      if (!doc) return undefined;
-      return { id: doc.id, name: doc.name, runtime: doc.runtime, entry: doc.entry, projectId: doc.projectId, updatedAt: doc.updatedAt, files: doc.files };
-    }
-    const doc = this.pads.get(id);
+    await this.collection('pads').updateOne({ id }, { $set: { name, updatedAt: isoNow() } });
+    const doc = await this.collection('pads').findOne({ id });
     if (!doc) return undefined;
-    doc.name = name;
-    doc.updatedAt = isoNow();
     return { id: doc.id, name: doc.name, runtime: doc.runtime, entry: doc.entry, projectId: doc.projectId, updatedAt: doc.updatedAt, files: doc.files };
   }
 
   async deletePad(id: string): Promise<boolean> {
-    if (this.useMongo()) {
-      const res = await this.collection('pads').deleteOne({ id });
-      return res.deletedCount > 0;
-    }
-    return this.pads.delete(id);
+    const res = await this.collection('pads').deleteOne({ id });
+    return res.deletedCount > 0;
   }
 
   async savePadFile(id: string, path: string, content: string): Promise<CodePadFile | undefined> {
-    if (this.useMongo()) {
-      const pad = await this.collection('pads').findOne({ id });
-      if (!pad) return undefined;
-      const files = pad.files.map((f: any) => (f.path === path ? { path, content, updatedAt: isoNow() } : f));
-      if (!files.some((f: any) => f.path === path)) files.push({ path, content, updatedAt: isoNow() });
-      await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
-      return { path, content, updatedAt: isoNow() };
-    }
-    const pad = this.pads.get(id);
+    const pad = await this.collection('pads').findOne({ id });
     if (!pad) return undefined;
-    const existing = pad.files.find(f => f.path === path);
-    if (existing) {
-      existing.content = content;
-      existing.updatedAt = isoNow();
-    } else {
-      pad.files.push({ path, content, updatedAt: isoNow() });
-    }
-    pad.updatedAt = isoNow();
-    return { path, content, updatedAt: pad.updatedAt };
+    const files = pad.files.map((f: any) => (f.path === path ? { path, content, updatedAt: isoNow() } : f));
+    if (!files.some((f: any) => f.path === path)) files.push({ path, content, updatedAt: isoNow() });
+    await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
+    return { path, content, updatedAt: isoNow() };
   }
 
   async renamePadFile(id: string, from: string, to: string): Promise<CodePad | 'exists' | undefined> {
-    if (this.useMongo()) {
-      const pad = await this.collection('pads').findOne({ id });
-      if (!pad) return undefined;
-      if (pad.files.some((f: any) => f.path === to)) return 'exists';
-      const files = pad.files.map((f: any) => (f.path === from ? { ...f, path: to } : f));
-      await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
-      const updated = await this.collection('pads').findOne({ id });
-      if (!updated) return undefined;
-      return { id: updated.id, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
-    }
-    const pad = this.pads.get(id);
+    const pad = await this.collection('pads').findOne({ id });
     if (!pad) return undefined;
-    if (pad.files.some(f => f.path === to)) return 'exists';
-    const f = pad.files.find(f => f.path === from);
-    if (f) f.path = to;
-    pad.updatedAt = isoNow();
-    return { id: pad.id, name: pad.name, runtime: pad.runtime, entry: pad.entry, projectId: pad.projectId, updatedAt: pad.updatedAt, files: pad.files };
+    if (pad.files.some((f: any) => f.path === to)) return 'exists';
+    const files = pad.files.map((f: any) => (f.path === from ? { ...f, path: to } : f));
+    await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
+    const updated = await this.collection('pads').findOne({ id });
+    if (!updated) return undefined;
+    return { id: updated.id, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
   }
 
   async deletePadFile(id: string, path: string): Promise<CodePad | undefined> {
-    if (this.useMongo()) {
-      const pad = await this.collection('pads').findOne({ id });
-      if (!pad) return undefined;
-      const files = pad.files.filter((f: any) => f.path !== path);
-      await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
-      const updated = await this.collection('pads').findOne({ id });
-      if (!updated) return undefined;
-      return { id: updated.id, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
-    }
-    const pad = this.pads.get(id);
+    const pad = await this.collection('pads').findOne({ id });
     if (!pad) return undefined;
-    pad.files = pad.files.filter(f => f.path !== path);
-    pad.updatedAt = isoNow();
-    return { id: pad.id, name: pad.name, runtime: pad.runtime, entry: pad.entry, projectId: pad.projectId, updatedAt: pad.updatedAt, files: pad.files };
+    const files = pad.files.filter((f: any) => f.path !== path);
+    await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
+    const updated = await this.collection('pads').findOne({ id });
+    if (!updated) return undefined;
+    return { id: updated.id, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
   }
 
   async startPadRun(id: string): Promise<string | undefined> {
@@ -2365,9 +1837,7 @@ export class MongoDatabase implements Database {
       ip: request.ip,
       receivedAt,
     };
-    this.webhookSeq += 1;
-    this.webhookRequests.push(doc);
-    if (this.webhookRequests.length > MAX_REQUEST_LOG) this.webhookRequests.shift();
+    await this.collection('webhookRequests').insertOne(doc as any);
     return { id, method: request.method, path: request.path, query: request.query, headers: request.headers, body: request.body, contentType: request.contentType, size: request.size, ip: request.ip, receivedAt };
   }
 
@@ -2378,13 +1848,8 @@ export class MongoDatabase implements Database {
   // ── APIs ─────────────────────────────────────────────────────────────────────
 
   async listApiKeys(userId: string): Promise<ApiKey[]> {
-    if (this.useMongo()) {
-      const docs = await this.collection('apiKeys').find({ createdBy: userId }).toArray();
-      return docs.map((d: any) => ({ id: d.id, name: d.name, prefix: d.prefix, mode: d.mode, access: d.access, createdAt: d.createdAt, lastUsedAt: d.lastUsedAt, createdBy: d.createdBy }));
-    }
-    return this.apiKeys
-      .filter(k => k.createdBy === userId)
-      .map(k => ({ id: k.id, name: k.name, prefix: k.prefix, mode: k.mode, access: k.access, createdAt: k.createdAt, lastUsedAt: k.lastUsedAt, createdBy: k.createdBy }));
+    const docs = await this.collection('apiKeys').find({ createdBy: userId }).toArray();
+    return docs.map((d: any) => ({ id: d.id, name: d.name, prefix: d.prefix, mode: d.mode, access: d.access, createdAt: d.createdAt, lastUsedAt: d.lastUsedAt, createdBy: d.createdBy }));
   }
 
   async createApiKey(userId: string, input: NewApiKey): Promise<CreatedApiKey> {
@@ -2404,23 +1869,13 @@ export class MongoDatabase implements Database {
       createdBy: userId,
       secret,
     };
-    if (this.useMongo()) {
-      await this.collection('apiKeys').insertOne(doc);
-    } else {
-      this.apiKeys.push(doc);
-    }
+    await this.collection('apiKeys').insertOne(doc);
     return { id, name: input.name, prefix, mode: input.mode, access: input.access, createdAt: now, lastUsedAt: null, createdBy: userId, secret };
   }
 
   async revokeApiKey(id: string): Promise<boolean> {
-    if (this.useMongo()) {
-      const res = await this.collection('apiKeys').deleteOne({ id });
-      return res.deletedCount > 0;
-    }
-    const idx = this.apiKeys.findIndex(k => k.id === id);
-    if (idx === -1) return false;
-    this.apiKeys.splice(idx, 1);
-    return true;
+    const res = await this.collection('apiKeys').deleteOne({ id });
+    return res.deletedCount > 0;
   }
 
   async getApiUsage(): Promise<ApiUsage> {
@@ -2428,18 +1883,10 @@ export class MongoDatabase implements Database {
   }
 
   async listApiRequests(api?: ApiId): Promise<ApiRequest[]> {
-    if (this.useMongo()) {
-      const filter: Record<string, unknown> = {};
-      if (api) filter.api = api;
-      const docs = await this.collection('apiRequests').find(filter).sort({ at: -1 }).limit(100).toArray();
-      return docs.map((d: any) => ({ id: d.id, api: d.api, method: d.method, path: d.path, status: d.status, durationMs: d.durationMs, keyPrefix: d.keyPrefix, mode: d.mode, at: d.at }));
-    }
-    return this.apiRequests
-      .filter(r => !api || r.api === api)
-      .slice()
-      .reverse()
-      .slice(0, 100)
-      .map(r => ({ id: r.id, api: r.api, method: r.method, path: r.path, status: r.status, durationMs: r.durationMs, keyPrefix: r.keyPrefix, mode: r.mode, at: r.at }));
+    const filter: Record<string, unknown> = {};
+    if (api) filter.api = api;
+    const docs = await this.collection('apiRequests').find(filter).sort({ at: -1 }).limit(100).toArray();
+    return docs.map((d: any) => ({ id: d.id, api: d.api, method: d.method, path: d.path, status: d.status, durationMs: d.durationMs, keyPrefix: d.keyPrefix, mode: d.mode, at: d.at }));
   }
 
   async tryApi(

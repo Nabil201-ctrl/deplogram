@@ -96,10 +96,11 @@ export class CreateProjectDto {
   @ApiProperty({ type: [EnvVarValueDto], example: [{ key: 'SECRET', value: 'value' }] })
   env: { key: string; value: string }[];
 
-  @ApiProperty({ type: ProjectDeploymentTargetInputDto })
+  @ApiPropertyOptional({ type: ProjectDeploymentTargetInputDto, description: 'Omit or set resourceId to "auto" to allocate a free-tier instance.' })
+  @IsOptional()
   @ValidateNested()
   @Type(() => ProjectDeploymentTargetInputDto)
-  target: ProjectDeploymentTargetInputDto;
+  target?: ProjectDeploymentTargetInputDto;
 }
 
 export class ProjectUpdateDto {

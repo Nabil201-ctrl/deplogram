@@ -73,6 +73,7 @@ export const nameAvailabilitySchema = z.object({
 export const createProjectResultSchema = z.object({
   project: projectSummarySchema,
   deployment: deploymentSchema,
+  allocation: z.object({ tier: z.literal("free"), message: z.string() }).optional(),
 })
 
 export const gitKeys = {
@@ -125,7 +126,8 @@ export type CreateProjectInput = {
   runtime: string
   config: { buildCommand: string | null; startCommand: string | null; port: number | null; rootDirectory: string | null }
   env: { key: string; value: string }[]
-  target: { provider: 'nairacloud'; resourceId: string }
+  /** Omit to let Deplogram allocate a free-tier instance automatically. */
+  target?: { provider: 'nairacloud'; resourceId: string }
 }
 
 /** POST /v1/projects — creates the project and starts its first deployment. */

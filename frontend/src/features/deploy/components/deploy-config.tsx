@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
 import { useFormContext, useFormState, useWatch } from "react-hook-form"
 
 import { cn } from "@/lib/utils"
@@ -152,6 +151,7 @@ function DeploymentTargetSelector() {
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState(false)
   const running = instances.filter((instance) => instance.status === "running")
+  const isAuto = !selectedId || selectedId === "auto"
 
   React.useEffect(() => {
     let active = true
@@ -171,14 +171,12 @@ function DeploymentTargetSelector() {
     return () => { active = false }
   }, [])
 
+  // Default to automatic free-tier allocation. Only keep a chosen instance if
+  // it is still running in this workspace.
   React.useEffect(() => {
-    if (!running.length) {
-      if (selectedId) setValue("targetInstanceId", "", { shouldDirty: true, shouldValidate: true })
-      return
-    }
-    if (selectedId && running.some((instance) => instance.id === selectedId)) return
-    const firstRunning = running[0]
-    if (firstRunning) setValue("targetInstanceId", firstRunning.id, { shouldDirty: true, shouldValidate: true })
+    if (!selectedId || selectedId === "auto") return
+    if (running.some((instance) => instance.id === selectedId)) return
+    setValue("targetInstanceId", "auto", { shouldDirty: true, shouldValidate: true })
   }, [selectedId, running, setValue])
 
   return (
@@ -192,20 +190,15 @@ function DeploymentTargetSelector() {
         </div>
         {loading ? (
           <p className="text-xs text-muted-foreground">Loading workspace compute instances…</p>
-        ) : error ? (
-          <p className="text-xs text-destructive">Couldn't load compute instances. Refresh and try again.</p>
-        ) : running.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            No running instances are available in this workspace. <Link href="/dashboard/infrastructure/resources" className="underline underline-offset-4">View compute resources</Link>
-          </p>
         ) : (
           <label className="grid gap-1.5 text-xs text-muted-foreground">
             Deploy to
             <select
-              value={selectedId || running[0]?.id || ""}
+              value={isAuto ? "auto" : selectedId}
               onChange={(event) => setValue("targetInstanceId", event.target.value, { shouldDirty: true, shouldValidate: true })}
               className="h-10 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
             >
+              <option value="auto">Free tier — allocate automatically</option>
               {running.map((instance) => (
                 <option key={instance.id} value={instance.id}>
                   {instance.name} · {instance.provider}{instance.region ? ` · ${instance.region}` : ""}
@@ -213,6 +206,17 @@ function DeploymentTargetSelector() {
               ))}
             </select>
           </label>
+        )}
+        {error && (
+          <p className="text-xs text-destructive">Couldn't load existing instances — free-tier allocation still works.</p>
+        )}
+        {isAuto && (
+          <p className="flex items-start gap-1.5 rounded-lg bg-success/[0.06] px-2.5 py-2 text-xs text-success">
+            <Icon name="sparkles" size="xs" className="mt-0.5 shrink-0" />
+            <span>
+              You&apos;re on the free tier. We&apos;ll allocate a free compute instance for this app automatically — no server setup needed.
+            </span>
+          </p>
         )}
       </div>
       <div className="flex items-center gap-2 rounded-xl border border-dashed border-border/70 px-3.5 py-3 text-sm text-muted-foreground">

@@ -79,7 +79,7 @@ export class DeploymentService {
     const start = (page - 1) * pageSize;
     const items = filtered.slice(start, start + pageSize);
     const reconciled = this.nairaCloudDeployments
-      ? await Promise.all(items.map((deployment) => this.nairaCloudDeployments!.sync(deployment)))
+      ? await Promise.all(items.map((deployment) => this.nairaCloudDeployments!.sync(deployment, userId)))
       : items;
     return {
       items: reconciled,
@@ -103,7 +103,7 @@ export class DeploymentService {
       // Do not disclose whether a deployment owned by another workspace exists.
       throw new NotFoundException('That deployment does not exist.');
     }
-    return this.nairaCloudDeployments ? this.nairaCloudDeployments.sync(deployment) : deployment;
+    return this.nairaCloudDeployments ? this.nairaCloudDeployments.sync(deployment, userId) : deployment;
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────

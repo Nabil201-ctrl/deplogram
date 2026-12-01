@@ -132,7 +132,7 @@ export interface ProjectDeploymentRef {
 
 /** What `GET /v1/projects` returns per project. */
 export type ProjectDeploymentTarget =
-  | { provider: 'nairacloud'; resourceId: string; label: string }
+  | { provider: 'nairacloud'; resourceId: string; label: string; tier?: 'free' | 'paid' }
   | { provider: 'ssh'; resourceId: string; label: string };
 
 export interface ProjectDeploymentTargetInput {

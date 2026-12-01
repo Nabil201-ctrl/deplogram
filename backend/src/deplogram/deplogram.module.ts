@@ -39,6 +39,7 @@ import { InfrastructureInstancesController } from './infrastructure/infrastructu
 import { InfrastructureControlPlaneController } from './infrastructure/infrastructure-control-plane.controller.js';
 import { NairaCloudControlPlaneClient } from './infrastructure/nairacloud-control-plane.client.js';
 import { NairaCloudDeploymentService } from './infrastructure/nairacloud-deployment.service.js';
+import { FreeTierAllocationService } from './infrastructure/free-tier-allocation.service.js';
 import { DocsController } from './docs/docs.controller.js';
 import { MigrationsController } from './migrations/migrations.controller.js';
 import { MigrationsService } from './migrations/migrations.service.js';
@@ -95,6 +96,7 @@ import { MigrationsService } from './migrations/migrations.service.js';
     InfrastructureResourcesService,
     NairaCloudControlPlaneClient,
     NairaCloudDeploymentService,
+    FreeTierAllocationService,
     MigrationsService,
   ],
   exports: [DatabaseService],

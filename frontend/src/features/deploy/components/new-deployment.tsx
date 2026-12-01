@@ -125,11 +125,12 @@ export function NewDeployment() {
       form.setError("name", { type: "server", message: `${name} is taken${availability.suggestion ? ` — try ${availability.suggestion}` : ""}.` }, { shouldFocus: true })
       return
     }
+    const autoTarget = !v.targetInstanceId || v.targetInstanceId === "auto"
     const result = await create.mutateAsync({
       name,
       repositoryId: v.repositoryId,
       branch: v.branch,
-      target: { provider: 'nairacloud', resourceId: v.targetInstanceId },
+      ...(autoTarget ? {} : { target: { provider: "nairacloud" as const, resourceId: v.targetInstanceId } }),
       runtime: v.runtime,
       config: {
         buildCommand: v.buildCommand || null,
@@ -141,7 +142,14 @@ export function NewDeployment() {
     })
     draft.clear()
     form.reset(newDeploymentDefaults)
-    notify.success(`Deploying ${result.project.name}`, { description: "It's building now — follow along live." })
+    if (result.allocation) {
+      notify.success(`Deploying ${result.project.name} on the free tier`, {
+        description: result.allocation.message,
+        duration: 8000,
+      })
+    } else {
+      notify.success(`Deploying ${result.project.name}`, { description: "It's building now — follow along live." })
+    }
     router.push(deploymentHref(result.deployment))
   }
 

@@ -14,6 +14,33 @@ export type NairaCloudControlPlaneStatus = {
   message: string;
 };
 
+export type NairaCloudPlan = {
+  id: string;
+  slug?: string;
+  name?: string;
+  priceNgn?: number;
+  status?: string;
+  cpu?: number;
+  ramMb?: number;
+  storageGb?: number;
+  dedicated?: boolean;
+};
+
+export type NairaCloudInstance = {
+  id?: string;
+  _id?: string;
+  hostname?: string;
+  status?: string;
+  region?: string;
+  plan?: { cpu?: number; ramMb?: number; storageGb?: number };
+  allocatedCpu?: number;
+  allocatedRamMb?: number;
+  allocatedStorageGb?: number;
+  cpu?: number;
+  ramMb?: number;
+  storageGb?: number;
+};
+
 /**
  * Server-to-server adapter for NairaCloud's documented hosting-partner API.
  * The nc_partner_ token is a platform credential and must never reach a browser.
@@ -145,6 +172,46 @@ export class NairaCloudControlPlaneClient {
     return (response && typeof response === 'object' && 'data' in response
       ? response.data
       : response) as T;
+  }
+
+  /** Public/partner catalog; used to pick the free-tier plan at allocation time. */
+  async listPlans(): Promise<NairaCloudPlan[]> {
+    const response = await this.request<unknown>('GET', '/v1/plans');
+    const data = this.unwrap<any>(response);
+    if (Array.isArray(data)) return data as NairaCloudPlan[];
+    if (Array.isArray(data?.items)) return data.items as NairaCloudPlan[];
+    if (Array.isArray(data?.plans)) return data.plans as NairaCloudPlan[];
+    return [];
+  }
+
+  /** Provision an instance under the partner billing principal (no per-instance checkout). */
+  async createInstance(
+    input: {
+      planId: string;
+      image: string;
+      imageType?: 'os' | 'app';
+      hostname?: string;
+      region?: string;
+      authMethod?: 'ssh-key' | 'password';
+      rootPassword?: string;
+      env?: Record<string, string>;
+    },
+    workspaceId: string,
+  ): Promise<NairaCloudInstance> {
+    const response = await this.request<unknown>('POST', '/v1/instances', input, workspaceId, 30_000);
+    const data = this.unwrap<any>(response);
+    return (data?.instance ?? data) as NairaCloudInstance;
+  }
+
+  async getInstance(id: string, workspaceId: string): Promise<NairaCloudInstance> {
+    const response = await this.request<unknown>(
+      'GET',
+      `/v1/instances/${encodeURIComponent(id)}`,
+      undefined,
+      workspaceId,
+    );
+    const data = this.unwrap<any>(response);
+    return (data?.instance ?? data) as NairaCloudInstance;
   }
 
   async submitRelease(input: {

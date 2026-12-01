@@ -2,8 +2,33 @@ import { Injectable, Logger, ServiceUnavailableException, UnprocessableEntityExc
 import { createHash } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
+import type { InfrastructureResource, InfrastructureResourceStatus } from '../database/database.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
 import type { Deployment, Project } from '../types.js';
+
+function normalizeInstanceStatus(status: string | undefined): InfrastructureResourceStatus {
+  switch ((status ?? '').toLowerCase()) {
+    case 'running':
+    case 'active':
+      return 'running';
+    case 'creating':
+    case 'provisioning':
+    case 'starting':
+    case 'installing':
+      return 'provisioning';
+    case 'stopped':
+    case 'stopping':
+      return 'stopped';
+    case 'failed':
+    case 'error':
+    case 'deleted':
+      return 'failed';
+    case 'deleting':
+      return 'deleting';
+    default:
+      return 'unknown';
+  }
+}
 
 /**
  * Coordinates Deplogram releases with NairaCloud's partner deployment worker.
@@ -24,7 +49,7 @@ export class NairaCloudDeploymentService {
     userId: string,
     project: Project,
     deployment: Deployment,
-  ): Promise<{ releaseId: string; status: string }> {
+  ): Promise<{ releaseId: string | null; status: string }> {
     if (project.target?.provider !== 'nairacloud') {
       throw new UnprocessableEntityException('This project is not connected to a NairaCloud instance.');
     }
@@ -46,17 +71,14 @@ export class NairaCloudDeploymentService {
 
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
-    const resource = await db.getInfrastructureResource(workspace.id, project.target.resourceId);
-    if (
-      !resource ||
-      resource.kind !== 'instance' ||
-      resource.status !== 'running' ||
-      !resource.legacyResourceId
-    ) {
-      throw new UnprocessableEntityException(
-        'The selected NairaCloud instance is not running or is no longer available in this workspace.',
-      );
+    const readiness = await this.ensureInstanceReady(workspace.id, project.target.resourceId);
+    if (readiness === 'provisioning') {
+      // Free-tier instance is still being created. Keep the deployment queued;
+      // the next dashboard poll calls sync() and submits the release once ready.
+      await db.finishDeployment(deployment.id, 'QUEUED');
+      return { releaseId: null, status: 'PROVISIONING' };
     }
+    const resource = readiness;
 
     const repository = (await db.getRepositories(userId)).find(
       (candidate) => candidate.fullName === project.repository,
@@ -79,11 +101,11 @@ export class NairaCloudDeploymentService {
     );
     const response = await this.controlPlane.submitRelease({
       deploymentId: deployment.id,
-      instanceId: resource.legacyResourceId,
+      instanceId: resource.legacyResourceId!,
       projectId: project.id,
       artifactBase64: sourceArchive.toString('base64'),
       sha256: createHash('sha256').update(sourceArchive).digest('hex'),
-      buildCommand: config.buildCommand,
+      buildCommand: config.buildCommand ?? undefined,
       rootDirectory: config.rootDirectory ?? '',
       stripTopLevel: true,
       env,
@@ -100,6 +122,62 @@ export class NairaCloudDeploymentService {
       `Submitted deployment ${deployment.id} to NairaCloud release ${response.id} for workspace ${workspace.id}`,
     );
     return { releaseId: response.id, status: response.status };
+  }
+
+  /**
+   * Returns the instance when it is running, or `'provisioning'` while the
+   * free-tier allocator is still creating it. Failed instances are permanent.
+   */
+  private async ensureInstanceReady(
+    workspaceId: string,
+    resourceId: string,
+  ): Promise<InfrastructureResource | 'provisioning'> {
+    const db = this.database.engine;
+    let resource = await db.getInfrastructureResource(workspaceId, resourceId);
+    if (!resource || resource.kind !== 'instance' || !resource.legacyResourceId) {
+      throw new UnprocessableEntityException(
+        'The selected NairaCloud instance is no longer available in this workspace.',
+      );
+    }
+    if (resource.provider !== 'nairacloud') {
+      throw new UnprocessableEntityException(
+        'This deployment target is not a managed NairaCloud instance.',
+      );
+    }
+    if (resource.status === 'running') return resource;
+    if (resource.status === 'failed' || resource.status === 'deleting') {
+      throw new UnprocessableEntityException(
+        'The compute instance for this deployment is no longer available. Redeploy to allocate a new one.',
+      );
+    }
+
+    // Ask NairaCloud for the authoritative lifecycle status. Provisioning is
+    // asynchronous, so the first submit can arrive before the instance is up.
+    try {
+      const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspaceId);
+      const status = normalizeInstanceStatus(instance?.status);
+      if (status !== resource.status) {
+        const updated = await db.updateInfrastructureResourceStatus(
+          workspaceId,
+          resource.id,
+          status,
+        );
+        if (updated) resource = updated;
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Could not refresh instance ${resource.id} status: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+      return 'provisioning';
+    }
+
+    if (resource.status === 'running') return resource;
+    if (resource.status === 'failed' || resource.status === 'deleting') {
+      throw new UnprocessableEntityException(
+        'The compute instance for this deployment failed to provision. Redeploy to try again.',
+      );
+    }
+    return 'provisioning';
   }
 
   async rollback(
@@ -153,11 +231,36 @@ export class NairaCloudDeploymentService {
   }
 
   /** Reconcile the dashboard state with the authoritative NairaCloud release. */
-  async sync(deployment: Deployment): Promise<Deployment> {
-    if (!deployment.providerReleaseId) return deployment;
+  async sync(deployment: Deployment, userId?: string): Promise<Deployment> {
     if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'].includes(deployment.state)) {
       return deployment;
     }
+
+    // A free-tier instance is provisioned asynchronously. On every dashboard
+    // poll, check whether it is RUNNING yet and submit the release as soon as
+    // it is, so the user never has to pick or provision an instance manually.
+    if (!deployment.providerReleaseId) {
+      if (!userId || !['QUEUED', 'DEPLOYING'].includes(deployment.state)) return deployment;
+      const db = this.database.engine;
+      const project = await db.getProject(deployment.projectId);
+      if (!project || project.target?.provider !== 'nairacloud') return deployment;
+      try {
+        const result = await this.deploy(userId, project, deployment);
+        if (!result.releaseId) return (await db.getDeployment(deployment.id)) ?? deployment;
+        deployment = (await db.getDeployment(deployment.id)) ?? deployment;
+      } catch (error) {
+        if (error instanceof UnprocessableEntityException) {
+          await db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
+        } else {
+          this.logger.warn(
+            `Deployment ${deployment.id} will retry once free compute is ready: ${error instanceof Error ? error.message : 'unknown error'}`,
+          );
+        }
+        return (await db.getDeployment(deployment.id)) ?? deployment;
+      }
+    }
+
+    if (!deployment.providerReleaseId) return deployment;
 
     try {
       const release = await this.controlPlane.getRelease(deployment.providerReleaseId);

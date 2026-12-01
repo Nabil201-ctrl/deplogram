@@ -1,6 +1,7 @@
 import { Inject, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
+import { FreeTierAllocationService, freeTierEnabled } from '../infrastructure/free-tier-allocation.service.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
   Deployment,
@@ -23,6 +24,7 @@ export class ProjectsService {
   constructor(
     @Inject(DatabaseService) private readonly db: DatabaseService,
     private readonly nairaCloudDeployments?: NairaCloudDeploymentService,
+    private readonly freeTierAllocation?: FreeTierAllocationService,
   ) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
@@ -60,7 +62,11 @@ export class ProjectsService {
     };
     env: { key: string; value: string }[];
     target?: ProjectDeploymentTargetInput | null;
-  }): Promise<{ project: ProjectSummary; deployment: Deployment }> {
+  }): Promise<{
+    project: ProjectSummary;
+    deployment: Deployment;
+    allocation?: { tier: 'free'; message: string };
+  }> {
     // Repository IDs are untrusted client input. Resolve them against the
     // authenticated user's GitHub connection before creating any resources.
     const repositories = await this.db.getRepositories(userId);
@@ -75,19 +81,35 @@ export class ProjectsService {
       throw new UnprocessableEntityException('That branch is unavailable or has no commit to deploy.');
     }
 
-    if (!input.target) {
-      throw new UnprocessableEntityException('Choose a deployment target before creating the project.');
-    }
     let deploymentTarget: ProjectDeploymentTarget | null = null;
-    if (input.target) {
-      if (input.target.provider !== 'nairacloud') {
+    let allocationMessage: string | null = null;
+    const wantsAutoTarget =
+      !input.target ||
+      input.target.resourceId === 'auto' ||
+      input.target.resourceId === '';
+    if (wantsAutoTarget) {
+      if (!freeTierEnabled() || !this.freeTierAllocation) {
+        throw new UnprocessableEntityException(
+          'Choose a deployment target before creating the project.',
+        );
+      }
+      const allocation = await this.freeTierAllocation.allocate(userId, input.name);
+      allocationMessage = allocation.message;
+      deploymentTarget = {
+        provider: 'nairacloud',
+        resourceId: allocation.resource.id,
+        label: `${allocation.resource.name} · free tier`,
+        tier: 'free',
+      };
+    } else {
+      if (input.target!.provider !== 'nairacloud') {
         throw new UnprocessableEntityException('External SSH deployment is not enabled yet. Choose a managed compute instance for now.');
       }
-      if (typeof input.target.resourceId !== 'string' || input.target.resourceId.length > 128) {
+      if (typeof input.target!.resourceId !== 'string' || input.target!.resourceId.length > 128) {
         throw new UnprocessableEntityException('Choose a valid managed compute instance.');
       }
       const workspace = await this.db.currentWorkspace(userId);
-      const targetInstance = await this.db.getInfrastructureResource(workspace.id, input.target.resourceId);
+      const targetInstance = await this.db.getInfrastructureResource(workspace.id, input.target!.resourceId);
       if (!targetInstance || targetInstance.workspaceId !== workspace.id || targetInstance.kind !== 'instance' || targetInstance.status !== 'running') {
         throw new UnprocessableEntityException('Choose a running compute instance in the current workspace.');
       }
@@ -95,6 +117,7 @@ export class ProjectsService {
         provider: 'nairacloud',
         resourceId: targetInstance.id,
         label: targetInstance.name,
+        tier: 'paid',
       };
     }
 
@@ -127,7 +150,13 @@ export class ProjectsService {
     const currentDeployment = this.nairaCloudDeployments
       ? (await this.db.getDeployment(deployment.id)) ?? deployment
       : deployment;
-    return { project: await this.summarize(project, false), deployment: currentDeployment };
+    return {
+      project: await this.summarize(project, false),
+      deployment: currentDeployment,
+      ...(deploymentTarget?.tier === 'free'
+        ? { allocation: { tier: 'free' as const, message: allocationMessage ?? 'You are on the free tier.' } }
+        : {}),
+    };
   }
 
   async updateProject(id: string, userId: string, update: ProjectUpdate): Promise<Project | undefined> {

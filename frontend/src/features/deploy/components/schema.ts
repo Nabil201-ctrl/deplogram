@@ -22,7 +22,8 @@ export const toProjectName = (value: string) =>
 export const newDeploymentSchema = z
   .object({
     repositoryId: z.string().min(1, "Choose a repository"),
-    targetInstanceId: z.string().min(1, "Choose a managed compute instance"),
+    /** "auto" allocates a free-tier instance; otherwise an existing instance id. */
+    targetInstanceId: z.string(),
     branch: z.string().min(1, "Choose a branch"),
     runtime: z.string().min(1, "Pick a runtime"),
     name: projectNameSchema,
@@ -45,7 +46,7 @@ export type NewDeploymentValues = z.input<typeof newDeploymentSchema>
 
 export const newDeploymentDefaults: NewDeploymentValues = {
   repositoryId: "",
-  targetInstanceId: "",
+  targetInstanceId: "auto",
   branch: "",
   runtime: "",
   name: "",
