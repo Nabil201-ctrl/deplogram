@@ -23,6 +23,18 @@ export class DatabaseService implements OnModuleInit {
     return this.db.getDirectoryContents(userId, repositoryId, path, branch);
   }
 
+  async getRepositories(userId: string, q?: string): Promise<import('../types.js').GitRepository[]> {
+    return this.db.getRepositories(userId, q);
+  }
+
+  async getBranches(repositoryId: string): Promise<import('../types.js').GitBranch[]> {
+    return this.db.getBranches(repositoryId);
+  }
+
+  async detect(repositoryId: string, branch: string, rootDirectory = ''): Promise<import('../types.js').GitDetection> {
+    return this.db.detect(repositoryId, branch, rootDirectory);
+  }
+
   async onModuleInit(): Promise<void> {
     await this.db.connect();
     this.logger.log('Database ready: MongoDB');
