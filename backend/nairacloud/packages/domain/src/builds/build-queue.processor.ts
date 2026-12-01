@@ -74,7 +74,7 @@ export class BuildQueueProcessor extends WorkerHost {
 
     let instanceId = inputInstanceId || build.instanceId;
     let instance = instanceId
-      ? await InstanceModel.findOne({ _id: instanceId, deletedAt: null }).lean()
+      ? (await InstanceModel.findOne({ _id: instanceId, deletedAt: null }).lean()) as any
       : null;
 
     if (!instance || instance.status !== InstanceStatus.RUNNING) {
