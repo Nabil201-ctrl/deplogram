@@ -122,6 +122,9 @@ export class BuildQueueProcessor extends WorkerHost {
   ): Promise<void> {
     const release = await this.releases.findForWorker(releaseId, partnerId);
     if (release.status === 'ACTIVE') return;
+    if (release.status === 'RECOVERY_REQUIRED') {
+      throw new Error('This release is quarantined for manual recovery and must not be replayed automatically');
+    }
 
     const instance = await InstanceModel.findOne({
       _id: release.instanceId,
@@ -203,6 +206,7 @@ export class BuildQueueProcessor extends WorkerHost {
     const logPath = `${releaseDir}/app.log`;
     const envFilePath = `/opt/nairacloud/deplogram/env/${releaseKey}.env`;
 
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     try {
       await this.releases.update(releaseKey, partnerId, {
         status: 'RUNNING',
@@ -212,6 +216,13 @@ export class BuildQueueProcessor extends WorkerHost {
         candidatePort,
         error: null,
       });
+      // Keep the lease fresh during long builds, SSH operations, and health checks.
+      // A dead worker stops refreshing it, allowing the reconciliation sweep to act.
+      heartbeatTimer = setInterval(() => {
+        void this.releases.touchRunningHeartbeat(releaseKey, partnerId).catch((heartbeatError) => {
+          this.logger.warn(`Release heartbeat failed for ${releaseKey}: ${(heartbeatError as Error).message}`);
+        });
+      }, 30_000);
 
       const rootPassword = this.decryptRootPassword(instance);
       if (!rootPassword) throw new Error('Could not decrypt target instance SSH credentials');
@@ -531,6 +542,7 @@ export class BuildQueueProcessor extends WorkerHost {
       });
       throw error;
     } finally {
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
       ssh?.end();
     }
   }
