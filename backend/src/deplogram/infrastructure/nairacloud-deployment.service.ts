@@ -50,7 +50,6 @@ export class NairaCloudDeploymentService {
     if (
       !resource ||
       resource.kind !== 'instance' ||
-      resource.provider !== 'nairacloud' ||
       resource.status !== 'running' ||
       !resource.legacyResourceId
     ) {
