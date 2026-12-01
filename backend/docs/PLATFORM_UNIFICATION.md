@@ -42,6 +42,23 @@ the existing control-plane adapter for now. A later native dispatcher can
 implement the same contract and enqueue work directly without changing the
 deployment orchestration API.
 
+The release worker queue now has its own dispatch port at
+`backend/nairacloud/packages/domain/src/builds/release-job-dispatcher.ts`.
+Release orchestration depends on `ReleaseJobDispatcher`, with the current
+`BullMqReleaseJobDispatcher` implementation registered by the builds module.
+The job envelope is versioned and carries the release ID, workspace-bound
+partner service principal, and deterministic idempotency key. The dispatcher
+uses a deterministic BullMQ job ID, preserves active jobs on duplicate requests,
+and configures three exponential-backoff attempts. A failed job can be removed
+and re-enqueued when the release is explicitly retried.
+
+The worker validates the deterministic job ID and idempotency key before
+processing, and rejects unsupported schema versions. It temporarily accepts
+unversioned legacy jobs already in Redis so a rolling deployment does not
+strand queued releases. Resource lookups remain scoped by the partner service
+principal, which is derived from the Deplogram workspace at the private API
+boundary.
+
 The contract does not move worker execution or persistence into the Deplogram
 Nest process yet. The worker still owns durable queue processing, artifact
 storage and verification, candidate health checks, and atomic route activation.
@@ -110,4 +127,4 @@ The deployment service now requires the real NairaCloud release service and no l
 
 The release worker now appends ordered deployment-stage events atomically to each release record. Deplogram's deployment log API merges those persisted events with local build-log records, derives step state and timestamps, and the deployment pipeline renders worker-confirmed build, health-check, and traffic-activation progress. Event history is bounded to the latest 250 entries per release. These are lifecycle/progress logs, not raw build stdout/stderr: arbitrary command output is intentionally withheld because it can contain customer secrets. A separate, secret-safe console-log design is still required before exposing raw process output.
 
-The remaining work is the native infrastructure module/worker contract extraction, shared persistence boundary, charge reconciliation in Deplogram's billing ledger, static/container runtime adapters, and end-to-end deployment/rollback validation. The API and worker are still separate processes; this must not be represented as a completed single-backend merge merely because both codebases live in one Git repository.
+The remaining work is native dispatcher wiring from Deplogram into the shared worker process, the shared persistence boundary, charge reconciliation in Deplogram's billing ledger, static/container runtime adapters, and end-to-end deployment/rollback validation. The API and worker are still separate processes; this must not be represented as a completed single-backend merge merely because both codebases live in one Git repository.
