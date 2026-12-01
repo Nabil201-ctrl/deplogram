@@ -10,7 +10,7 @@ import { Pool, type PoolClient } from 'pg';
 import jwt from 'jsonwebtoken';
 import { InMemoryDatabase } from './in-memory-database.js';
 
-import { Database, type AuthResult, type SessionInfo } from './database.js';
+import { type AuthResult, type SessionInfo } from './database.js';
 import {
   AccountPreferences,
   AccountSettings,
@@ -363,7 +363,7 @@ CREATE TABLE IF NOT EXISTS platform_state (
 );
 `;
 
-export class PostgresDatabase implements Database {
+export class PostgresDatabase {
   private readonly pool: Pool;
   private readonly fallback = new InMemoryDatabase();
   private available = true;
