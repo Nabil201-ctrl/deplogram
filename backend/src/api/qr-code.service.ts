@@ -23,6 +23,6 @@ export class QrCodeService {
       type: 'svg',
       margin: options?.margin ?? 2,
       width: options?.width ?? options?.height,
-    });
+    } as Parameters<typeof QRCode.toString>[1]);
   }
 }
