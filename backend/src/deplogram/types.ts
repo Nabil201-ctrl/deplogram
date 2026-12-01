@@ -244,6 +244,8 @@ export interface Deployment {
   config: DeploymentConfigSnapshot;
   /** The deployment that was live before this one — what a rollback rolls forward to. */
   previousLiveId: string | null;
+  /** NairaCloud immutable release record used for activation and no-build rollback. */
+  providerReleaseId: string | null;
 }
 
 export interface BuildLogLine {
