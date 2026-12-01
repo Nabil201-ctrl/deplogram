@@ -35,6 +35,12 @@ export class BuildQueueProcessor extends WorkerHost {
   }
 
   async process(job: Job<{ buildId?: string; instanceId?: string } & Partial<ReleaseJobPayload>>): Promise<void> {
+    if (job.name === JOBS.RECOVER_PENDING_RELEASES) {
+      const result = await this.releases.recoverPendingReleases();
+      this.logger.log(`release recovery sweep: scanned=${result.scanned} dispatched=${result.dispatched}`);
+      return;
+    }
+
     if (job.name === JOBS.DEPLOY_RELEASE) {
       try {
         if (!isReleaseJobPayload(job.data, job.id === undefined ? undefined : String(job.id))) {
