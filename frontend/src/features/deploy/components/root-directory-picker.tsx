@@ -60,7 +60,7 @@ export function RootDirectoryPicker({ repositoryId, branch }: { repositoryId: st
           {selectedPath === "" && <span className="ml-auto text-[0.6875rem] text-muted-foreground">Repository root</span>}
         </div>
         <Button type="button" size="sm" variant="outline" onClick={() => { setPath(""); setOpen((value) => !value) }}>
-          <Icon name="folder-search" size="xs" />
+          <Icon name="folder" size="xs" />
           Browse
         </Button>
         {selectedPath !== "" && (
