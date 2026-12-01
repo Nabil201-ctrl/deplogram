@@ -75,7 +75,8 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     const headers = new Headers(init.headers);
     const timestamp = headers.get('x-nairacloud-timestamp')!;
     const nonce = headers.get('x-nairacloud-nonce')!;
-    const body = String(init.body);
+    expect(typeof init.body).toBe('string');
+    const body = init.body as string;
     const bodyHash = createHash('sha256').update(body).digest('hex');
     const canonical = ['deplogram-platform', timestamp, nonce, 'POST', path, bodyHash].join('\n');
     const expected = createHmac('sha256', 'integration-test-secret').update(canonical).digest('hex');
