@@ -67,7 +67,7 @@ export function useDeploymentActions() {
     let previousLiveId: string | null = null
     const confirmed = await confirm({
       title: `Roll back ${d.projectName} to ${d.commit.sha}?`,
-      description: "Traffic moves to this deployment as soon as it's running again. Its existing build is reused, so there's no new build.",
+      description: "Creates a rollback deployment using this release's saved configuration. Production traffic must not switch until the deployment runner restores it and health checks pass.",
       details: <CommitDetails deployment={d} />,
       confirmLabel: "Roll back",
       icon: "undo",
@@ -76,9 +76,7 @@ export function useDeploymentActions() {
       },
     })
     if (!confirmed) return
-    const undoTo = previousLiveId
-    if (undoTo) notify.undo(`Rolling back to ${d.commit.sha}`, () => void rollForward(undoTo, d.projectName).catch(() => {}), { description: d.projectName })
-    else notify.success(`Rolling back to ${d.commit.sha}`, { description: d.projectName })
+    notify.success("Rollback deployment queued", { description: `${d.projectName} · ${d.commit.sha}. Production remains on its current release until activation succeeds.` })
   }
 
   const rowActions = (deployment: Deployment): RowAction[] => [
