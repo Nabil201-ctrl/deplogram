@@ -134,9 +134,6 @@ export class DeploymentService {
     if (target.state !== 'RUNNING' || target.live)
       throw new ConflictException('No earlier deployment to roll back to');
 
-    const project = await this.db.getProject(target.projectId);
-    if (!project) throw new NotFoundException('That project does not exist.');
-
     const currentLive = (await this.db.deploymentsOfProject(target.projectId)).find(
       (deployment) => deployment.live,
     );
