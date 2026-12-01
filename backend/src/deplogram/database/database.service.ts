@@ -13,6 +13,11 @@ export class DatabaseService implements OnModuleInit {
     DatabaseService.instance = this;
     const mongoUri = process.env.MONGODB_URI?.trim() || process.env.DATABASE_URL?.trim();
     if (!mongoUri || !/^mongodb(\+srv)?:\/\//i.test(mongoUri)) {
+      if (process.env.NODE_ENV === 'test') {
+        // MongoDatabase retains an in-memory adapter for isolated unit tests.
+        this.db = new MongoDatabase();
+        return;
+      }
       throw new Error('MongoDB is required. Set MONGODB_URI or DATABASE_URL to a mongodb:// URI.');
     }
     process.env.MONGODB_URI = mongoUri;
