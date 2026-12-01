@@ -136,7 +136,9 @@ export class NairaCloudDeploymentService {
       const db = this.database.engine;
       if (release.status === 'ACTIVE' && release.isActive) {
         await db.finishDeployment(deployment.id, 'RUNNING');
-        if (!deployment.live) await db.markLive(deployment.projectId, deployment.id);
+        // NairaCloud is the production source of truth. Reassert the pointer
+        // even when this deployment's local live flag is already true.
+        await db.markLive(deployment.projectId, deployment.id);
       } else if (release.status === 'ACTIVE' || release.status === 'SUPERSEDED') {
         // This artifact was activated in the past but is no longer the
         // instance's current production pointer. Keep its deployment history
