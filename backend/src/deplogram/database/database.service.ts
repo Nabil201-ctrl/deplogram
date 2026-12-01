@@ -14,7 +14,7 @@ import { MongoDatabase } from './mongo-database.js';
 @Injectable()
 export class DatabaseService extends MongoDatabase implements OnModuleInit {
   static instance: DatabaseService | null = null;
-  private readonly logger = new Logger(DatabaseService.name);
+  private readonly serviceLogger = new Logger(DatabaseService.name);
 
   constructor() {
     super();
@@ -33,7 +33,7 @@ export class DatabaseService extends MongoDatabase implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await this.connect();
-    this.logger.log('Database ready: MongoDB');
+    this.serviceLogger.log('Database ready: MongoDB');
   }
 
   get engine(): Database {
