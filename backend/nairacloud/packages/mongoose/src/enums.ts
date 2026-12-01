@@ -315,3 +315,11 @@ export const LegalAuditEventType = {
   OBJECTION_PROCESSED: 'objection_processed',
 } as const;
 export type LegalAuditEventType = (typeof LegalAuditEventType)[keyof typeof LegalAuditEventType];
+
+export const DomainRequestStatus = {
+  PENDING: 'pending',
+  APPROVED: 'approved',
+  REJECTED: 'rejected',
+} as const;
+export type DomainRequestStatus =
+  (typeof DomainRequestStatus)[keyof typeof DomainRequestStatus];
