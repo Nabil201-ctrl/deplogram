@@ -71,10 +71,18 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
     return "pending"
   }
   const rollback = trigger === "rollback"
-  const build = { since: step("clone")?.startedAt, until: step("build")?.endedAt }
+  const build = { since: step("build")?.startedAt, until: step("build")?.endedAt }
   const deploy = step("deploy")
-  const buildState = rollback ? "skipped" : stateOf("build")
-  const deployState = stateOf("deploy")
+  const eventState = (id: BuildStep["id"]): NodeState | undefined => {
+    const current = step(id)?.state
+    if (current === "running") return "current"
+    if (current === "succeeded") return "done"
+    if (current === "failed") return "failed"
+    if (current === "skipped") return "skipped"
+    return undefined
+  }
+  const buildState = rollback ? "skipped" : eventState("build") ?? stateOf("build")
+  const deployState = eventState("deploy") ?? stateOf("deploy")
   const liveState = stateOf("live")
 
   return [
