@@ -432,6 +432,30 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return artifact;
   }
 
+  /**
+   * Reconcile release records whose insert committed but whose queue publish
+   * did not. A grace period avoids racing the normal submit() enqueue path.
+   * Dispatch is idempotent: the deterministic BullMQ job ID deduplicates
+   * waiting/active work and safely replaces terminal jobs.
+   */
+  async recoverPendingReleases(limit = 100): Promise<{ scanned: number; dispatched: number }> {
+    const cutoff = new Date(Date.now() - 30_000);
+    const pending = await this.db().collection('deplogramReleases')
+      .find({ status: 'PENDING', createdAt: { $lte: cutoff } })
+      .sort({ createdAt: 1 })
+      .limit(Math.max(1, Math.min(limit, 500)))
+      .project({ _id: 1, partnerId: 1 })
+      .toArray();
+
+    let dispatched = 0;
+    for (const release of pending) {
+      if (!release._id || typeof release.partnerId !== 'string' || !release.partnerId) continue;
+      await this.enqueueRelease(String(release._id), release.partnerId);
+      dispatched += 1;
+    }
+    return { scanned: pending.length, dispatched };
+  }
+
   async findForWorker(releaseId: string, partnerId: string) {
     const release = await this.db().collection('deplogramReleases').findOne({
       _id: this.objectId(releaseId),
