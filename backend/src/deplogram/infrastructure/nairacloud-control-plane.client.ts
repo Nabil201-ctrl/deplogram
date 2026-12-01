@@ -1,5 +1,6 @@
 import { Injectable, BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
+import type { InfrastructureExecutionPort } from './infrastructure-execution.port.js';
 
 type ControlPlaneConfig = {
   baseUrl?: string;
@@ -46,7 +47,7 @@ export type NairaCloudInstance = {
  * Every request is signed with a short-lived, replay-protected HMAC identity.
  */
 @Injectable()
-export class NairaCloudControlPlaneClient {
+export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort {
   private readonly config: Required<ControlPlaneConfig> = {
     baseUrl: (process.env.NAIRACLOUD_API_URL ?? process.env.NAIRACLOUD_CONTROL_PLANE_URL ?? '').replace(/\/$/, ''),
     timeoutMs: Math.min(30_000, Math.max(1_000, Number(process.env.NAIRACLOUD_API_TIMEOUT_MS) || 8000)),
