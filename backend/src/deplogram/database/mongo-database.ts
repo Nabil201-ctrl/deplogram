@@ -1660,6 +1660,42 @@ export class MongoDatabase implements Database {
       .map(r => ({ id: r.id, fullName: r.fullName, private: r.private, defaultBranch: r.defaultBranch, updatedAt: r.updatedAt, projectId: r.projectId }));
   }
 
+  async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
+    const db = this.db;
+    if (!db) throw new NotFoundException('Database not connected.');
+    if (!ref || ref.length > 128 || /[\\r\\n]/.test(ref)) {
+      throw new BadRequestException('Invalid repository ref.');
+    }
+    const repoDoc = await db.collection('repositories').findOne({ id: repositoryId, userId });
+    if (!repoDoc?.fullName) throw new NotFoundException('Repository not found.');
+    const connection = await db.collection('gitConnections').findOne({ userId });
+    const accessToken = connection?.accessToken;
+    if (!accessToken) throw new NotFoundException('GitHub access token not found. Please reconnect GitHub.');
+    const { owner, repo } = this.parseGitHubRepo(String(repoDoc.fullName));
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/tarball/${encodeURIComponent(ref)}`;
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'User-Agent': 'deplogram-backend',
+        Accept: 'application/vnd.github+json',
+      },
+      signal: AbortSignal.timeout(30_000),
+      redirect: 'follow',
+    });
+    if (!response.ok) {
+      throw new BadRequestException(`GitHub could not provide the selected source revision (HTTP ${response.status}).`);
+    }
+    const declaredLength = Number(response.headers.get('content-length') ?? 0);
+    if (declaredLength > 25 * 1024 * 1024) {
+      throw new BadRequestException('Repository source archive exceeds the 25 MiB deployment limit.');
+    }
+    const archive = Buffer.from(await response.arrayBuffer());
+    if (!archive.length || archive.length > 25 * 1024 * 1024) {
+      throw new BadRequestException('Repository source archive is empty or exceeds the 25 MiB deployment limit.');
+    }
+    return archive;
+  }
+
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
     if (this.useMongo()) {
       const docs = await this.collection('branches').find({ repositoryId }).toArray();
