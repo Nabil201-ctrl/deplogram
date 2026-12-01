@@ -106,8 +106,8 @@ export class InfrastructureInstancesController {
           region: resource.region,
           plan: {
             cpu: resource.cpu,
-            ramMb: resource.ramMb,
-            storageGb: resource.storageGb,
+            ramMb: resource.memoryMb,
+            storageGb: resource.diskGb,
           },
         } as UpstreamInstance;
       }
