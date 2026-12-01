@@ -95,6 +95,7 @@ export class NairaCloudDeploymentService {
       throw new Error('NairaCloud accepted the request without returning a release identifier.');
     }
     await db.setDeploymentProviderReleaseId(deployment.id, response.id);
+    if (response.url) await this.persistProductionUrl(project.id, deployment.id, response.url);
     await db.finishDeployment(deployment.id, 'DEPLOYING');
     this.logger.log(
       `Submitted deployment ${deployment.id} to NairaCloud release ${response.id} for workspace ${workspace.id}`,
@@ -120,8 +121,36 @@ export class NairaCloudDeploymentService {
     }
     const db = this.database.engine;
     await db.setDeploymentProviderReleaseId(rollbackDeployment.id, response.id);
+    if (target.url) await this.persistProductionUrl(target.projectId, rollbackDeployment.id, target.url);
     await db.finishDeployment(rollbackDeployment.id, 'DEPLOYING');
     return { releaseId: response.id, status: response.status };
+  }
+
+
+  private async persistProductionUrl(projectId: string, deploymentId: string, rawUrl: string): Promise<void> {
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      this.logger.warn(`Ignoring invalid NairaCloud deployment URL for ${deploymentId}`);
+      return;
+    }
+    if (
+      url.protocol !== 'https:' ||
+      !url.hostname.endsWith('.nairacloud.xyz') ||
+      url.username ||
+      url.password ||
+      url.port ||
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash
+    ) {
+      this.logger.warn(`Ignoring unexpected NairaCloud deployment URL for ${deploymentId}`);
+      return;
+    }
+    const db = this.database.engine;
+    await db.setDeploymentUrl(deploymentId, url.origin);
+    await db.setProjectUrl(projectId, url.origin);
   }
 
   /** Reconcile the dashboard state with the authoritative NairaCloud release. */
@@ -134,6 +163,7 @@ export class NairaCloudDeploymentService {
     try {
       const release = await this.controlPlane.getRelease(deployment.providerReleaseId);
       const db = this.database.engine;
+      if (release.url) await this.persistProductionUrl(deployment.projectId, deployment.id, release.url);
       if (release.status === 'ACTIVE' && release.isActive) {
         await db.finishDeployment(deployment.id, 'RUNNING');
         // NairaCloud is the production source of truth. Reassert the pointer
