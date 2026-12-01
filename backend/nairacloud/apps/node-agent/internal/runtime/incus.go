@@ -21,6 +21,7 @@ import (
 type IncusRuntime struct {
 	cfg         config.Config
 	mu          sync.Mutex
+	edgeMu      sync.Mutex
 	ports       map[string]int
 	next        int
 	secretsBase string
