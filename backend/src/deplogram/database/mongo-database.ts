@@ -1722,7 +1722,7 @@ export class MongoDatabase implements Database {
 
   private async fetchGitHubTree(token: string, owner: string, repo: string, branch: string): Promise<Array<{ path: string; type: string; size: number }> | null> {
     try {
-      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`, {
+      const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`, {
         headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
         signal: AbortSignal.timeout(15000),
       });
@@ -1782,11 +1782,13 @@ export class MongoDatabase implements Database {
   }
 
   async setRepositoryRootDirectory(userId: string, repositoryId: string, directoryPath: string): Promise<{ success: true; directoryPath: string }> {
+    const db = this.db;
+    if (!db) throw new NotFoundException('Database not connected.');
     const normalized = directoryPath.replace(/^\/+|\/+$/g, '');
     if (normalized.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\\\'))) {
       throw new BadRequestException('Invalid project root directory.');
     }
-    const result = await this.db.collection('repositories').updateOne(
+    const result = await db.collection('repositories').updateOne(
       { id: repositoryId, userId },
       { $set: { rootDirectory: normalized } },
     );
