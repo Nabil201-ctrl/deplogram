@@ -29,9 +29,6 @@ export class DeploymentService {
     private readonly nairaCloudDeployments: NairaCloudDeploymentService,
   ) {}
 
-  /** The state of every build step, keyed by deployment — the build-log UI. */
-  private readonly builds = new Map<string, BuildStep[]>();
-
   // ── list ─────────────────────────────────────────────────────────────────────
 
   async list(userId: string, params: {
@@ -101,7 +98,7 @@ export class DeploymentService {
     const { lines } = await this.db.getBuildLog(id, after);
     return {
       lines,
-      steps: this.buildsFor(id),
+      steps: [],
       done: !IN_PROGRESS_STATES.includes(deployment.state),
     };
   }
@@ -162,11 +159,6 @@ export class DeploymentService {
     }
     const current = (await this.db.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment;
     return { deployment: current, previousLiveId };
-  }
-
-  /** The current state of every build step, for the build-log UI. */
-  private buildsFor(deploymentId: string): BuildStep[] {
-    return this.builds.get(deploymentId) ?? [];
   }
 
   private sort(
