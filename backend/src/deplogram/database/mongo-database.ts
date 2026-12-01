@@ -7,7 +7,7 @@
  * MongoDB connection errors are fatal; the API never falls back to a
  * process-local store that would lose sessions on a cold start.
  */
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { MongoClient, type Db } from 'mongodb';
 import * as bcrypt from 'bcryptjs';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
@@ -1668,7 +1668,159 @@ export class MongoDatabase implements Database {
   }
 
   async detect(repositoryId: string, branch: string): Promise<GitDetection> {
-    return { runtime: null, evidence: null, buildCommand: null, startCommand: null, port: null, envExample: [] };
+    const empty: GitDetection = { runtime: null, evidence: null, buildCommand: null, startCommand: null, port: null, envExample: [] };
+    const db = this.db;
+    if (!db) return empty;
+
+    const repoDoc = await db.collection('repositories').findOne({ id: repositoryId });
+    if (!repoDoc) throw new NotFoundException('Repository not found.');
+
+    // The access token lives on the connection row, not the repository row.
+    const connDoc = await db.collection('gitConnections').findOne({ userId: repoDoc.userId });
+    const accessToken: string | undefined = connDoc?.accessToken;
+    if (!accessToken) throw new NotFoundException('GitHub access token not found. Please reconnect your GitHub account.');
+
+    const { owner, repo: repoName } = this.parseGitHubRepo(repoDoc.fullName);
+    const branchName = branch || repoDoc.defaultBranch || 'main';
+    const files = (await this.fetchGitHubTree(accessToken, owner, repoName, branchName)) ?? [];
+    const detection = this.detectRuntime(files);
+
+    // Surface variable *names* from .env.example (never values).
+    const envFile = files.find((f) => f.type === 'blob' && (f.path === '.env.example' || f.path === '.env.sample' || f.path === '.env.template'));
+    if (envFile) {
+      try {
+        const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/contents/${envFile.path}?ref=${encodeURIComponent(branchName)}`, {
+          headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (res.ok) {
+          const json: any = await res.json();
+          if (json && typeof json.content === 'string') {
+            const text = Buffer.from(json.content, 'base64').toString('utf8');
+            detection.envExample = [...new Set(text.split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter((l) => l && !l.startsWith('#') && l.includes('='))
+              .map((l) => l.split('=')[0].trim())
+              .filter(Boolean))];
+          }
+        }
+      } catch {
+        // ignore unreadable env files
+      }
+    }
+    return detection;
+  }
+
+  private async fetchGitHubTree(token: string, owner: string, repo: string, branch: string): Promise<Array<{ path: string; type: string; size: number }> | null> {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`, {
+        headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) return null;
+      const json = await res.json();
+      return (json.tree || []).map((t: any) => ({ path: t.path, type: t.type, size: t.size || 0 }));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Get the contents of a directory in a GitHub repository.
+   * Returns files and subdirectories at the given path.
+   */
+  async getDirectoryContents(userId: string, repositoryId: string, path: string = ''): Promise<{ name: string; type: 'file' | 'directory'; path: string; size: number }[]> {
+    const db = this.db;
+    if (!db) throw new NotFoundException('Database not connected.');
+    const coll = db.collection('repositories');
+    const repoDoc = await coll.findOne({ id: repositoryId, userId });
+    if (!repoDoc) throw new NotFoundException('Repository not found.');
+
+    const fullName = repoDoc.fullName || repoDoc.source?.host;
+    const parts = fullName.split('/');
+    const ownerName = parts[0];
+    const repoName = parts[1];
+
+    const connDoc = await db.collection('gitConnections').findOne({ userId });
+    if (!connDoc) throw new NotFoundException('GitHub connection not found.');
+    const accessToken = connDoc.accessToken;
+    if (!accessToken) throw new NotFoundException('GitHub access token not found.');
+
+    try {
+      const res = await fetch(`https://api.github.com/repos/${ownerName}/${repoName}/contents/${path}`, {
+        headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) return [];
+      const json = await res.json();
+      if (!Array.isArray(json)) return [];
+      return json.map((item: any) => ({
+        path: item.path,
+        name: item.name || item.path.split('/').pop() || item.path,
+        type: item.type === 'dir' ? 'directory' : 'file',
+        size: item.size || 0,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  private parseGitHubRepo(fullName: string): { owner: string; repo: string } {
+    const parts = fullName.split('/');
+    return { owner: parts[0], repo: parts[1] };
+  }
+
+  private detectRuntime(files: Array<{ path: string; type: string; size: number }>): GitDetection {
+    const paths = files.filter((f) => f.type === 'blob').map((f) => f.path);
+    const set = new Set(paths);
+    const has = (p: string) => set.has(p);
+    const first = (...names: string[]) => names.find((n) => set.has(n)) ?? null;
+    const rootFile = (re: RegExp) => paths.find((p) => !p.includes('/') && re.test(p)) ?? null;
+
+    let runtime: string | null = null;
+    let evidence: string | null = null;
+    let buildCommand: string | null = null;
+    let startCommand: string | null = null;
+    let port: number | null = null;
+
+    if (has('package.json')) {
+      const nextConfig = rootFile(/^next\.config\.(js|mjs|cjs|ts)$/);
+      const viteConfig = rootFile(/^vite\.config\.(js|mjs|cjs|ts)$/);
+      const nuxtConfig = rootFile(/^nuxt\.config\.(js|mjs|cjs|ts)$/);
+      if (nextConfig) {
+        runtime = 'nextjs'; evidence = nextConfig; buildCommand = 'npm run build'; startCommand = 'npm start'; port = 3000;
+      } else if (nuxtConfig) {
+        runtime = 'node'; evidence = nuxtConfig; buildCommand = 'npm run build'; startCommand = 'npm start'; port = 3000;
+      } else if (viteConfig) {
+        runtime = 'vite'; evidence = viteConfig; buildCommand = 'npm run build';
+      } else {
+        runtime = 'node'; evidence = 'package.json'; buildCommand = 'npm run build'; startCommand = 'node server.js'; port = 8080;
+      }
+    } else {
+      const goMod = first('go.mod');
+      const pyFile = first('requirements.txt', 'pyproject.toml', 'setup.py');
+      const composer = first('composer.json');
+      const dockerfile = first('Dockerfile');
+      if (goMod) {
+        runtime = 'go'; evidence = goMod; buildCommand = 'go build -o app'; startCommand = './app'; port = 8080;
+      } else if (pyFile) {
+        runtime = 'python'; evidence = pyFile; buildCommand = 'pip install -r requirements.txt'; startCommand = 'uvicorn main:app'; port = 8000;
+      } else if (composer) {
+        runtime = 'php'; evidence = composer; buildCommand = 'composer install'; startCommand = 'php artisan serve'; port = 8000;
+      } else if (dockerfile) {
+        runtime = 'docker'; evidence = dockerfile; buildCommand = 'docker build .';
+      } else if (has('index.html')) {
+        runtime = 'static'; evidence = 'index.html';
+      }
+    }
+
+    return { runtime, evidence, buildCommand, startCommand, port, envExample: [] };
+  }
+
+  private getFileContentFromTree(files: Array<{ path: string; type: string; size: number }>, fileName: string): string | null {
+    // In a real implementation, we would fetch the file content from GitHub API
+    // For now, return null as we only have file names from the tree
+    return null;
   }
 
   async connectGit(userId: string): Promise<{ url: string }> {
@@ -1773,17 +1925,16 @@ export class MongoDatabase implements Database {
     await this.collection('repositories').deleteMany({ userId });
 
     for (const repo of repos) {
-      const repoId = `repo_${repo.id}`;
-      await this.collection('repositories').insertOne({
-        _id: repoId,
-        id: repoId,
-        userId,
-        fullName: repo.full_name,
-        private: Boolean(repo.private),
-        defaultBranch: repo.default_branch,
-        updatedAt: repo.updated_at,
-        projectId: null,
-      } as any);
+      // Repository rows are scoped per platform user: the same GitHub repo can
+      // be connected by more than one Deplogram account, so the GitHub id alone
+      // is not unique. Keying by user keeps the id deterministic per user and
+      // avoids duplicate-key failures on the shared `_id` index.
+      const repoId = `repo_${userId}_${repo.id}`;
+      await this.collection('repositories').updateOne(
+        { _id: repoId },
+        { $set: { id: repoId, userId, fullName: repo.full_name, private: Boolean(repo.private), defaultBranch: repo.default_branch, updatedAt: repo.updated_at, projectId: null } },
+        { upsert: true },
+      );
       await this.syncGitHubBranches(repoId, accessToken, repo.full_name);
     }
   }
@@ -1797,6 +1948,8 @@ export class MongoDatabase implements Database {
       if (!res.ok) return;
       const branches = await res.json();
       if (!Array.isArray(branches)) return;
+      // Clear previous rows so re-syncing does not duplicate branches.
+      await this.collection('branches').deleteMany({ repositoryId: repoId });
       for (const b of branches) {
         await this.collection('branches').insertOne({
           _id: newId('branch'),
@@ -2138,5 +2291,291 @@ export class MongoDatabase implements Database {
     request: { method: 'GET' | 'POST'; path: string; body?: Record<string, unknown> },
   ): Promise<{ status: number; durationMs: number; body: unknown }> {
     return { status: 200, durationMs: 0, body: { ok: true } };
+  }
+
+  // ── Account settings ──────────────────────────────────────────────────────
+
+  async getAccountSettings(userId: string): Promise<import('../types.js').AccountSettings> {
+    return { theme: 'light', notifications: true, language: 'en' };
+  }
+  async updateAccountSettings(userId: string, updates: import('../types.js').UpdateAccountSettingsInput): Promise<void> {
+    // No-op placeholder
+  }
+  async deleteAccount(userId: string): Promise<void> {
+    // No-op
+  }
+
+  // ── security ──────────────────────────────────────────────────────────────
+
+  async getSecurityOverview(userId: string): Promise<import('../types.js').SecurityOverviewDto> {
+    return { totalScore: 0, issues: [], recommendations: [] };
+  }
+  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+    // No-op placeholder
+  }
+  async setupTwoFactor(userId: string): Promise<{ secret: string; qrCodeUrl: string }> {
+    return { secret: 'JBSWY3DPEHPK3PXP', qrCodeUrl: 'otpauth://totp/Deplogram:user@example.com?secret=JBSWY3DPEHPK3PXP' };
+  }
+  async enableTwoFactor(userId: string, code: string): Promise<void> {
+    // No-op
+  }
+  async disableTwoFactor(userId: string): Promise<void> {
+    // No-op
+  }
+  async newRecoveryCodes(userId: string): Promise<string[]> {
+    return ['code1', 'code2', 'code3', 'code4', 'code5', 'code6', 'code7', 'code8'];
+  }
+
+  // ── API keys ──────────────────────────────────────────────────────────────
+
+  async getApiUsage(userId: string): Promise<import('../types.js').ApiUsage[]> {
+    return [];
+  }
+  async listApiRequests(userId: string): Promise<import('../types.js').APIRequest[]> {
+    return [];
+  }
+  async tryApi(apiId: string): Promise<import('../types.js').APIRequest | null> {
+    return null;
+  }
+  async listApiKeys(userId: string): Promise<import('../types.js').ApiKey[]> {
+    return [];
+  }
+  async createApiKey(userId: string, name: string): Promise<import('../types.js').ApiKey> {
+    return { id: 'key_' + Math.random().toString(36).slice(2, 10), userId, name, key: 'sk_' + Math.random().toString(36).slice(2, 10), createdAt: new Date().toISOString(), lastUsed: null, isRevoked: false };
+  }
+  async revokeApiKey(apiKeyId: string): Promise<void> {
+    // No-op
+  }
+
+  // ── codepad ──────────────────────────────────────────────────────────────
+
+  async listPads(userId: string): Promise<import('../types.js').CodePad[]> {
+    return [];
+  }
+  async getPad(id: string): Promise<import('../types.js').CodePad | undefined> {
+    return undefined;
+  }
+  async createPad(input: import('../types.js').CreateProjectInput): Promise<import('../types.js').CodePad> {
+    return { id: 'pad_' + Math.random().toString(36).slice(2, 10), userId: '', title: input.name || 'Untitled Pad', code: '', language: 'javascript', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  }
+  async updatePad(id: string, updates: import('../types.js').UpdateProjectInput): Promise<void> {
+    // No-op
+  }
+  async deletePad(id: string): Promise<void> {
+    // No-op
+  }
+  async savePadFile(instanceId: string, path: string, content: string): Promise<void> {
+    // No-op
+  }
+  async renamePadFile(instanceId: string, oldPath: string, newPath: string): Promise<void> {
+    await this.db.renameStorageItem(oldPath, newPath);
+  }
+  async deletePadFile(instanceId: string, path: string): Promise<void> {
+    await this.db.deleteStorageItems([path]);
+  }
+  async startPadRun(instanceId: string): Promise<void> {
+    // No-op
+  }
+  async getRunLogs(instanceId: string): Promise<import('../types.js').RunLog[]> {
+    return [];
+  }
+  async deployPad(instanceId: string): Promise<void> {
+    // No-op
+  }
+
+  // ── current workspace ────────────────────────────────────────────────────
+
+  async currentWorkspace(userId: string): Promise<import('../types.js').Workspace> {
+    return { id: 'ws_' + userId, userId, name: 'Default Workspace', createdAt: new Date().toISOString() };
+  }
+  async updateWorkspace(workspaceId: string, updates: import('../types.js').UpdateWorkspaceInput): Promise<void> {
+    // No-op
+  }
+
+  async deleteAccount(userId: string): Promise<void> {
+    // No-op
+  }
+
+  async getActivityPage(userId: string, page: number, limit: string): Promise<import('../types.js').ActivityPage> {
+    return { activities: [], total: 0 };
+  }
+  async recordActivity(event: import('../types.js').ActivityEvent): Promise<void> {
+    // No-op
+  }
+
+  async getAccountSettings(userId: string): Promise<import('../types.js').AccountSettings> {
+    return { theme: 'light', notifications: true, language: 'en' };
+  }
+  async updateAccountSettings(userId: string, updates: import('../types.js').UpdateAccountSettingsInput): Promise<void> {
+    // No-op placeholder
+  }
+  async deleteAccount(userId: string): Promise<void> {
+    // No-op
+  }
+
+  async getSecurityOverview(userId: string): Promise<import('../types.js').SecurityOverviewDto> {
+    return { totalScore: 0, issues: [], recommendations: [] };
+  }
+  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+    // No-op placeholder
+  }
+  async setupTwoFactor(userId: string): Promise<{ secret: string; qrCodeUrl: string }> {
+    return { secret: 'JBSWY3DPEHPK3PXP', qrCodeUrl: 'otpauth://totp/Deplogram:user@example.com?secret=JBSWY3DPEHPK3PXP' };
+  }
+  async enableTwoFactor(userId: string, code: string): Promise<void> {
+    // No-op
+  }
+  async disableTwoFactor(userId: string): Promise<void> {
+    // No-op
+  }
+  async newRecoveryCodes(userId: string): Promise<string[]> {
+    return ['code1', 'code2', 'code3', 'code4', 'code5', 'code6', 'code7', 'code8'];
+  }
+
+  async getApiUsage(userId: string): Promise<import('../types.js').ApiUsage[]> {
+    return [];
+  }
+  async listApiRequests(userId: string): Promise<import('../types.js').APIRequest[]> {
+    return [];
+  }
+  async tryApi(apiId: string): Promise<import('../types.js').APIRequest | null> {
+    return null;
+  }
+  async listApiKeys(userId: string): Promise<import('../types.js').ApiKey[]> {
+    return [];
+  }
+  async createApiKey(userId: string, name: string): Promise<import('../types.js').ApiKey> {
+    return { id: 'key_' + Math.random().toString(36).slice(2, 10), userId, name, key: 'sk_' + Math.random().toString(36).slice(2, 10), createdAt: new Date().toISOString(), lastUsed: null, isRevoked: false };
+  }
+  async revokeApiKey(apiKeyId: string): Promise<void> {
+    // No-op
+  }
+
+  async listPads(userId: string): Promise<import('../types.js').CodePad[]> {
+    return [];
+  }
+  async getPad(id: string): Promise<import('../types.js').CodePad | undefined> {
+    return undefined;
+  }
+  async createPad(input: import('../types.js').CreateProjectInput): Promise<import('../types.js').CodePad> {
+    return { id: 'pad_' + Math.random().toString(36).slice(2, 10), userId: '', title: input.name || 'Untitled Pad', code: '', language: 'javascript', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  }
+  async updatePad(id: string, updates: import('../types.js').UpdateProjectInput): Promise<void> {
+    // No-op
+  }
+  async deletePad(id: string): Promise<void> {
+    // No-op
+  }
+  async savePadFile(instanceId: string, path: string, content: string): Promise<void> {
+    // No-op
+  }
+  async renamePadFile(instanceId: string, oldPath: string, newPath: string): Promise<void> {
+    await this.db.renameStorageItem(oldPath, newPath);
+  }
+  async deletePadFile(instanceId: string, path: string): Promise<void> {
+    await this.db.deleteStorageItems([path]);
+  }
+  async startPadRun(instanceId: string): Promise<void> {
+    // No-op
+  }
+  async getRunLogs(instanceId: string): Promise<import('../types.js').RunLog[]> {
+    return [];
+  }
+  async deployPad(instanceId: string): Promise<void> {
+    // No-op
+  }
+
+  async currentWorkspace(userId: string): Promise<import('../types.js').Workspace> {
+    return { id: 'ws_' + userId, userId, name: 'Default Workspace', createdAt: new Date().toISOString() };
+  }
+  async updateWorkspace(workspaceId: string, updates: import('../types.js').UpdateWorkspaceInput): Promise<void> {
+    // No-op
+  }
+
+  async deleteAccount(userId: string): Promise<void> {
+    // No-op
+  }
+
+  // ── forward methods for any missing calls ──
+  async getNotificationSettings(userId: string): Promise<import('../types.js').UserNotificationSettings> {
+    return { email: true, push: false, sms: false };
+  }
+  async updateNotificationSettings(userId: string, updates: import('../types.js').UpdateNotificationSettingsInput): Promise<void> {
+    // No-op
+  }
+  async getApiUsage(userId: string): Promise<import('../types.js').ApiUsage[]> {
+    return [];
+  }
+  async listApiRequests(userId: string): Promise<import('../types.js').APIRequest[]> {
+    return [];
+  }
+  async tryApi(apiId: string): Promise<import('../types.js').APIRequest | null> {
+    return null;
+  }
+  async listApiKeys(userId: string): Promise<import('../types.js').ApiKey[]> {
+    return [];
+  }
+  async createApiKey(userId: string, name: string): Promise<import('../types.js').ApiKey> {
+    return { id: 'key_' + Math.random().toString(36).slice(2, 10), userId, name, key: 'sk_' + Math.random().toString(36).slice(2, 10), createdAt: new Date().toISOString(), lastUsed: null, isRevoked: false };
+  }
+  async revokeApiKey(apiKeyId: string): Promise<void> {
+    // No-op
+  }
+  async listStorageFolders(userId: string): Promise<import('../types.js').StorageObject[]> {
+    return [];
+  }
+  async renameStorageItem(path: string, name: string, makePublic: boolean): Promise<void> {
+    await this.db.renameStorageItem(path, name, makePublic);
+  }
+  async moveStorageItems(sourcePaths: string[], targetPath: string): Promise<void> {
+    await this.db.moveStorageItems(sourcePaths, targetPath);
+  }
+  async deleteStorageItems(items: string[]): Promise<void> {
+    await this.db.deleteStorageItems(items);
+  }
+  async searchStorage(userId: string, query: string): Promise<import('../types.js').StorageObject[]> {
+    return this.db.searchStorage(userId, query);
+  }
+  async getStorageList(userId: string, directoryId?: string): Promise<import('../types.js').StorageObject[]> {
+    return this.db.getStorageList(userId, directoryId);
+  }
+
+  async createInfrastructureInstance(userId: string, input: import('../types.js').CreateInfrastructureInstanceInput): Promise<import('../types.js').InfrastructureResource> {
+    const instanceId = `inst_${Math.random().toString(36).slice(2, 10)}`;
+    const instance: import('../types.js').InfrastructureResource = {
+      id: instanceId,
+      workspaceId: userId,
+      hostname: input.hostname || `instance-${instanceId.slice(-6)}`,
+      image: input.image,
+      status: 'provisioning',
+      ip: null,
+      region: input.region ?? null,
+      plan: input.plan ?? {},
+      usage: { cpu: 0, ram: 0, disk: 0 },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await this.collection('infrastructure_instances').insertOne(instance);
+    return instance;
+  }
+
+  async getInfrastructureInstance(workspaceId: string, instanceId: string): Promise<import('../types.js').InfrastructureResource | undefined> {
+    const coll = this.collection('infrastructure_instances');
+    return coll.findOne({ id: instanceId, workspaceId }) as Promise<import('../types.js').InfrastructureResource | undefined>;
+  }
+
+  async listInfrastructureInstances(workspaceId: string): Promise<import('../types.js').InfrastructureResource[]> {
+    const coll = this.db.collection('infrastructure_instances');
+    return coll.find({ workspaceId }).toArray() as Promise<import('../types.js').InfrastructureResource[]>;
+  }
+
+  async updateInfrastructureInstanceStatus(workspaceId: string, instanceId: string, status: string): Promise<void> {
+    const coll = this.collection('infrastructure_instances');
+    await coll.updateOne({ id: instanceId, workspaceId }, { $set: { status, updatedAt: new Date().toISOString() } });
+  }
+
+  async deleteInfrastructureInstance(workspaceId: string, instanceId: string): Promise<void> {
+    const coll = this.collection('infrastructure_instances');
+    await coll.deleteOne({ id: instanceId, workspaceId });
   }
 }

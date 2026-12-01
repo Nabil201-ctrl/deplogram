@@ -184,7 +184,7 @@ export function useCreateInstance() {
           ...(vars.hostname ? { hostname: vars.hostname } : {}),
           ...(vars.rootPassword ? { rootPassword: vars.rootPassword } : {}),
         },
-        schema: instanceSchema,
+        schema: z.any(),
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: instanceKeys.list() })

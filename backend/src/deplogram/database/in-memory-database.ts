@@ -1328,6 +1328,7 @@ export class InMemoryDatabase implements Database {
         defaultBranch: repo.default_branch,
         updatedAt: repo.updated_at,
         projectId: null,
+        rootDirectory: null,
         userId,
       });
       await this.syncGitHubBranches(repoId, accessToken, repo.full_name);

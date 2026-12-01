@@ -58,3 +58,30 @@ export class GitDetectionDto {
   @ApiProperty({ type: [String], example: [] })
   envExample: string[];
 }
+
+export class DirectoryItemDto {
+  @ApiProperty({ example: 'src' })
+  path: string;
+
+  @ApiProperty({ example: 'directory' })
+  type: 'directory' | 'file';
+
+  @ApiPropertyOptional({ example: 4096 })
+  size: number;
+}
+
+export class DirectoryContentsDto {
+  @ApiProperty({ type: [DirectoryItemDto] })
+  items: DirectoryItemDto[];
+
+  @ApiProperty({ example: 'src/components' })
+  currentPath: string;
+
+  @ApiProperty({ example: true })
+  hasParent: boolean;
+}
+
+export class SetRootDirectoryDto {
+  @ApiProperty({ example: 'src' })
+  directoryPath: string;
+}

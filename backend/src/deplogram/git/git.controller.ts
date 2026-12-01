@@ -11,6 +11,7 @@ import {
   Req,
   Res,
   ServiceUnavailableException,
+  Body,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -29,6 +30,9 @@ import {
   GitRepositoryDto,
   GitBranchDto,
   GitDetectionDto,
+  DirectoryItemDto,
+  DirectoryContentsDto,
+  SetRootDirectoryDto,
 } from './dto.js';
 import { GitInstallationDto, GitConnectionResultDto } from '../account/dto.js';
 import { requireUser } from '../auth/require-auth.js';
@@ -148,5 +152,55 @@ export class GitController {
       throw new NotFoundException('That repository is not available to this account.');
     }
     return this.store.detect(repositoryId, branch);
+  }
+
+  @Get('repositories/:repositoryId/directory')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'List directory contents in a repository' })
+  @ApiParam({ name: 'repositoryId', type: String, example: 'repo_storefront' })
+  @ApiQuery({ name: 'path', type: String, required: false, example: 'src/components' })
+  @ApiQuery({ name: 'branch', type: String, required: false, example: 'main' })
+  @ApiResponse({ status: 200, description: 'Directory contents', type: [DirectoryItemDto] })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Repository not found' })
+  async directoryListing(
+    @Req() req: Request,
+    @Param('repositoryId') repositoryId: string,
+    @Query('path') path: string,
+    @Query('branch') branch: string,
+  ) {
+    const userId = requireUser(req).id;
+    const repositories = await this.store.getRepositories(userId);
+    if (!repositories.some((repository) => repository.id === repositoryId)) {
+      throw new NotFoundException('That repository is not available to this account.');
+    }
+    return this.store.getDirectoryContents(userId, repositoryId, path);
+  }
+
+  @Post('repositories/:repositoryId/directory')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Set the root directory for a repository' })
+  @ApiParam({ name: 'repositoryId', type: String, example: 'repo_storefront' })
+  @ApiResponse({ status: 200, description: 'Root directory set' })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Repository not found' })
+  async setRootDirectory(
+    @Req() req: Request,
+    @Param('repositoryId') repositoryId: string,
+    @Body() body: { directoryPath: string },
+  ) {
+    const userId = requireUser(req).id;
+    const repositories = await this.store.getRepositories(userId);
+    if (!repositories.some((repository) => repository.id === repositoryId)) {
+      throw new NotFoundException('That repository is not available to this account.');
+    }
+    const coll = this.store.getCollection('repositories');
+    const repoDoc = await coll.findOne({ id: repositoryId, userId });
+    if (!repoDoc) throw new NotFoundException('Repository not found.');
+    await coll.updateOne(
+      { id: repositoryId },
+      { $set: { rootDirectory: body.directoryPath } },
+    );
+    return { success: true, directoryPath: body.directoryPath };
   }
 }

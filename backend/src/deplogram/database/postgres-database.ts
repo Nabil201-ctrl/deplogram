@@ -1385,7 +1385,7 @@ export class PostgresDatabase implements Database {
   }
 
   private gitRepositoryRowToDto(row: any): GitRepository {
-    return { id: row.id, fullName: row.full_name, private: Boolean(row.private), defaultBranch: row.default_branch, updatedAt: row.updated_at, projectId: row.project_id ?? null };
+    return { id: row.id, fullName: row.full_name, private: Boolean(row.private), defaultBranch: row.default_branch, updatedAt: row.updated_at, projectId: row.project_id ?? null, rootDirectory: null };
   }
 
   async getBranches(repositoryId: string): Promise<GitBranch[]> {

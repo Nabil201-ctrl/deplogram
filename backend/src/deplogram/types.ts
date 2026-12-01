@@ -112,7 +112,7 @@ export interface ProjectConfig {
   buildCommand: string | null;
   startCommand: string | null;
   port: number | null;
-  rootDirectory: string | null;
+  rootDirectory?: string | null;
 }
 
 export interface ProjectEnvVar {
@@ -184,7 +184,7 @@ export interface CreateProjectInput {
     buildCommand: string | null;
     startCommand: string | null;
     port: number | null;
-    rootDirectory: string | null;
+    rootDirectory?: string | null;
   };
   env: { key: string; value: string }[];
   target?: ProjectDeploymentTargetInput | null;
@@ -224,7 +224,7 @@ export interface DeploymentConfigSnapshot {
   startCommand: string | null;
   /** null for static sites (served from storage, no container). */
   port: number | null;
-  rootDirectory: string | null;
+  rootDirectory?: string | null;
 }
 
 export interface Deployment {
@@ -341,6 +341,8 @@ export interface GitRepository {
   updatedAt: string;
   /** Already imported as a project — importing again creates a second project. */
   projectId: string | null;
+  /** Root directory path within the repository (relative path from repo root). */
+  rootDirectory?: string | null;
 }
 
 export interface GitBranch {

@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 
 import { Page, PageHeader } from "@/components/app-shell/page"
 import { Button } from "@/components/ui/button"
@@ -24,6 +25,7 @@ const IMAGES = [
 export default function NewInstancePage() {
   const { data: plans, isPending: plansPending } = useInstancePlans()
   const createInstance = useCreateInstance()
+  const router = useRouter()
 
   const [planId, setPlanId] = useState("")
   const [image, setImage] = useState("ubuntu-24.04")
@@ -44,12 +46,20 @@ export default function NewInstancePage() {
       return
     }
     try {
-      await createInstance.mutateAsync({
+      const created = await createInstance.mutateAsync({
         planId,
         image,
         ...(hostname.trim() ? { hostname: hostname.trim() } : {}),
         ...(rootPassword ? { rootPassword } : {}),
       })
+      const instanceId = created?.instance?.id || created?.id
+      if (instanceId) {
+        notify.success("Instance provisioning started")
+        router.push(`/dashboard/instances/${instanceId}`)
+      } else {
+        notify.success("Instance provisioning started")
+        router.push("/dashboard/instances")
+      }
     } catch (err) {
       notify.error(err instanceof Error ? err : new Error(String(err)), {
         title: "Couldn't provision this instance.",
