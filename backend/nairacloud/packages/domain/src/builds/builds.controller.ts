@@ -8,7 +8,7 @@ import {
   ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
-import { IsString, IsOptional, IsInt, IsObject, IsBoolean, Matches, MaxLength, Min } from 'class-validator';
+import { IsString, IsOptional, IsInt, IsObject, IsBoolean, Matches, Max, MaxLength, Min } from 'class-validator';
 import {
   AppError,
   Audit,
@@ -74,6 +74,11 @@ class SubmitReleaseDto {
   @IsString()
   @MaxLength(128)
   instanceId!: string;
+
+  @ApiProperty({ example: 'proj_abc123', description: 'Deplogram project that exclusively owns this instance production route' })
+  @IsString()
+  @MaxLength(128)
+  projectId!: string;
 
   @ApiProperty({ description: 'Base64-encoded .tar.gz artifact; maximum decoded size 25 MiB' })
   @IsString()
