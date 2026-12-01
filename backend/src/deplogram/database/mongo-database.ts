@@ -162,6 +162,7 @@ interface DeploymentDoc {
   url: string | null;
   config: DeploymentConfigSnapshot;
   previousLiveId: string | null;
+  providerReleaseId: string | null;
 }
 
 interface GitRepositoryDoc {
@@ -1088,6 +1089,7 @@ export class MongoDatabase implements Database {
       createdAt?: string;
       config?: DeploymentConfigSnapshot;
       previousLiveId?: string | null;
+      providerReleaseId?: string | null;
     },
     id?: string,
   ): Promise<Deployment> {
@@ -1110,6 +1112,7 @@ export class MongoDatabase implements Database {
       url: null,
       config: options.config ?? project.config,
       previousLiveId: options.previousLiveId ?? null,
+      providerReleaseId: options.providerReleaseId ?? null,
     };
     if (this.useMongo()) {
       await this.collection('deployments').insertOne(deployment);
@@ -1130,6 +1133,7 @@ export class MongoDatabase implements Database {
       url: deployment.url,
       config: deployment.config,
       previousLiveId: deployment.previousLiveId,
+      providerReleaseId: deployment.providerReleaseId,
     };
   }
 
@@ -1159,6 +1163,7 @@ export class MongoDatabase implements Database {
       url: doc.url,
       config: doc.config,
       previousLiveId: doc.previousLiveId,
+      providerReleaseId: doc.providerReleaseId ?? null,
     };
   }
 
@@ -1220,6 +1225,18 @@ export class MongoDatabase implements Database {
 
   async rollbackTo(projectId: string, deploymentId: string): Promise<Deployment | undefined> {
     return this.markLive(projectId, deploymentId).then(() => this.getDeployment(deploymentId));
+  }
+
+  async setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('deployments').updateOne(
+        { id: deploymentId },
+        { $set: { providerReleaseId: releaseId } },
+      );
+      return;
+    }
+    const deployment = this.deployments.get(deploymentId);
+    if (deployment) deployment.providerReleaseId = releaseId;
   }
 
   async finishDeployment(deploymentId: string, state: DeploymentState): Promise<void> {
