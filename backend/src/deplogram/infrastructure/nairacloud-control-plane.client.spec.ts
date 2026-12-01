@@ -99,7 +99,7 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
       image: 'ubuntu-24.04',
       imageType: 'os',
       rootPassword: 'Strong-test-password-1!',
-    }, 'workspace-alpha')).resolves.toMatchObject({ id: 'instance_1' });
+    }, 'workspace-alpha')).resolves.toMatchObject({ instance: { id: 'instance_1' } });
 
     const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
     expect(String(url)).toMatch(/\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/instances$/);
