@@ -355,6 +355,8 @@ export abstract class Database {
   ): Promise<Deployment | undefined>;
   abstract finishDeployment(deploymentId: string, state: DeploymentState): Promise<void>;
   abstract setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void>;
+  abstract setDeploymentUrl(deploymentId: string, url: string): Promise<void>;
+  abstract setProjectUrl(projectId: string, url: string): Promise<void>;
 
   // ── logs ─────────────────────────────────────────────────────────────────────
 
