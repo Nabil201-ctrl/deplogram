@@ -124,7 +124,9 @@ export class ProjectsService {
         await this.db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
       }
     }
-    const currentDeployment = (await this.db.getDeployment(deployment.id)) ?? deployment;
+    const currentDeployment = this.nairaCloudDeployments
+      ? (await this.db.getDeployment(deployment.id)) ?? deployment
+      : deployment;
     return { project: await this.summarize(project, false), deployment: currentDeployment };
   }
 
