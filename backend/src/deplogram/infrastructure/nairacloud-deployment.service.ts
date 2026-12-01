@@ -1,9 +1,11 @@
-import { Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
+import { Inject, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureResource, InfrastructureResourceStatus } from '../database/database.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
+import { INFRASTRUCTURE_EXECUTION_PORT } from './infrastructure-execution.port.js';
+import type { InfrastructureExecutionPort } from './infrastructure-execution.port.js';
 import type { Deployment, Project } from '../types.js';
 
 function normalizeInstanceStatus(status: string | undefined): InfrastructureResourceStatus {
@@ -43,6 +45,8 @@ export class NairaCloudDeploymentService {
   constructor(
     private readonly database: DatabaseService,
     private readonly controlPlane: NairaCloudControlPlaneClient,
+    @Inject(INFRASTRUCTURE_EXECUTION_PORT)
+    private readonly execution: InfrastructureExecutionPort,
   ) {}
 
   async deploy(
@@ -99,7 +103,7 @@ export class NairaCloudDeploymentService {
         .filter((item) => item.value !== null)
         .map((item) => [item.key, item.value as string]),
     );
-    const response = await this.controlPlane.submitRelease({
+    const response = await this.execution.submitRelease({
       deploymentId: deployment.id,
       instanceId: resource.legacyResourceId!,
       projectId: project.id,
@@ -191,7 +195,7 @@ export class NairaCloudDeploymentService {
       );
     }
     const workspace = await this.database.engine.currentWorkspace(userId);
-    const response = await this.controlPlane.rollbackRelease(
+    const response = await this.execution.rollbackRelease(
       target.providerReleaseId,
       rollbackDeployment.id,
       workspace.id,
@@ -236,7 +240,7 @@ export class NairaCloudDeploymentService {
   async deploymentEvents(deployment: Deployment, userId: string) {
     if (!deployment.providerReleaseId) return [];
     const workspace = await this.database.engine.currentWorkspace(userId);
-    const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspace.id);
+    const release = await this.execution.getRelease(deployment.providerReleaseId, workspace.id);
     return release.events ?? [];
   }
 
