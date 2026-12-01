@@ -60,11 +60,7 @@ export function useDeploymentActions() {
     }
   }
 
-  const rollForward = (deploymentId: string, projectName: string) =>
-    notify.promise(rollback.mutateAsync(deploymentId), { loading: `Rolling ${projectName} forward…`, success: "Roll back undone", error: "Couldn't undo the roll back." })
-
   const startRollback = async (d: Deployment) => {
-    let previousLiveId: string | null = null
     const confirmed = await confirm({
       title: `Roll back ${d.projectName} to ${d.commit.sha}?`,
       description: "Creates a rollback deployment using this release's saved configuration. Production traffic must not switch until the deployment runner restores it and health checks pass.",
@@ -72,7 +68,7 @@ export function useDeploymentActions() {
       confirmLabel: "Roll back",
       icon: "undo",
       action: async () => {
-        previousLiveId = (await rollback.mutateAsync(d.id)).previousLiveId
+        await rollback.mutateAsync(d.id)
       },
     })
     if (!confirmed) return
