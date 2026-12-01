@@ -348,6 +348,7 @@ export abstract class Database {
   abstract allDeployments(workspaceId: string): Promise<Deployment[]>;
   abstract latestDeployment(projectId: string): Promise<Deployment | undefined>;
   abstract markLive(projectId: string, deploymentId: string): Promise<void>;
+  abstract unmarkLive(projectId: string, deploymentId: string): Promise<void>;
   abstract rollbackTo(
     projectId: string,
     deploymentId: string,
