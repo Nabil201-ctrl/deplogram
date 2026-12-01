@@ -1,4 +1,7 @@
+import { Injectable } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
+import { QUEUES } from '@nairacloud/common';
 
 /**
  * Versioned message contract shared by release orchestration and the worker.
@@ -21,8 +24,9 @@ export interface ReleaseJobDispatcher {
 export const releaseJobId = (releaseId: string): string => `deplogram-release-${releaseId}`;
 
 /** BullMQ implementation; the interface permits a native Deplogram dispatcher later. */
+@Injectable()
 export class BullMqReleaseJobDispatcher implements ReleaseJobDispatcher {
-  constructor(private readonly queue: Queue<DeployReleaseJob>) {}
+  constructor(@InjectQueue(QUEUES.BUILDS) private readonly queue: Queue<DeployReleaseJob>) {}
 
   async dispatchRelease(input: Omit<DeployReleaseJob, 'schemaVersion' | 'idempotencyKey'>): Promise<void> {
     const jobId = releaseJobId(input.releaseId);
