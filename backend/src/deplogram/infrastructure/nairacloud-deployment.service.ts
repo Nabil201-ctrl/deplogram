@@ -95,7 +95,6 @@ export class NairaCloudDeploymentService {
       throw new Error('NairaCloud accepted the request without returning a release identifier.');
     }
     await db.setDeploymentProviderReleaseId(deployment.id, response.id);
-    if (response.url) await this.persistProductionUrl(project.id, deployment.id, response.url);
     await db.finishDeployment(deployment.id, 'DEPLOYING');
     this.logger.log(
       `Submitted deployment ${deployment.id} to NairaCloud release ${response.id} for workspace ${workspace.id}`,
@@ -163,7 +162,9 @@ export class NairaCloudDeploymentService {
     try {
       const release = await this.controlPlane.getRelease(deployment.providerReleaseId);
       const db = this.database.engine;
-      if (release.url) await this.persistProductionUrl(deployment.projectId, deployment.id, release.url);
+      if ((release.status === 'ACTIVE' || release.status === 'SUPERSEDED') && release.url) {
+        await this.persistProductionUrl(deployment.projectId, deployment.id, release.url);
+      }
       if (release.status === 'ACTIVE' && release.isActive) {
         await db.finishDeployment(deployment.id, 'RUNNING');
         // NairaCloud is the production source of truth. Reassert the pointer
