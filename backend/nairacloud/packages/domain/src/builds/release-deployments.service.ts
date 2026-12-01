@@ -54,6 +54,10 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       { partnerId: 1, instanceId: 1, createdAt: -1 },
       { name: 'deplogram_release_instance_history' },
     );
+    await db.collection('deplogramReleases').createIndex(
+      { status: 1, createdAt: 1, _id: 1 },
+      { name: 'deplogram_release_pending_recovery' },
+    );
   }
 
   private db() {
