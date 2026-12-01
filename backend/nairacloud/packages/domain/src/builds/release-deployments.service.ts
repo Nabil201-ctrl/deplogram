@@ -562,6 +562,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return { scanned: candidates.length, activated, recoveryRequired };
   }
 
+  /** Refresh the lease while a worker is actively processing a release. */
+  async touchRunningHeartbeat(releaseId: string, partnerId: string): Promise<void> {
+    await this.db().collection('deplogramReleases').updateOne(
+      { _id: this.objectId(releaseId), partnerId, status: 'RUNNING' },
+      { $set: { updatedAt: new Date() } },
+    );
+  }
+
   async findForWorker(releaseId: string, partnerId: string) {
     const release = await this.db().collection('deplogramReleases').findOne({
       _id: this.objectId(releaseId),
