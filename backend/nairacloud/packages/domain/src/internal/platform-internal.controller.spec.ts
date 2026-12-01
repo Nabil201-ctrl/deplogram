@@ -23,7 +23,7 @@ describe('platformOrganizationIdForWorkspace', () => {
 describe('PlatformInternalController health', () => {
   it('returns a health response behind the platform HMAC guard', () => {
     const config = { get: jest.fn().mockReturnValue(false) };
-    const controller = new PlatformInternalController(config as any, {} as any, {} as any);
+    const controller = new PlatformInternalController(config as any, {} as any, {} as any, {} as any);
     const result = controller.health();
 
     expect(result.ok).toBe(true);
