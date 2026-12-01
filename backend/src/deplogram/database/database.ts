@@ -296,7 +296,7 @@ export abstract class Database {
         buildCommand: string | null;
         startCommand: string | null;
         port: number | null;
-        rootDirectory: string | null;
+        rootDirectory?: string | null;
       };
       env: { key: string; value: string }[];
       target?: ProjectDeploymentTarget | null;
