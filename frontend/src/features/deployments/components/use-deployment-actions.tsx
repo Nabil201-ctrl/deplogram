@@ -60,25 +60,19 @@ export function useDeploymentActions() {
     }
   }
 
-  const rollForward = (deploymentId: string, projectName: string) =>
-    notify.promise(rollback.mutateAsync(deploymentId), { loading: `Rolling ${projectName} forward…`, success: "Roll back undone", error: "Couldn't undo the roll back." })
-
   const startRollback = async (d: Deployment) => {
-    let previousLiveId: string | null = null
     const confirmed = await confirm({
       title: `Roll back ${d.projectName} to ${d.commit.sha}?`,
-      description: "Traffic moves to this deployment as soon as it's running again. Its existing build is reused, so there's no new build.",
+      description: "Creates a rollback deployment using this release's saved configuration. Production traffic must not switch until the deployment runner restores it and health checks pass.",
       details: <CommitDetails deployment={d} />,
       confirmLabel: "Roll back",
       icon: "undo",
       action: async () => {
-        previousLiveId = (await rollback.mutateAsync(d.id)).previousLiveId
+        await rollback.mutateAsync(d.id)
       },
     })
     if (!confirmed) return
-    const undoTo = previousLiveId
-    if (undoTo) notify.undo(`Rolling back to ${d.commit.sha}`, () => void rollForward(undoTo, d.projectName).catch(() => {}), { description: d.projectName })
-    else notify.success(`Rolling back to ${d.commit.sha}`, { description: d.projectName })
+    notify.success("Rollback request recorded", { description: `${d.projectName} · ${d.commit.sha}. No traffic switch was performed; rollback execution is not enabled yet.` })
   }
 
   const rowActions = (deployment: Deployment): RowAction[] => [

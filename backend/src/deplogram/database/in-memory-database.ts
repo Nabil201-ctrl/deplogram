@@ -861,6 +861,15 @@ export class InMemoryDatabase implements Database {
     project.updatedAt = isoNow();
   }
 
+  async unmarkLive(projectId: string, deploymentId: string): Promise<void> {
+    const deployment = this.deployments.get(deploymentId);
+    const project = this.projects.get(projectId);
+    if (deployment && deployment.projectId === projectId) deployment.live = false;
+    if (project && project.liveDeploymentId === deploymentId) {
+      project.liveDeploymentId = null;
+    }
+  }
+
   async rollbackTo(projectId: string, deploymentId: string): Promise<Deployment | undefined> {
     const deployment = this.deployments.get(deploymentId);
     const project = this.projects.get(projectId);
@@ -881,6 +890,24 @@ export class InMemoryDatabase implements Database {
       `rolled back to ${target.id}`,
     );
     return target;
+  }
+
+  async setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void> {
+    const deployment = this.deployments.get(deploymentId);
+    if (deployment) deployment.providerReleaseId = releaseId;
+  }
+
+  async setDeploymentUrl(deploymentId: string, url: string): Promise<void> {
+    const deployment = this.deployments.get(deploymentId);
+    if (deployment) deployment.url = url;
+  }
+
+  async setProjectUrl(projectId: string, url: string): Promise<void> {
+    const project = this.projects.get(projectId);
+    if (project) {
+      project.url = url;
+      project.updatedAt = isoNow();
+    }
   }
 
   async finishDeployment(deploymentId: string, state: DeploymentState): Promise<void> {
@@ -1172,6 +1199,22 @@ export class InMemoryDatabase implements Database {
     return repositories.filter((repository) =>
       repository.fullName.toLowerCase().includes(needle),
     );
+  }
+
+  async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
+    const repository = this.repositories.get(repositoryId);
+    const connection = this.gitConnections.get(userId);
+    if (!repository || repository.userId !== userId) throw new Error('Repository not found');
+    if (!connection?.accessToken) throw new Error('GitHub access token is not available in the in-memory adapter');
+    if (!ref || ref.length > 128 || /[\\r\\n]/.test(ref)) throw new Error('Invalid repository ref');
+    const [owner, name] = repository.fullName.split('/');
+    const response = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/tarball/${encodeURIComponent(ref)}`, {
+      headers: { Authorization: `Bearer ${connection.accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(30_000),
+      redirect: 'follow',
+    });
+    if (!response.ok) throw new Error(`GitHub could not provide the selected source revision (HTTP ${response.status})`);
+    return Buffer.from(await response.arrayBuffer());
   }
 
   async getBranches(repositoryId: string): Promise<GitBranch[]> {

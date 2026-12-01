@@ -1,20 +1,19 @@
-import { Injectable,
-  Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Query, Req,
+import {
+  Body, Controller, Delete, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { Injectable, randomBytes } from 'node:crypto';
-import { Injectable, Type } from 'class-transformer';
-import { Injectable,
+import { randomBytes } from 'node:crypto';
+import { Type } from 'class-transformer';
+import {
   IsArray, IsInt, IsIn, IsObject, IsOptional, IsString, Matches,
   Max, MaxLength, Min, MinLength,
 } from 'class-validator';
-import { Injectable,
-  ApiCookieAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags,
+import {
+  ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags,
 } from '@nestjs/swagger';
-import { Injectable, requireUser } from '../auth/require-auth.js';
-import { Injectable, DatabaseService } from '../database/database.service.js';
+import { requireUser } from '../auth/require-auth.js';
+import { DatabaseService } from '../database/database.service.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
-import { Injectable } from '@nestjs/common';
 import type { InfrastructureResource } from '../database/database.js';
 
 class InstanceListQuery {
@@ -53,27 +52,7 @@ type UpstreamInstance = {
   id?: string;
   _id?: string;
   hostname?: string;
-  status?: string;
-  region?: string;
-  plan?: { cpu?: number; ramMb?: number; storageGb?: number };
-  cpu?: number;
-  ramMb?: number;
-  storageGb?: number;
-  allocatedCpu?: number;
-  allocatedRamMb?: number;
-  allocatedStorageGb?: number;
-}
-
-type UpstreamCreateResult = {
-  instance?: UpstreamInstance;
-  id?: string;
-  _id?: string;
-}
-
-type UpstreamInstance = {
-  id?: string;
-  _id?: string;
-  hostname?: string;
+  image?: string;
   status?: string;
   region?: string;
   plan?: { cpu?: number; ramMb?: number; storageGb?: number };
@@ -107,7 +86,7 @@ export class InfrastructureInstancesController {
   async list(@Req() request: Request, @Query() query: InstanceListQuery) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const resources = (await this.db.listInfrastructureInstances(workspace.id, 'instance')).filter((resource) => resource.provider === 'nairacloud' && resource.legacyResourceId);
+    const resources = (await this.db.listInfrastructureResources(workspace.id, 'instance')).filter((resource) => resource.provider === 'nairacloud' && resource.legacyResourceId);
     const start = (Math.max(1, Number(query.page) || 1) - 1) * (Number(query.limit) || 20);
     const page = resources.slice(start, start + (Number(query.limit) || 20));
     const items = await Promise.all(page.map(async (resource) => {
@@ -127,8 +106,8 @@ export class InfrastructureInstancesController {
           region: resource.region,
           plan: {
             cpu: resource.cpu,
-            ramMb: resource.ramMb,
-            storageGb: resource.storageGb,
+            ramMb: resource.memoryMb,
+            storageGb: resource.diskGb,
           },
         } as UpstreamInstance;
       }
@@ -147,7 +126,7 @@ export class InfrastructureInstancesController {
   async get(@Req() request: Request, @Param('id') id: string) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const resource = await this.db.getInfrastructureInstance(workspaceId, id);
+    const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
     return this.controlPlane.request(
       'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
@@ -179,12 +158,12 @@ export class InfrastructureInstancesController {
     if (!upstreamId) {
       throw new Error('NairaCloud create response did not contain an instance identifier.');
     }
-    const resource = await this.db.createInfrastructureInstance({
+    const resource = await this.db.createInfrastructureResource({
       workspaceId: workspace.id,
       kind: 'instance',
-      hostname: instance?.hostname || body.hostname || upstreamId,
-      image: instance?.image ?? body.image,
+      name: instance?.hostname || body.hostname || upstreamId,
       status: normalizeStatus(instance?.status),
+      provider: 'nairacloud',
       region: instance?.region ?? body.region ?? null,
       legacyResourceId: upstreamId,
       cpu: instance?.plan?.cpu ?? instance?.allocatedCpu ?? instance?.cpu ?? null,
@@ -203,7 +182,7 @@ export class InfrastructureInstancesController {
   async action(@Req() request: Request, @Param('id') id: string, @Body() body: InstanceActionDto) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const resource = await this.db.getInfrastructureInstance(workspaceId, id);
+    const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
     const path = `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}/${body.action}`;
     return this.controlPlane.request('POST', path, undefined, workspace.id);
@@ -215,7 +194,7 @@ export class InfrastructureInstancesController {
   async remove(@Req() request: Request, @Param('id') id: string) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const resource = await this.db.getInfrastructureInstance(workspaceId, id);
+    const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
     const result = await this.controlPlane.request(
       'DELETE',
@@ -223,13 +202,13 @@ export class InfrastructureInstancesController {
       undefined,
       workspace.id,
     );
-    const updated = await this.db.updateInfrastructureInstanceStatus(workspaceId, id, 'deleting');
+    const updated = await this.db.updateInfrastructureResourceStatus(workspace.id, id, 'deleting');
     if (!updated) throw new NotFoundException('Managed instance not found.');
     return { result, resource: updated };
   }
 
-  private assertManagedInstance(resource: { kind: string; provider: string; legacyResourceId: string | null }): asserts resource is { kind: 'instance'; provider: 'nairacloud'; legacyResourceId: string } {
-    if (resource.kind !== 'instance' || resource.provider !== 'nairacloud' || !resource.legacyResourceId) {
+  private assertManagedInstance(resource: InfrastructureResource | undefined): asserts resource is InfrastructureResource & { kind: 'instance'; provider: 'nairacloud'; legacyResourceId: string } {
+    if (!resource || resource.kind !== 'instance' || resource.provider !== 'nairacloud' || !resource.legacyResourceId) {
       throw new NotFoundException('Managed instance not found.');
     }
   }

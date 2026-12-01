@@ -39,6 +39,46 @@ describe('NairaCloudControlPlaneClient partner authentication', () => {
     expect(new Headers(init.headers).get('x-nairacloud-workspace-id')).toBe('ws_deplogram_1');
   });
 
+  it('submits an immutable release with the Deplogram project ownership binding', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
+    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
+    const release = {
+      id: 'release_1',
+      deploymentId: 'dep_1',
+      status: 'PENDING',
+      artifactSha256: 'a'.repeat(64),
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true, data: release }), { status: 201 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.submitRelease({
+      deploymentId: 'dep_1',
+      instanceId: 'instance_1',
+      projectId: 'project_1',
+      artifactBase64: 'ZmlsZQ==',
+      sha256: 'a'.repeat(64),
+      buildCommand: 'npm run build',
+      rootDirectory: '',
+      stripTopLevel: true,
+      env: {},
+      startCommand: 'npm start',
+      port: 3000,
+    })).resolves.toMatchObject({ id: 'release_1', status: 'PENDING' });
+
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(String(url)).toBe('https://api.nairacloud.test/v1/partner/releases');
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      deploymentId: 'dep_1',
+      instanceId: 'instance_1',
+      projectId: 'project_1',
+      sha256: 'a'.repeat(64),
+    });
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer nc_partner_test-secret');
+  });
+
   it('rejects missing or non-partner credentials before making a request', async () => {
     vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
     vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'not-a-partner-token');

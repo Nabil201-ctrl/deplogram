@@ -1,330 +1,42 @@
-import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 
 import { Database } from './database.js';
 import { MongoDatabase } from './mongo-database.js';
 
+/**
+ * Nest's singleton database provider.
+ *
+ * Keep the service as a thin lifecycle wrapper around the canonical
+ * MongoDatabase implementation. Extending the adapter exposes the same
+ * Database contract to controllers and to services that need the engine,
+ * avoiding a second, incomplete list of forwarding methods.
+ */
 @Injectable()
-export class DatabaseService implements OnModuleInit {
+export class DatabaseService extends MongoDatabase implements OnModuleInit {
   static instance: DatabaseService | null = null;
-  private readonly logger = new Logger(DatabaseService.name);
-  private db: MongoDatabase;
+  private readonly serviceLogger = new Logger(DatabaseService.name);
 
   constructor() {
+    super();
     DatabaseService.instance = this;
+
     const mongoUri = process.env.MONGODB_URI?.trim() || process.env.DATABASE_URL?.trim();
     if (!mongoUri || !/^mongodb(\+srv)?:\/\//i.test(mongoUri)) {
+      if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
+        return;
+      }
       throw new Error('MongoDB is required. Set MONGODB_URI or DATABASE_URL to a mongodb:// URI.');
     }
+
     process.env.MONGODB_URI = mongoUri;
-    this.db = new MongoDatabase();
-  }
-
-  async getDirectoryContents(userId: string, repositoryId: string, path: string, branch?: string): Promise<{ name: string; type: 'file' | 'directory'; path: string; size: number }[]> {
-    return this.db.getDirectoryContents(userId, repositoryId, path, branch);
-  }
-
-  async setRepositoryRootDirectory(userId: string, repositoryId: string, directoryPath: string): Promise<{ success: true; directoryPath: string }> {
-    return this.db.setRepositoryRootDirectory(userId, repositoryId, directoryPath);
-  }
-
-  async getRepositories(userId: string, q?: string): Promise<import('../types.js').GitRepository[]> {
-    return this.db.getRepositories(userId, q);
-  }
-
-  async getBranches(repositoryId: string): Promise<import('../types.js').GitBranch[]> {
-    return this.db.getBranches(repositoryId);
-  }
-
-  async detect(repositoryId: string, branch: string, rootDirectory = ''): Promise<import('../types.js').GitDetection> {
-    return this.db.detect(repositoryId, branch, rootDirectory);
   }
 
   async onModuleInit(): Promise<void> {
-    await this.db.connect();
-    this.logger.log('Database ready: MongoDB');
+    await this.connect();
+    this.serviceLogger.log('Database ready: MongoDB');
   }
 
   get engine(): Database {
-    return this.db;
-  }
-
-  // ── auth & users ──────────────────────────────────────────────────────
-
-  findUserByEmail(email: string): Promise<import('../types.js').User | undefined> {
-    return this.db.findUserByEmail(email);
-  }
-  getUser(id: string): Promise<import('../types.js').User | undefined> {
-    return this.db.getUser(id);
-  }
-  findUserByResetToken(token: string): Promise<import('../types.js').User | undefined> {
-    return this.db.findUserByResetToken(token);
-  }
-
-  createSession(viewerId: string, info: import('../types.js').SessionInfo): Promise<string> {
-    return this.db.createSession(viewerId, info);
-  }
-  endSession(token: string): Promise<boolean> {
-    return this.db.endSession(token);
-  }
-  getSession(token: string): Promise<import('../types.js').SessionInfo | null> {
-    return this.db.getSession(token);
-  }
-  touchSession(token: string): Promise<void> {
-    return this.db.touchSession(token);
-  }
-
-  // ── workspace & profile ─────────────────────────────────────────────
-
-  async createWorkspace(userId: string, name: string): Promise<{ workspaceId: string }> {
-    return this.db.createWorkspace(userId, name);
-  }
-  getWorkspace(userId: string): Promise<import('../types.js').Workspace | undefined> {
-    return this.db.getWorkspace(userId);
-  }
-  async updateWorkspace(workspaceId: string, updates: import('../types.js').UpdateWorkspaceInput): Promise<void> {
-    await this.db.updateWorkspace(workspaceId, updates);
-  }
-
-  // ── traffic ─────────────────────────────────────────────────────────
-
-  recordTraffic(windowStart: string, workspaceId: string, count: number): Promise<void> {
-    return this.db.recordTraffic(windowStart, workspaceId, count);
-  }
-  getTraffic(windowStart: string, workspaceId?: string): Promise<import('../types.js').TrafficPoint[]> {
-    return this.db.getTraffic(windowStart, workspaceId);
-  }
-
-  // ── projects ────────────────────────────────────────────────────────
-
-  async createProject(userId: string, input: import('../types.js').CreateProjectInput): Promise<import('../types.js').Project> {
-    return this.db.createProject(userId, input);
-  }
-  getProject(projectId: string): Promise<import('../types.js').Project | undefined> {
-    return this.db.getProject(projectId);
-  }
-  listProjects(userId: string): Promise<import('../types.js').Project[]> {
-    return this.db.listProjects(userId);
-  }
-  async updateProject(projectId: string, updates: import('../types.js').UpdateProjectInput): Promise<void> {
-    await this.db.updateProject(projectId, updates);
-  }
-  async deleteProject(projectId: string): Promise<void> {
-    await this.db.deleteProject(projectId);
-  }
-
-  // ── deployments ───────────────────────────────────────────────────
-
-  async createDeployment(projectId: string, input: import('../types.js').CreateDeploymentInput): Promise<import('../types.js').Deployment> {
-    return this.db.createDeployment(projectId, input);
-  }
-  getDeployment(deploymentId: string): Promise<import('../types.js').Deployment | undefined> {
-    return this.db.getDeployment(deploymentId);
-  }
-  listDeployments(projectId: string): Promise<import('../types.js').Deployment[]> {
-    return this.db.listDeployments(projectId);
-  }
-  async updateDeploymentStatus(deploymentId: string, status: import('../types.js').DeploymentState): Promise<void> {
-    await this.db.updateDeploymentStatus(deploymentId, status);
-  }
-
-  // ── git ───────────────────────────────────────────────────────────
-
-  async connectGit(userId: string, code: string): Promise<{ userId: string; account: string }> {
-    return this.db.connectGit(userId, code);
-  }
-  getGitConnection(userId: string): Promise<import('../types.js').GitConnection | null> {
-    return this.db.getGitConnection(userId);
-  }
-  async disconnectGit(userId: string): Promise<void> {
-    await this.db.disconnectGit(userId);
-  }
-  async getGitRepositories(userId: string): Promise<import('../types.js').GitRepository[]> {
-    return this.db.getGitRepositories(userId);
-  }
-  async getGitBranches(repositoryId: string): Promise<import('../types.js').GitBranch[]> {
-    return this.db.getGitBranches(repositoryId);
-  }
-  async detectInstance(infrastructureId: string): Promise<import('../types.js').GitDetection> {
-    return this.db.detectInstance(infrastructureId);
-  }
-
-  // ── infrastructure (instances) ────────────────────────────────────
-
-  async createInfrastructureInstance(userId: string, input: import('../types.js').CreateInfrastructureInstanceInput): Promise<import('../types.js').InfrastructureResource> {
-    return this.db.createInfrastructureInstance(userId, input);
-  }
-  getInfrastructureInstance(workspaceId: string, instanceId: string): Promise<import('../types.js').InfrastructureResource | undefined> {
-    return this.db.getInfrastructureInstance(workspaceId, instanceId);
-  }
-  async listInfrastructureInstances(workspaceId: string): Promise<import('../types.js').InfrastructureResource[]> {
-    return this.db.listInfrastructureInstances(workspaceId);
-  }
-  async updateInfrastructureInstanceStatus(workspaceId: string, instanceId: string, status: string): Promise<void> {
-    await this.db.updateInfrastructureInstanceStatus(workspaceId, instanceId, status);
-  }
-  async deleteInfrastructureInstance(workspaceId: string, instanceId: string): Promise<void> {
-    await this.db.deleteInfrastructureInstance(workspaceId, instanceId);
-  }
-
-  // ── acme ──────────────────────────────────────────────────────────
-
-  async getCertificate(domain: string): Promise<{ certificate: string; privateKey: string } | undefined> {
-    return this.db.getCertificate(domain);
-  }
-  async storeCertificate(domain: string, certificate: string, privKey: string): Promise<void> {
-    await this.db.storeCertificate(domain, certificate, privateKey);
-  }
-  async deleteCertificate(domain: string): Promise<void> {
-    await this.db.deleteCertificate(domain);
-  }
-
-  // ── traffic ───────────────────────────────────────────────────────
-
-  recordTraffic(windowStart: string, workspaceId: string, count: number): Promise<void> {
-    return this.db.recordTraffic(windowStart, workspaceId, count);
-  }
-  getTraffic(windowStart: string, workspaceId?: string): Promise<import('../types.js').TrafficPoint[]> {
-    return this.db.getTraffic(windowStart, workspaceId);
-  }
-
-  // ── accounts ──────────────────────────────────────────────────────
-
-  async signUp(input: import('../types.js').SignUpInput): Promise<import('../types.js').Viewer> {
-    return this.db.signUp(input);
-  }
-  async signIn(email: string, password: string): Promise<import('../types.js').Viewer> {
-    return this.db.signIn(email, password);
-  }
-  async findOrCreateOAuthUser(email: string, name: string, image: string | null): Promise<import('../types.js').Viewer> {
-    return this.db.findOrCreateOAuthUser(email, name, image);
-  }
-
-  // ── account settings ──────────────────────────────────────────────
-
-  async getAccountSettings(userId: string): Promise<import('../types.js').AccountSettings> {
-    return this.db.getAccountSettings(userId);
-  }
-  async updateAccountSettings(userId: string, updates: import('../types.js').UpdateAccountSettingsInput): Promise<void> {
-    await this.db.updateAccountSettings(userId, updates);
-  }
-  async deleteAccount(userId: string): Promise<void> {
-    await this.db.deleteAccount(userId);
-  }
-
-  // ── security ──────────────────────────────────────────────────────
-
-  async getSecurityOverview(userId: string): Promise<import('../types.js').SecurityOverviewDto> {
-    return this.db.getSecurityOverview(userId);
-  }
-  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
-    await this.db.changePassword(userId, currentPassword, newPassword);
-  }
-  async setupTwoFactor(userId: string): Promise<{ secret: string; qrCodeUrl: string }> {
-    return this.db.setupTwoFactor(userId);
-  }
-  async enableTwoFactor(userId: string, code: string): Promise<void> {
-    await this.db.enableTwoFactor(userId, code);
-  }
-  async disableTwoFactor(userId: string): Promise<void> {
-    await this.db.disableTwoFactor(userId);
-  }
-  async newRecoveryCodes(userId: string): Promise<string[]> {
-    return this.db.newRecoveryCodes(userId);
-  }
-
-  // ── sessions ──────────────────────────────────────────────────────
-
-  async getSessions(userId: string): Promise<import('../types.js').SessionInfo[]> {
-    return this.db.getSessions(userId);
-  }
-  async endOtherSessions(currentToken?: string): Promise<void> {
-    await this.db.endOtherSessions(currentToken);
-  }
-
-  // ── storage ───────────────────────────────────────────────────────
-
-  async createStorageUpload(input: import('../types.js').CreateStorageUploadInput): Promise<import('../types.js').StorageUploadInfo> {
-    return this.db.createStorageUpload(input);
-  }
-  async completeStorageUpload(token: string, size: number): Promise<import('../types.js').StorageObject> {
-    return this.db.completeStorageUpload(token, size);
-  }
-  async renameStorageItem(path: string, name: string, makePublic: boolean): Promise<void> {
-    await this.db.renameStorageItem(path, name, makePublic);
-  }
-  async moveStorageItems(sourcePaths: string[], targetPath: string): Promise<void> {
-    await this.db.moveStorageItems(sourcePaths, targetPath);
-  }
-  async previewStorage(path: string): Promise<import('../types.js').StorageObject | undefined> {
-    return this.db.previewStorage(path);
-  }
-  async getStorageList(userId: string, directoryId?: string): Promise<import('../types.js').StorageObject[]> {
-    return this.db.getStorageList(userId, directoryId);
-  }
-  async getStorageFolders(userId: string): Promise<import('../types.js').StorageObject[]> {
-    return this.db.getStorageFolders(userId);
-  }
-  async searchStorage(userId: string, query: string): Promise<import('../types.js').StorageObject[]> {
-    return this.db.searchStorage(userId, query);
-  }
-  async deleteStorageItems(items: string[]): Promise<void> {
-    await this.db.deleteStorageItems(items);
-  }
-
-  // ── projects ──────────────────────────────────────────────────────
-
-  async createProject(userId: string, input: import('../types.js').CreateProjectInput): Promise<import('../types.js').Project> {
-    return this.db.createProject(userId, input);
-  }
-  getProject(projectId: string): Promise<import('../types.js').Project | undefined> {
-    return this.db.getProject(projectId);
-  }
-  listProjects(userId: string): Promise<import('../types.js').Project[]> {
-    return this.db.listProjects(userId);
-  }
-  async updateProject(projectId: string, updates: import('../types.js').UpdateProjectInput): Promise<void> {
-    await this.db.updateProject(projectId, updates);
-  }
-  async deleteProject(projectId: string): Promise<void> {
-    await this.db.deleteProject(projectId);
-  }
-
-  // ── deployments ─────────────────────────────────────────────────
-
-  async createDeployment(projectId: string, input: import('../types.js').CreateDeploymentInput): Promise<import('../types.js').Deployment> {
-    return this.db.createDeployment(projectId, input);
-  }
-  getDeployment(deploymentId: string): Promise<import('../types.js').Deployment | undefined> {
-    return this.db.getDeployment(deploymentId);
-  }
-  listDeployments(projectId: string): Promise<import('../types.js').Deployment[]> {
-    return this.db.listDeployments(projectId);
-  }
-  async updateDeploymentStatus(deploymentId: string, status: import('../types.js').DeploymentState): Promise<void> {
-    await this.db.updateDeploymentStatus(deploymentId, status);
-  }
-
-  // ── activity ──────────────────────────────────────────────────────
-
-  async createActivity(instanceId: string, action: import('../types.js').ActivityType, payload?: Record<string, unknown>): Promise<void> {
-    await this.db.createActivity(userId, input);
-  }
-  async listActivity(instanceId: string): Promise<import('../types.js').ActivityEvent[]> {
-    return this.db.listInfrastructureInstances(workspaceId);
-  }
-
-  // ── workspace & teams ─────────────────────────────────────────────
-
-  async createWorkspace2(userId: string, input: import('../types.js').CreateWorkspaceInput): Promise<import('../types.js').Workspace> {
-    return this.db.createWorkspace(userId, input);
-  }
-  getWorkspaceById(workspaceId: string): Promise<import('../types.js').Workspace | undefined> {
-    return this.db.getWorkspace(workspaceId);
-  }
-  listWorkspaces(userId: string): Promise<import('../types.js').Workspace[]> {
-    return this.db.listWorkspaces(userId);
-  }
-  async deleteWorkspace(workspaceId: string): Promise<void> {
-    await this.db.deleteWorkspace(workspaceId);
+    return this;
   }
 }

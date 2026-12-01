@@ -21,6 +21,7 @@ import (
 type IncusRuntime struct {
 	cfg         config.Config
 	mu          sync.Mutex
+	edgeMu      sync.Mutex
 	ports       map[string]int
 	next        int
 	secretsBase string
@@ -316,6 +317,7 @@ func (r *IncusRuntime) Create(spec Spec) (Ref, error) {
 		CPU: spec.CPU, RAMMb: spec.RAMMb, StorageGb: storageGb,
 		Hostname: spec.Hostname, CapSet: "minimal", Image: spec.Image,
 	})
+	r.HealEdge()
 
 	ip := r.inspectIP(name)
 	r.applyInstanceEgress(ip)
@@ -395,6 +397,8 @@ func (r *IncusRuntime) Delete(id string) error {
 	}
 	_ = os.Remove(filepath.Join(r.metaFile, id+".json"))
 	_ = os.RemoveAll(filepath.Join(r.secretsBase, "creds", id))
+	r.dropInstanceDomains(id)
+	r.HealEdge()
 	r.mu.Lock()
 	delete(r.ports, id)
 	_ = r.savePorts()
@@ -408,6 +412,7 @@ func (r *IncusRuntime) Start(id string) error {
 		return fmt.Errorf("incus start: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	r.applyInstanceEgress(r.inspectIP(r.Name(id)))
+	r.HealEdge()
 	return nil
 }
 
@@ -416,6 +421,7 @@ func (r *IncusRuntime) Stop(id string) error {
 	if err != nil {
 		return fmt.Errorf("incus stop: %s: %w", strings.TrimSpace(string(out)), err)
 	}
+	r.HealEdge()
 	return nil
 }
 
@@ -424,6 +430,7 @@ func (r *IncusRuntime) Restart(id string) error {
 	if err != nil {
 		return fmt.Errorf("incus restart: %s: %w", strings.TrimSpace(string(out)), err)
 	}
+	r.HealEdge()
 	return nil
 }
 
@@ -470,8 +477,23 @@ func (r *IncusRuntime) Rebuild(id, image string, spec Spec) (Ref, error) {
 		// SSH key auth selected — do NOT carry forward old root password.
 		spec.RootPassword = ""
 	}
+	previousRoutes, hadPreviousRoutes := r.loadEdge()[id]
 	_ = r.Delete(id)
-	return r.Create(spec)
+	ref, err := r.Create(spec)
+	if err != nil {
+		return Ref{}, err
+	}
+	if hadPreviousRoutes {
+		all := r.loadEdge()
+		all[id] = previousRoutes
+		if err := r.saveEdge(all); err != nil {
+			return Ref{}, err
+		}
+		if err := r.reconcileEdge(); err != nil {
+			return Ref{}, err
+		}
+	}
+	return ref, nil
 }
 
 func (r *IncusRuntime) readCredentials(id string) (sshKey, rootPassword, nodePublicIp, nodeName string) {
@@ -687,11 +709,8 @@ func (r *IncusRuntime) HealSwap() {
 		_ = exec.Command("incus", "config", "set", name, "limits.memory.swap", fmt.Sprintf("%dMB", swapMB)).Run()
 	}
 }
+func (r *IncusRuntime) EnforceDiskLimits() {}
 func (r *IncusRuntime) HealCredentials()                       {}
-func (r *IncusRuntime) HealEdge()                              {}
-func (r *IncusRuntime) SetDomains(string, []string, int) error { return nil }
-func (r *IncusRuntime) SetRoutes(string, []EdgeRoute) error    { return nil }
-func (r *IncusRuntime) TLSAskAllowed(string) bool              { return false }
 func (r *IncusRuntime) Snapshot(id string) InstanceSnapshot {
 	id = normalizeInstanceID(id)
 	s := InstanceSnapshot{ID: id, Hostname: r.readMeta(id).Hostname, Image: r.readMeta(id).Image}

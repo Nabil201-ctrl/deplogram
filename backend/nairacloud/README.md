@@ -17,15 +17,8 @@ Deplogram is the only customer-facing product. The source here is not a second c
 
 ## Important status
 
-This remains a partial source transfer, not an activated NairaCloud backend integration. The original source tree is not imported into Deplogram's runtime because its package imports, runtime dependencies, Mongoose models, worker jobs, and node-agent processes still need reconciliation. Deplogram CI does not compile this staged directory.
+This remains a staged source mirror, not a second NairaCloud runtime inside Deplogram. Deplogram's application runtime integrates with the separately deployed NairaCloud API through the scoped partner bearer token and the release endpoints. The mirrored source is typechecked and built by Deplogram CI to catch drift in the release worker, artifact persistence, node-agent routing, and API contract; it is not registered as a second customer-facing application or worker process.
 
 A separate first-party Deplogram infrastructure inventory boundary is now implemented outside this staged tree. It persists workspace-scoped instance/cluster/node resource summaries in Deplogram's native in-memory, MongoDB, and PostgreSQL adapters, exposes a read-only workspace inventory endpoint, and provides an internal legacy-resource import method that resolves ownership only through the immutable legacy identity mapping. This does not yet provision, start, stop, rebuild, or monitor compute resources.
 
-Before activation:
-1. Complete the required source transfer and dependency manifests.
-2. Replace legacy customer auth and userId ownership with Deplogram session/workspace context.
-3. Adapt persistence to Deplogram's supported database strategy without creating an unowned second tenant database.
-4. Add module-level and end-to-end tests, including cross-workspace isolation.
-5. Only then register first-party compute modules in `backend/src/deplogram/deplogram.module.ts`.
-
-Do not deploy or provision from this staged source until those gates pass.
+The staged mirror must remain aligned with the NairaCloud source branch that implements the partner release API. Do not register its Nest modules in Deplogram's application module: the Deplogram runtime must call the deployed NairaCloud partner API so that one NairaCloud worker queue, MongoDB/GridFS artifact store, and node-agent control plane remain authoritative.

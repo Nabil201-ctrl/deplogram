@@ -5,6 +5,7 @@ import {
   AgentJobStatus,
   BackupStatus,
   ClusterStatus,
+  DomainRequestStatus,
   InstanceStatus,
   InvoiceStatus,
   MigrationCredentialKind,
@@ -108,6 +109,22 @@ const organizationMemberSchema = new Schema(
   baseOpts,
 );
 
+const workspaceSchema = new Schema(
+  {
+    _id: stringId,
+    organizationId: { type: String, required: true, index: true },
+    name: { type: String, required: true, trim: true, maxlength: 80 },
+    slug: { type: String, required: true, trim: true, lowercase: true },
+    createdBy: { type: String, required: true },
+    isDefault: { type: Boolean, default: false },
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  baseOpts,
+);
+workspaceSchema.index({ organizationId: 1, slug: 1 }, { unique: true });
+workspaceSchema.index({ organizationId: 1, createdAt: 1 });
+
 const sshKeySchema = new Schema(
   {
     _id: stringId,
@@ -181,11 +198,10 @@ const planSchema = new Schema(
     perExtraRamGbNgn: { type: Number, default: 0 },
     perExtraStorageGbNgn: { type: Number, default: 0 },
     /**
-     * Per-region USD prices keyed by node region (e.g. "eu-central").
+     * Per-region NGN prices keyed by node region (e.g. "eu-central").
      * Resolved at read time: a region with no entry falls back to `priceNgn`,
-     * which is the base/default price. (Values are USD/month; the `priceNgn`
-     * name is retained for schema/DB compatibility — the UI formats with
-     * formatUsd.)
+     * which is the base/default price. (Values are naira/month; format with
+     * formatNaira.)
      */
     regionPrices: { type: Map, of: Number, default: {} },
 
@@ -307,10 +323,9 @@ const instanceSchema = new Schema(
     _id: stringId,
     userId: { type: String },
     organizationId: { type: String },
+    /** Organization workspace owning this instance. */
+    workspaceId: { type: String, index: true },
     partnerId: { type: String }, // partner program that this instance was provisioned for
-    /** Immutable Deplogram tenant attribution; set only by the signed platform API. */
-    platformWorkspaceId: { type: String, index: true },
-    platformLegacyOrganizationId: { type: String, index: true },
     nodeId: { type: String },
     planId: { type: String },
     deploymentId: { type: String }, // partner's deployment reference this instance serves
@@ -347,6 +362,13 @@ const instanceSchema = new Schema(
       // Every instance starts with one "web" site on guest :80.
       default: [{ label: 'web', originPort: 80, customDomains: [] }],
     },
+    /** One Deplogram project owns this instance's default production route. */
+    deplogramProjectId: { type: String, default: null },
+    /** Deplogram release pointer. Updated only after a candidate passes health checks and edge activation succeeds. */
+    deplogramActiveReleaseId: { type: String, default: null },
+    deplogramActiveReleasePort: { type: Number, default: null },
+    /** Per-instance activation lock; prevents concurrent release cutovers. */
+    deplogramPendingReleaseId: { type: String, default: null },
     sshKeyId: { type: String },
     authMethod: {
       type: String,
@@ -425,7 +447,6 @@ const instanceSchema = new Schema(
   },
   baseOpts,
 );
-instanceSchema.index({ platformWorkspaceId: 1, platformLegacyOrganizationId: 1, partnerId: 1, createdAt: -1 });
 
 /**
  * A hosting platform partnership: an external platform company that hosts its
@@ -462,12 +483,6 @@ const partnerUsageSchema = new Schema(
   {
     _id: stringId,
     partnerId: { type: String, required: true, index: true },
-    /** Workspace attribution for the Deplogram platform partner billing principal. */
-    workspaceId: { type: String, index: true },
-    platformLegacyOrganizationId: { type: String, index: true },
-    /** Itemized, repeatable monthly reconciliation snapshot (not a payment). */
-    lineItems: { type: [mixed], default: [] },
-    currency: { type: String, default: 'NGN' },
     instanceId: { type: String },
     period: { type: String }, // daily | monthly
     periodStart: { type: Date },
@@ -483,10 +498,6 @@ const partnerUsageSchema = new Schema(
     updatedAt: { type: Date, default: Date.now },
   },
   baseOpts,
-);
-partnerUsageSchema.index(
-  { partnerId: 1, workspaceId: 1, period: 1, periodStart: 1 },
-  { unique: true, partialFilterExpression: { workspaceId: { $type: 'string' } } },
 );
 
 /**
@@ -663,6 +674,9 @@ const agentJobSchema = new Schema(
 const subscriptionSchema = new Schema(
   {
     _id: stringId,
+    /** Organization is the billing principal; userId remains the initiating actor/legacy payer. */
+    organizationId: { type: String, index: true },
+    workspaceId: { type: String, index: true },
     userId: { type: String },
     instanceId: { type: String },
     planId: { type: String },
@@ -681,6 +695,8 @@ const subscriptionSchema = new Schema(
 const paymentSchema = new Schema(
   {
     _id: stringId,
+    organizationId: { type: String, index: true },
+    workspaceId: { type: String, index: true },
     userId: { type: String },
     subscriptionId: { type: String },
     instanceId: { type: String },
@@ -700,6 +716,9 @@ const paymentSchema = new Schema(
 const invoiceSchema = new Schema(
   {
     _id: stringId,
+    organizationId: { type: String, index: true },
+    workspaceId: { type: String, index: true },
+    instanceId: { type: String, index: true },
     userId: { type: String },
     partnerId: { type: String }, // partner program this invoice is billed to
     subscriptionId: { type: String },
@@ -867,6 +886,34 @@ const supportMacroSchema = new Schema(
     body: { type: String, required: true },
     category: { type: String },
     createdBy: { type: String },
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  baseOpts,
+);
+
+/**
+ * Customer request to raise the custom-domain cap on an instance beyond the
+ * default MAX_DOMAINS_PER_INSTANCE. Reviewed by admins in the admin dashboard.
+ */
+const domainRequestSchema = new Schema(
+  {
+    _id: stringId,
+    userId: { type: String, required: true, index: true },
+    instanceId: { type: String, required: true, index: true },
+    hostname: { type: String, required: true }, // instance hostname for context
+    requestedDomains: { type: [String], default: [] }, // domains the customer wants to attach
+    amount: { type: Number, default: 1 }, // how many additional domains the customer wants
+    reason: { type: String },
+    status: {
+      type: String,
+      enum: Object.values(DomainRequestStatus),
+      default: DomainRequestStatus.PENDING,
+      index: true,
+    },
+    reviewedBy: { type: String },
+    reviewedAt: { type: Date },
+    reviewNote: { type: String },
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },
   },
@@ -1405,7 +1452,11 @@ const migrationLogSchema = new Schema(
     migrationId: { type: String, required: true, index: true },
     userId: { type: String, required: true, index: true },
     stage: { type: String },
-    level: { type: String, enum: Object.values(MigrationLogLevel), default: MigrationLogLevel.INFO },
+    level: {
+      type: String,
+      enum: Object.values(MigrationLogLevel),
+      default: MigrationLogLevel.INFO,
+    },
     message: { type: String, maxlength: 4000 },
     createdAt: { type: Date, default: Date.now },
   },
@@ -1425,6 +1476,7 @@ const UserModel = getModel('User', userSchema);
 const RefreshTokenModel = getModel('RefreshToken', refreshTokenSchema);
 const OrganizationModel = getModel('Organization', organizationSchema);
 const OrganizationMemberModel = getModel('OrganizationMember', organizationMemberSchema);
+const WorkspaceModel = getModel('Workspace', workspaceSchema);
 const SshKeyModel = getModel('SshKey', sshKeySchema);
 const ApiKeyModel = getModel('ApiKey', apiKeySchema);
 const ServiceAgentKeyModel = getModel('ServiceAgentKey', serviceAgentKeySchema);
@@ -1482,6 +1534,7 @@ const MigrationManifestModel = getModel('MigrationManifest', migrationManifestSc
 const MigrationTaskModel = getModel('MigrationTask', migrationTaskSchema);
 const MigrationCredentialModel = getModel('MigrationCredential', migrationCredentialSchema);
 const MigrationLogModel = getModel('MigrationLog', migrationLogSchema);
+const DomainRequestModel = getModel('DomainRequest', domainRequestSchema);
 
 // ── App Marketplace (PRD v2) ─────────────────────────────────────────────
 
@@ -1612,6 +1665,7 @@ export {
   BuildJobModel,
   CookieConsentModel,
   DataSubjectRequestModel,
+  DomainRequestModel,
   IdentityVerificationSessionModel,
   IncidentModel,
   InstanceModel,
@@ -1630,6 +1684,7 @@ export {
   NotificationSettingsModel,
   OrganizationMemberModel,
   OrganizationModel,
+  WorkspaceModel,
   PaymentMethodModel,
   PaymentModel,
   PlanModel,
@@ -1689,3 +1744,4 @@ export type MigrationTaskDocument = typeof MigrationTaskModel extends Model<infe
 export type MigrationCredentialDocument =
   typeof MigrationCredentialModel extends Model<infer D> ? D : never;
 export type MigrationLogDocument = typeof MigrationLogModel extends Model<infer D> ? D : never;
+export type DomainRequestDocument = typeof DomainRequestModel extends Model<infer D> ? D : never;

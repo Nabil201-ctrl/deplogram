@@ -1,6 +1,7 @@
 import { Inject, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
+import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
   Deployment,
   DeploymentState,
@@ -19,7 +20,10 @@ const METRICS_RANGES: readonly MetricsRange[] = ['1h', '24h', '7d'];
 
 @Injectable()
 export class ProjectsService {
-  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly db: DatabaseService,
+    private readonly nairaCloudDeployments?: NairaCloudDeploymentService,
+  ) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
 
@@ -52,7 +56,7 @@ export class ProjectsService {
       buildCommand: string | null;
       startCommand: string | null;
       port: number | null;
-      rootDirectory: string | null;
+      rootDirectory?: string | null;
     };
     env: { key: string; value: string }[];
     target?: ProjectDeploymentTargetInput | null;
@@ -96,11 +100,11 @@ export class ProjectsService {
 
     const project = await this.db.createProject(userId, {
       ...input,
-      config: input.config ?? {
-        buildCommand: null,
-        startCommand: null,
-        port: null,
-        rootDirectory: null,
+      config: {
+        buildCommand: input.config?.buildCommand ?? null,
+        startCommand: input.config?.startCommand ?? null,
+        port: input.config?.port ?? null,
+        rootDirectory: input.config?.rootDirectory ?? null,
       },
       env: input.env ?? [],
       target: deploymentTarget,
@@ -111,16 +115,29 @@ export class ProjectsService {
       commitMessage: selectedBranch.commit.message,
       author: { name: 'GitHub', avatarUrl: null },
     });
-    return { project: await this.summarize(project, false), deployment };
+    if (this.nairaCloudDeployments) {
+      try {
+        await this.nairaCloudDeployments.deploy(userId, project, deployment);
+      } catch {
+        // Keep the project and deployment visible so the user can correct the
+        // configuration and redeploy; never mark a failed provider submission live.
+        await this.db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
+      }
+    }
+    const currentDeployment = this.nairaCloudDeployments
+      ? (await this.db.getDeployment(deployment.id)) ?? deployment
+      : deployment;
+    return { project: await this.summarize(project, false), deployment: currentDeployment };
   }
 
   async updateProject(id: string, userId: string, update: ProjectUpdate): Promise<Project | undefined> {
     await this.requireOwnedProject(id, userId);
-    return this.db.updateProject(id, {
+    await this.db.updateProject(id, {
       name: update.name,
       branch: update.branch,
       config: update.config,
     });
+    return this.db.getProject(id);
   }
 
   async deleteProject(id: string, userId: string): Promise<void> {
@@ -211,7 +228,9 @@ export class ProjectsService {
 
   private async summarize(project: Project, withConfig: boolean): Promise<ProjectSummary | Project> {
     const deployments = await this.db.deploymentsOfProject(project.id);
-    const latest = deployments[0];
+    const latest = deployments[0] && this.nairaCloudDeployments
+      ? await this.nairaCloudDeployments.sync(deployments[0])
+      : deployments[0];
     const state: DeploymentState = latest ? latest.state : 'QUEUED';
     const url = state === 'RUNNING' && latest ? project.url : null;
     const summary: ProjectSummary = {

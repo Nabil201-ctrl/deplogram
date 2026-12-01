@@ -1,6 +1,7 @@
 import { Inject, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
+import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
   BuildStep,
   BuildStepId,
@@ -33,7 +34,10 @@ const STEP_LABELS: Record<BuildStepId, string> = {
 
 @Injectable()
 export class DeploymentService {
-  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly db: DatabaseService,
+    private readonly nairaCloudDeployments?: NairaCloudDeploymentService,
+  ) {}
 
   /** The state of every build step, keyed by deployment — the build-log UI. */
   private readonly builds = new Map<string, BuildStep[]>();
@@ -73,8 +77,12 @@ export class DeploymentService {
     const page = Math.max(1, params.page);
     const pageSize = Math.max(1, params.pageSize);
     const start = (page - 1) * pageSize;
+    const items = filtered.slice(start, start + pageSize);
+    const reconciled = this.nairaCloudDeployments
+      ? await Promise.all(items.map((deployment) => this.nairaCloudDeployments!.sync(deployment)))
+      : items;
     return {
-      items: filtered.slice(start, start + pageSize),
+      items: reconciled,
       total: filtered.length,
       page,
       pageSize,
@@ -95,7 +103,7 @@ export class DeploymentService {
       // Do not disclose whether a deployment owned by another workspace exists.
       throw new NotFoundException('That deployment does not exist.');
     }
-    return deployment;
+    return this.nairaCloudDeployments ? this.nairaCloudDeployments.sync(deployment) : deployment;
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────
@@ -121,6 +129,16 @@ export class DeploymentService {
       commitMessage: deployment.commit.message,
       author: deployment.commit.author,
     });
+    const project = await this.db.getProject(deployment.projectId);
+    if (!project) throw new NotFoundException('Project not found.');
+    if (this.nairaCloudDeployments) {
+      try {
+        await this.nairaCloudDeployments.deploy(userId, project, fresh);
+      } catch {
+        await this.db.finishDeployment(fresh.id, 'DEPLOY_FAILED');
+      }
+      return (await this.db.getDeployment(fresh.id)) ?? fresh;
+    }
     this.startBuild(fresh.id);
     return fresh;
   }
@@ -133,9 +151,9 @@ export class DeploymentService {
     const target = await this.getDeployment(id, userId);
     if (target.state !== 'RUNNING' || target.live)
       throw new ConflictException('No earlier deployment to roll back to');
-
-    const project = await this.db.getProject(target.projectId);
-    if (!project) throw new NotFoundException('That project does not exist.');
+    if (this.nairaCloudDeployments && !target.providerReleaseId) {
+      throw new ConflictException('This deployment has no immutable NairaCloud artifact to restore.');
+    }
 
     const currentLive = (await this.db.deploymentsOfProject(target.projectId)).find(
       (deployment) => deployment.live,
@@ -147,10 +165,23 @@ export class DeploymentService {
       commitSha: target.commit.sha,
       commitMessage: target.commit.message,
       author: target.commit.author,
+      config: target.config,
+      previousLiveId,
     });
-    await this.db.markLive(target.projectId, rollbackDeployment.id);
 
-    return { deployment: rollbackDeployment, previousLiveId };
+    // NairaCloud restores the stored artifact, checks candidate health, and
+    // changes the edge route. Deplogram marks it live only after ACTIVE.
+    if (this.nairaCloudDeployments) {
+      try {
+        await this.nairaCloudDeployments.rollback(target, rollbackDeployment);
+      } catch {
+        await this.db.finishDeployment(rollbackDeployment.id, 'DEPLOY_FAILED');
+      }
+    }
+    const current = this.nairaCloudDeployments
+      ? (await this.db.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment
+      : rollbackDeployment;
+    return { deployment: current, previousLiveId };
   }
 
   // ── build simulation ─────────────────────────────────────────────────────────

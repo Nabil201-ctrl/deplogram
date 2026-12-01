@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DeploymentService } from './deployments.service.js';
@@ -37,4 +37,49 @@ describe('DeploymentService workspace access', () => {
 
     await expect(service.getDeployment('deployment_1', 'user_a')).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it('queues a rollback using the selected release snapshot without switching production live state', async () => {
+    const target = {
+      id: 'deployment_old',
+      projectId: 'project_1',
+      state: 'RUNNING',
+      live: false,
+      commit: { sha: 'abc123', message: 'previous release', author: { name: 'Dev', avatarUrl: null } },
+      config: { runtimeVersion: '20', buildCommand: 'npm run build', startCommand: 'npm start', port: 3000 },
+    };
+    const live = { id: 'deployment_live', live: true };
+    const db = {
+      getDeployment: vi.fn().mockResolvedValue(target),
+      getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_a' }),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      deploymentsOfProject: vi.fn().mockResolvedValue([live, target]),
+      createDeployment: vi.fn().mockResolvedValue({ id: 'rollback_1', state: 'QUEUED', live: false }),
+      markLive: vi.fn(),
+    };
+    const service = new DeploymentService(db as never);
+
+    const result = await service.rollback('deployment_old', 'user_a');
+
+    expect(db.createDeployment).toHaveBeenCalledWith('project_1', expect.objectContaining({
+      trigger: 'rollback',
+      commitSha: 'abc123',
+      config: target.config,
+      previousLiveId: 'deployment_live',
+    }));
+    expect(db.markLive).not.toHaveBeenCalled();
+    expect(result.previousLiveId).toBe('deployment_live');
+    expect(result.deployment.state).toBe('QUEUED');
+  });
+
+  it('rejects rollback to a deployment that is not a completed release', async () => {
+    const db = {
+      getDeployment: vi.fn().mockResolvedValue({ id: 'deployment_old', projectId: 'project_1', state: 'BUILDING', live: false }),
+      getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_a' }),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+    };
+    const service = new DeploymentService(db as never);
+
+    await expect(service.rollback('deployment_old', 'user_a')).rejects.toBeInstanceOf(ConflictException);
+  });
+
 });

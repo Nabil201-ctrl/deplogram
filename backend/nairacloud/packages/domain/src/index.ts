@@ -23,3 +23,5 @@ export { MongooseModule } from '@nairacloud/mongoose';
 export { ProviderAdapterModule } from '@nairacloud/provider-adapter';
 export { IdentityVerificationService } from './identity/identity.service';
 export { IdentityVerificationModule } from './identity/identity.module';
+export { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
+export { PaymentGuard } from './guards/payment.guard';

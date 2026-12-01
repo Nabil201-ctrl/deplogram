@@ -296,7 +296,7 @@ export abstract class Database {
         buildCommand: string | null;
         startCommand: string | null;
         port: number | null;
-        rootDirectory: string | null;
+        rootDirectory?: string | null;
       };
       env: { key: string; value: string }[];
       target?: ProjectDeploymentTarget | null;
@@ -335,6 +335,11 @@ export abstract class Database {
       commitMessage: string;
       author: { name: string; avatarUrl: string | null };
       createdAt?: string;
+      /** Immutable settings captured by a rollback from the selected release. */
+      config?: DeploymentConfigSnapshot;
+      /** Release that was live when the rollback was requested. */
+      previousLiveId?: string | null;
+      providerReleaseId?: string | null;
     },
     id?: string,
   ): Promise<Deployment>;
@@ -343,11 +348,15 @@ export abstract class Database {
   abstract allDeployments(workspaceId: string): Promise<Deployment[]>;
   abstract latestDeployment(projectId: string): Promise<Deployment | undefined>;
   abstract markLive(projectId: string, deploymentId: string): Promise<void>;
+  abstract unmarkLive(projectId: string, deploymentId: string): Promise<void>;
   abstract rollbackTo(
     projectId: string,
     deploymentId: string,
   ): Promise<Deployment | undefined>;
   abstract finishDeployment(deploymentId: string, state: DeploymentState): Promise<void>;
+  abstract setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void>;
+  abstract setDeploymentUrl(deploymentId: string, url: string): Promise<void>;
+  abstract setProjectUrl(projectId: string, url: string): Promise<void>;
 
   // ── logs ─────────────────────────────────────────────────────────────────────
 
@@ -403,6 +412,8 @@ export abstract class Database {
 
   abstract getConnection(userId: string): Promise<GitConnection>;
   abstract getRepositories(userId: string, q?: string): Promise<GitRepository[]>;
+  /** Download an authenticated GitHub source archive for an exact commit SHA. */
+  abstract getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer>;
   abstract getBranches(repositoryId: string): Promise<GitBranch[]>;
   abstract detect(repositoryId: string, branch: string): Promise<GitDetection>;
   abstract connectGit(userId: string): Promise<GitConnectionResult>;

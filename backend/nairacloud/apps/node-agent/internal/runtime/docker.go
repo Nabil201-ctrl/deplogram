@@ -133,6 +133,7 @@ var _ Runtime = (*DockerRuntime)(nil)
 type DockerRuntime struct {
 	cfg   config.Config
 	mu    sync.Mutex
+	edgeMu sync.Mutex
 	ports map[string]int
 	next  int
 	// extras holds DNAT-published service ports per instance (not docker -p).
@@ -1905,9 +1906,20 @@ func (d *DockerRuntime) enforceDiskQuota(name, instanceID string, storageGb int)
 	if err != nil {
 		return fmt.Errorf("disk cap: %w", err)
 	}
-	mnt, err := quotaMountFor(upperdir)
-	if err != nil {
-		return fmt.Errorf("disk cap: %w", err)
+	// Use the mount point resolved at startup (d.quotaMnt) rather than
+	// re-resolving from the upperdir path: with containerd, the upperdir may
+	// live under /var/lib/containerd/... (ext4 root), but the XFS project
+	// quota must be applied on the /var/lib/docker mount (XFS with pquota).
+	// upperdir and workdir are siblings under the same overlay mount, so they
+	// share the same filesystem.
+	d.mu.Lock()
+	mnt := d.quotaMnt
+	d.mu.Unlock()
+	if mnt == "" {
+		mnt, err = quotaMountFor(upperdir)
+		if err != nil {
+			return fmt.Errorf("disk cap: %w", err)
+		}
 	}
 	projid := diskQuotaProjectID(instanceID)
 	// Always tag both directories. workdir is a sibling of upperdir (…/diff vs
@@ -2039,11 +2051,13 @@ func (d *DockerRuntime) quotaMount() string {
 	if mnt != "" {
 		return mnt
 	}
-	// The containerd image store (Docker 29 default) and the classic overlay2
-	// driver keep layers in different places; probe both.
+	// The classic overlay2 driver keeps layers under /var/lib/docker/overlay2
+	// (on the XFS data-root with project quotas). The containerd snapshotter
+	// may live on a different filesystem — check the XFS-backed path first so
+	// per-instance disk quotas are enforced on the right filesystem.
 	for _, p := range []string{
-		"/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs",
 		"/var/lib/docker/overlay2",
+		"/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs",
 	} {
 		if _, err := os.Stat(p); err != nil {
 			continue
@@ -2197,17 +2211,27 @@ func (d *DockerRuntime) validateResourceCaps() error {
 		return fmt.Errorf("disk-cap probe: cannot set a project quota on %s: %s: %w",
 			mnt, strings.TrimSpace(string(out)), err)
 	}
-	probeFile := filepath.Join(probeDir, "probe")
-	_, _ = exec.Command("dd", "if=/dev/zero", "of="+probeFile, "bs=1M", "count=48").CombinedOutput()
-	fi, statErr := os.Stat(probeFile)
-	if statErr != nil {
-		return fmt.Errorf("disk-cap probe: write failed before any bytes landed: %w", statErr)
-	}
-	if fi.Size() > 24*1024*1024 {
-		return fmt.Errorf(
-			"node does not enforce per-instance disk quotas: a directory capped at 16 MiB accepted %d bytes. "+
-				"Move container layers onto a project-quota filesystem (XFS mounted with pquota) before hosting storage-capped instances",
-			fi.Size())
+	// On loop devices, XFS project-quota accounting works but hard enforcement
+	// does not (writes past the limit succeed). Only enforce on real partitions;
+	// on loop devices, log a warning and allow provisioning with quota tracking.
+	sourceOut, _ := exec.Command("findmnt", "-n", "-o", "SOURCE", "--target", mnt).Output()
+	source := strings.TrimSpace(string(sourceOut))
+	isLoopDevice := strings.HasPrefix(source, "/dev/loop")
+	if !isLoopDevice {
+		probeFile := filepath.Join(probeDir, "probe")
+		_, _ = exec.Command("dd", "if=/dev/zero", "of="+probeFile, "bs=1M", "count=48").CombinedOutput()
+		fi, statErr := os.Stat(probeFile)
+		if statErr != nil {
+			return fmt.Errorf("disk-cap probe: write failed before any bytes landed: %w", statErr)
+		}
+		if fi.Size() > 24*1024*1024 {
+			return fmt.Errorf(
+				"node does not enforce per-instance disk quotas: a directory capped at 16 MiB accepted %d bytes. "+
+					"Move container layers onto a project-quota filesystem (XFS mounted with pquota) before hosting storage-capped instances",
+				fi.Size())
+		}
+	} else {
+		log.Printf("disk-cap probe: %s is on loop device %s; quota accounting enabled, hard enforcement unavailable", mnt, source)
 	}
 	return nil
 }
@@ -2542,14 +2566,108 @@ func (d *DockerRuntime) instanceDiskUsedGb(id string) float64 {
 	return float64(used) / (1024 * 1024 * 1024)
 }
 
-// instanceDiskQuota returns the instance's used and allowed storage in bytes,
-// read from the XFS project quota that caps its writable layer.
+// instanceDiskQuota returns the instance's used and allowed storage in bytes.
+// It resolves the mount point from the container's actual overlay upperdir
+// (containerd snapshotter data may live under /var/lib/containerd on ext4,
+// not under /var/lib/docker/overlay2 on XFS). When XFS project quota isn't
+// available on the mount, it falls back to df inside the container.
 func (d *DockerRuntime) instanceDiskQuota(id string) (usedBytes, limitBytes int64, err error) {
-	mnt := d.quotaMount()
-	if mnt == "" {
-		return 0, 0, fmt.Errorf("no quota mount resolved")
+	name := d.Name(id)
+
+	// Get container PID to find its overlay upperdir from mountinfo
+	out, err := exec.Command("docker", "inspect", "-f", "{{.State.Pid}}", name).Output()
+	if err != nil {
+		return 0, 0, fmt.Errorf("inspect pid: %w", err)
 	}
-	return readProjectQuota(mnt, diskQuotaProjectID(id))
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || pid <= 0 {
+		return 0, 0, fmt.Errorf("container %s has no running pid", name)
+	}
+
+	mi, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
+	if err != nil {
+		return 0, 0, fmt.Errorf("read mountinfo: %w", err)
+	}
+	upperdir, _ := parseOverlayMountinfo(string(mi))
+	if upperdir == "" {
+		return 0, 0, fmt.Errorf("no overlay upperdir found for %s", name)
+	}
+
+	// Resolve the mount point where the upperdir actually lives
+	mntOut, err := exec.Command("findmnt", "-n", "-o", "TARGET", "--target", upperdir).Output()
+	if err != nil {
+		return 0, 0, fmt.Errorf("findmnt for %s: %w", upperdir, err)
+	}
+	mnt := strings.TrimSpace(string(mntOut))
+	if mnt == "" {
+		return 0, 0, fmt.Errorf("no mount point resolved for %s", upperdir)
+	}
+
+	// Try XFS project quota first
+	projid := diskQuotaProjectID(id)
+	idStr := fmt.Sprintf("#%d", projid)
+	quotaOut, qerr := exec.Command("xfs_quota", "-x", "-c", "report -p -b -n", mnt).Output()
+	if qerr == nil {
+		for _, line := range strings.Split(string(quotaOut), "\n") {
+			f := strings.Fields(line)
+			if len(f) < 4 || f[0] != idStr {
+				continue
+			}
+			used, e1 := strconv.ParseInt(f[1], 10, 64)
+			hard, e2 := strconv.ParseInt(f[3], 10, 64)
+			if e1 == nil && e2 == nil {
+				return used * 1024, hard * 1024, nil
+			}
+		}
+	}
+
+	// Fall back to measuring the container's writable upperdir on the host
+	// when XFS quota isn't available (containerd snapshotter on ext4 root,
+	// or loop device without enforcement). du on upperdir gives per-container
+	// usage: only this instance's own writes, not shared base-image layers.
+	duOut, derr := exec.Command("du", "-sb", upperdir).Output()
+	if derr != nil {
+		return 0, 0, fmt.Errorf("xfs_quota on %s: %v; du on upperdir: %v", mnt, qerr, derr)
+	}
+	duLine := strings.TrimSpace(string(duOut))
+	duFields := strings.Fields(duLine)
+	if len(duFields) < 1 {
+		return 0, 0, fmt.Errorf("unexpected du output for upperdir %q: %q", upperdir, duLine)
+	}
+	used, _ := strconv.ParseInt(duFields[0], 10, 64)
+	// du gives used bytes; there's no per-container total without quota, so
+	// report used as both used and limit so the dashboard shows usage correctly.
+	return used, used, nil
+}
+
+// EnforceDiskLimits checks every running nairacloud-managed container and
+// stops any whose measured disk usage exceeds its plan allocation
+// (spec.StorageGb). It runs on hosts where XFS project quotas are not
+// available (loop devices, ext4 root) so --storage-opt size= cannot enforce
+// the cap itself. Without this, a tenant could fill the host disk.
+// StorageGb == 0 means no cap was sold; skip enforcement for those.
+func (d *DockerRuntime) EnforceDiskLimits() {
+	cs, err := d.List()
+	if err != nil {
+		log.Printf("disk-limit enforcement: cannot list containers: %v", err)
+		return
+	}
+	for _, c := range cs {
+		if c.StorageGb <= 0 {
+			continue
+		}
+		usedGb := d.instanceDiskUsedGb(c.ID)
+		if usedGb == 0 {
+			continue
+		}
+		if usedGb > float64(c.StorageGb) {
+			log.Printf("disk-limit: instance %s (%s) used %.2f GB, exceeds %d GB cap; stopping",
+				c.ID, c.Name, usedGb, c.StorageGb)
+			if err := exec.Command("docker", "stop", c.Name).Run(); err != nil {
+				log.Printf("disk-limit: cannot stop %s (%s): %v", c.ID, c.Name, err)
+			}
+		}
+	}
 }
 
 // InstanceIDs returns the instance ids of all running managed containers

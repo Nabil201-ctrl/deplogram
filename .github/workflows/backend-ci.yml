@@ -81,3 +81,17 @@ jobs:
 
       - name: Build NairaCloud API
         run: npm run build:api
+
+      - name: Set up Go for the NairaCloud node agent
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/nairacloud/apps/node-agent/go.mod
+          cache-dependency-path: backend/nairacloud/apps/node-agent/go.sum
+
+      - name: Test NairaCloud node agent
+        working-directory: backend/nairacloud/apps/node-agent
+        run: go test ./...
+
+      - name: Build NairaCloud node agent
+        working-directory: backend/nairacloud/apps/node-agent
+        run: go build ./...

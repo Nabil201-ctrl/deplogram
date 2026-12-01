@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -5,6 +7,7 @@ export default defineConfig({
   // added by `nest g library`. Requires Vite 8, which ships this option.
   resolve: { tsconfigPaths: true },
   test: {
+    setupFiles: ['./test/setup.ts'],
     globals: true,
     root: './',
     include: ['**/*.spec.ts'],

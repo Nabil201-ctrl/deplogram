@@ -19,8 +19,13 @@ import { SupportProcessor } from './processors/support.processor';
 import { ClusterProcessor } from './processors/cluster.processor';
 import { BackupProcessor } from './processors/backup.processor';
 import { BackupsModule } from '../backups/backups.module';
+import { InstancesModule } from '../instances/instances.module';
 import { MigrationsModule } from '../migrations/migrations.module';
 import { MigrationProcessor } from './processors/migration.processor';
+import { NamespaceCleanupProcessor } from './processors/namespace-cleanup.processor';
+import { BuildsModule } from '../builds/builds.module';
+import { LogsModule } from '../logs/logs.module';
+import { BuildQueueProcessor } from '../builds/build-queue.processor';
 
 @Module({
   imports: [
@@ -34,7 +39,10 @@ import { MigrationProcessor } from './processors/migration.processor';
     AbuseModule,
     SupportModule,
     BackupsModule,
+    InstancesModule,
     MigrationsModule,
+    BuildsModule,
+    LogsModule,
   ],
   providers: [
     ProvisioningProcessor,
@@ -49,6 +57,8 @@ import { MigrationProcessor } from './processors/migration.processor';
     ClusterProcessor,
     BackupProcessor,
     MigrationProcessor,
+    NamespaceCleanupProcessor,
+    BuildQueueProcessor,
   ],
 })
 export class ProcessorsModule {}

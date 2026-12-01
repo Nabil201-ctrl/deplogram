@@ -162,6 +162,7 @@ interface DeploymentDoc {
   url: string | null;
   config: DeploymentConfigSnapshot;
   previousLiveId: string | null;
+  providerReleaseId: string | null;
 }
 
 interface GitRepositoryDoc {
@@ -345,6 +346,11 @@ export class MongoDatabase implements Database {
     digest: 'weekly',
   };
 
+  /** Exposes a named collection to controlled migration utilities. */
+  getCollection(name: string): any {
+    return this.collection(name);
+  }
+
   private collection(name: string): any {
     if (!this.db) throw new Error('Mongo not connected');
     return this.db.collection(name);
@@ -352,7 +358,16 @@ export class MongoDatabase implements Database {
 
   async connect(): Promise<void> {
     const uri = process.env.MONGODB_URI;
-    if (!uri) throw new Error('MONGODB_URI not set');
+    if (!uri) {
+      // Unit/API tests deliberately use the in-memory maps. Do not turn a
+      // missing external MongoDB service into an application-startup failure
+      // in that mode; production still requires an explicit Mongo URI.
+      if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
+        this.logger.debug('Using in-memory database adapter for tests');
+        return;
+      }
+      throw new Error('MONGODB_URI not set');
+    }
     const timeout = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('Mongo connection timeout')), 8000)
     );
@@ -887,7 +902,7 @@ export class MongoDatabase implements Database {
         buildCommand: string | null;
         startCommand: string | null;
         port: number | null;
-        rootDirectory: string | null;
+        rootDirectory?: string | null;
       };
       env: { key: string; value: string }[];
       target?: import('../types.js').ProjectDeploymentTarget | null;
@@ -916,7 +931,7 @@ export class MongoDatabase implements Database {
         buildCommand: input.config.buildCommand,
         startCommand: input.config.startCommand,
         port: input.config.port,
-        rootDirectory: input.config.rootDirectory,
+        rootDirectory: input.config.rootDirectory ?? null,
       },
       env: input.env.map((e: { key: string; value: string }) => ({ key: e.key, value: e.value, updatedAt: now })),
       target: input.target ?? null,
@@ -1086,6 +1101,9 @@ export class MongoDatabase implements Database {
       commitMessage: string;
       author: { name: string; avatarUrl: string | null };
       createdAt?: string;
+      config?: DeploymentConfigSnapshot;
+      previousLiveId?: string | null;
+      providerReleaseId?: string | null;
     },
     id?: string,
   ): Promise<Deployment> {
@@ -1106,8 +1124,9 @@ export class MongoDatabase implements Database {
       createdAt: now,
       durationSeconds: null,
       url: null,
-      config: project.config,
-      previousLiveId: null,
+      config: options.config ?? project.config,
+      previousLiveId: options.previousLiveId ?? null,
+      providerReleaseId: options.providerReleaseId ?? null,
     };
     if (this.useMongo()) {
       await this.collection('deployments').insertOne(deployment);
@@ -1128,6 +1147,7 @@ export class MongoDatabase implements Database {
       url: deployment.url,
       config: deployment.config,
       previousLiveId: deployment.previousLiveId,
+      providerReleaseId: deployment.providerReleaseId,
     };
   }
 
@@ -1157,6 +1177,7 @@ export class MongoDatabase implements Database {
       url: doc.url,
       config: doc.config,
       previousLiveId: doc.previousLiveId,
+      providerReleaseId: doc.providerReleaseId ?? null,
     };
   }
 
@@ -1216,8 +1237,59 @@ export class MongoDatabase implements Database {
     if (project) project.liveDeploymentId = deploymentId;
   }
 
+  async unmarkLive(projectId: string, deploymentId: string): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('deployments').updateOne(
+        { id: deploymentId, projectId },
+        { $set: { live: false } },
+      );
+      await this.collection('projects').updateOne(
+        { id: projectId, liveDeploymentId: deploymentId },
+        { $set: { liveDeploymentId: null } },
+      );
+      return;
+    }
+    const deployment = this.deployments.get(deploymentId);
+    if (deployment && deployment.projectId === projectId) deployment.live = false;
+    const project = this.projects.get(projectId);
+    if (project && project.liveDeploymentId === deploymentId) project.liveDeploymentId = null;
+  }
+
   async rollbackTo(projectId: string, deploymentId: string): Promise<Deployment | undefined> {
     return this.markLive(projectId, deploymentId).then(() => this.getDeployment(deploymentId));
+  }
+
+  async setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('deployments').updateOne(
+        { id: deploymentId },
+        { $set: { providerReleaseId: releaseId } },
+      );
+      return;
+    }
+    const deployment = this.deployments.get(deploymentId);
+    if (deployment) deployment.providerReleaseId = releaseId;
+  }
+
+  async setDeploymentUrl(deploymentId: string, url: string): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { url } });
+      return;
+    }
+    const deployment = this.deployments.get(deploymentId);
+    if (deployment) deployment.url = url;
+  }
+
+  async setProjectUrl(projectId: string, url: string): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('projects').updateOne({ id: projectId }, { $set: { url, updatedAt: isoNow() } });
+      return;
+    }
+    const project = this.projects.get(projectId);
+    if (project) {
+      project.url = url;
+      project.updatedAt = isoNow();
+    }
   }
 
   async finishDeployment(deploymentId: string, state: DeploymentState): Promise<void> {
@@ -1656,6 +1728,58 @@ export class MongoDatabase implements Database {
     return Array.from(this.repositories.values())
       .filter(r => r.userId === userId && (!q || r.fullName.toLowerCase().includes(q.toLowerCase())))
       .map(r => ({ id: r.id, fullName: r.fullName, private: r.private, defaultBranch: r.defaultBranch, updatedAt: r.updatedAt, projectId: r.projectId }));
+  }
+
+  async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
+    const db = this.db;
+    if (!db) throw new NotFoundException('Database not connected.');
+    if (!ref || ref.length > 128 || /[\\r\\n]/.test(ref)) {
+      throw new BadRequestException('Invalid repository ref.');
+    }
+    const repoDoc = await db.collection('repositories').findOne({ id: repositoryId, userId });
+    if (!repoDoc?.fullName) throw new NotFoundException('Repository not found.');
+    const connection = await db.collection('gitConnections').findOne({ userId });
+    const accessToken = connection?.accessToken;
+    if (!accessToken) throw new NotFoundException('GitHub access token not found. Please reconnect GitHub.');
+    const { owner, repo } = this.parseGitHubRepo(String(repoDoc.fullName));
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/tarball/${encodeURIComponent(ref)}`;
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'User-Agent': 'deplogram-backend',
+        Accept: 'application/vnd.github+json',
+      },
+      signal: AbortSignal.timeout(30_000),
+      redirect: 'follow',
+    });
+    if (!response.ok) {
+      throw new BadRequestException(`GitHub could not provide the selected source revision (HTTP ${response.status}).`);
+    }
+    const maximumBytes = 25 * 1024 * 1024;
+    const declaredLength = Number(response.headers.get('content-length') ?? 0);
+    if (declaredLength > maximumBytes) {
+      throw new BadRequestException('Repository source archive exceeds the 25 MiB deployment limit.');
+    }
+    if (!response.body) throw new BadRequestException('GitHub returned an empty source archive.');
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maximumBytes) {
+          await reader.cancel();
+          throw new BadRequestException('Repository source archive exceeds the 25 MiB deployment limit.');
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (!totalBytes) throw new BadRequestException('GitHub returned an empty source archive.');
+    return Buffer.concat(chunks, totalBytes);
   }
 
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
@@ -2322,291 +2446,5 @@ export class MongoDatabase implements Database {
     request: { method: 'GET' | 'POST'; path: string; body?: Record<string, unknown> },
   ): Promise<{ status: number; durationMs: number; body: unknown }> {
     return { status: 200, durationMs: 0, body: { ok: true } };
-  }
-
-  // ── Account settings ──────────────────────────────────────────────────────
-
-  async getAccountSettings(userId: string): Promise<import('../types.js').AccountSettings> {
-    return { theme: 'light', notifications: true, language: 'en' };
-  }
-  async updateAccountSettings(userId: string, updates: import('../types.js').UpdateAccountSettingsInput): Promise<void> {
-    // No-op placeholder
-  }
-  async deleteAccount(userId: string): Promise<void> {
-    // No-op
-  }
-
-  // ── security ──────────────────────────────────────────────────────────────
-
-  async getSecurityOverview(userId: string): Promise<import('../types.js').SecurityOverviewDto> {
-    return { totalScore: 0, issues: [], recommendations: [] };
-  }
-  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
-    // No-op placeholder
-  }
-  async setupTwoFactor(userId: string): Promise<{ secret: string; qrCodeUrl: string }> {
-    return { secret: 'JBSWY3DPEHPK3PXP', qrCodeUrl: 'otpauth://totp/Deplogram:user@example.com?secret=JBSWY3DPEHPK3PXP' };
-  }
-  async enableTwoFactor(userId: string, code: string): Promise<void> {
-    // No-op
-  }
-  async disableTwoFactor(userId: string): Promise<void> {
-    // No-op
-  }
-  async newRecoveryCodes(userId: string): Promise<string[]> {
-    return ['code1', 'code2', 'code3', 'code4', 'code5', 'code6', 'code7', 'code8'];
-  }
-
-  // ── API keys ──────────────────────────────────────────────────────────────
-
-  async getApiUsage(userId: string): Promise<import('../types.js').ApiUsage[]> {
-    return [];
-  }
-  async listApiRequests(userId: string): Promise<import('../types.js').APIRequest[]> {
-    return [];
-  }
-  async tryApi(apiId: string): Promise<import('../types.js').APIRequest | null> {
-    return null;
-  }
-  async listApiKeys(userId: string): Promise<import('../types.js').ApiKey[]> {
-    return [];
-  }
-  async createApiKey(userId: string, name: string): Promise<import('../types.js').ApiKey> {
-    return { id: 'key_' + Math.random().toString(36).slice(2, 10), userId, name, key: 'sk_' + Math.random().toString(36).slice(2, 10), createdAt: new Date().toISOString(), lastUsed: null, isRevoked: false };
-  }
-  async revokeApiKey(apiKeyId: string): Promise<void> {
-    // No-op
-  }
-
-  // ── codepad ──────────────────────────────────────────────────────────────
-
-  async listPads(userId: string): Promise<import('../types.js').CodePad[]> {
-    return [];
-  }
-  async getPad(id: string): Promise<import('../types.js').CodePad | undefined> {
-    return undefined;
-  }
-  async createPad(input: import('../types.js').CreateProjectInput): Promise<import('../types.js').CodePad> {
-    return { id: 'pad_' + Math.random().toString(36).slice(2, 10), userId: '', title: input.name || 'Untitled Pad', code: '', language: 'javascript', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-  }
-  async updatePad(id: string, updates: import('../types.js').UpdateProjectInput): Promise<void> {
-    // No-op
-  }
-  async deletePad(id: string): Promise<void> {
-    // No-op
-  }
-  async savePadFile(instanceId: string, path: string, content: string): Promise<void> {
-    // No-op
-  }
-  async renamePadFile(instanceId: string, oldPath: string, newPath: string): Promise<void> {
-    await this.db.renameStorageItem(oldPath, newPath);
-  }
-  async deletePadFile(instanceId: string, path: string): Promise<void> {
-    await this.db.deleteStorageItems([path]);
-  }
-  async startPadRun(instanceId: string): Promise<void> {
-    // No-op
-  }
-  async getRunLogs(instanceId: string): Promise<import('../types.js').RunLog[]> {
-    return [];
-  }
-  async deployPad(instanceId: string): Promise<void> {
-    // No-op
-  }
-
-  // ── current workspace ────────────────────────────────────────────────────
-
-  async currentWorkspace(userId: string): Promise<import('../types.js').Workspace> {
-    return { id: 'ws_' + userId, userId, name: 'Default Workspace', createdAt: new Date().toISOString() };
-  }
-  async updateWorkspace(workspaceId: string, updates: import('../types.js').UpdateWorkspaceInput): Promise<void> {
-    // No-op
-  }
-
-  async deleteAccount(userId: string): Promise<void> {
-    // No-op
-  }
-
-  async getActivityPage(userId: string, page: number, limit: string): Promise<import('../types.js').ActivityPage> {
-    return { activities: [], total: 0 };
-  }
-  async recordActivity(event: import('../types.js').ActivityEvent): Promise<void> {
-    // No-op
-  }
-
-  async getAccountSettings(userId: string): Promise<import('../types.js').AccountSettings> {
-    return { theme: 'light', notifications: true, language: 'en' };
-  }
-  async updateAccountSettings(userId: string, updates: import('../types.js').UpdateAccountSettingsInput): Promise<void> {
-    // No-op placeholder
-  }
-  async deleteAccount(userId: string): Promise<void> {
-    // No-op
-  }
-
-  async getSecurityOverview(userId: string): Promise<import('../types.js').SecurityOverviewDto> {
-    return { totalScore: 0, issues: [], recommendations: [] };
-  }
-  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
-    // No-op placeholder
-  }
-  async setupTwoFactor(userId: string): Promise<{ secret: string; qrCodeUrl: string }> {
-    return { secret: 'JBSWY3DPEHPK3PXP', qrCodeUrl: 'otpauth://totp/Deplogram:user@example.com?secret=JBSWY3DPEHPK3PXP' };
-  }
-  async enableTwoFactor(userId: string, code: string): Promise<void> {
-    // No-op
-  }
-  async disableTwoFactor(userId: string): Promise<void> {
-    // No-op
-  }
-  async newRecoveryCodes(userId: string): Promise<string[]> {
-    return ['code1', 'code2', 'code3', 'code4', 'code5', 'code6', 'code7', 'code8'];
-  }
-
-  async getApiUsage(userId: string): Promise<import('../types.js').ApiUsage[]> {
-    return [];
-  }
-  async listApiRequests(userId: string): Promise<import('../types.js').APIRequest[]> {
-    return [];
-  }
-  async tryApi(apiId: string): Promise<import('../types.js').APIRequest | null> {
-    return null;
-  }
-  async listApiKeys(userId: string): Promise<import('../types.js').ApiKey[]> {
-    return [];
-  }
-  async createApiKey(userId: string, name: string): Promise<import('../types.js').ApiKey> {
-    return { id: 'key_' + Math.random().toString(36).slice(2, 10), userId, name, key: 'sk_' + Math.random().toString(36).slice(2, 10), createdAt: new Date().toISOString(), lastUsed: null, isRevoked: false };
-  }
-  async revokeApiKey(apiKeyId: string): Promise<void> {
-    // No-op
-  }
-
-  async listPads(userId: string): Promise<import('../types.js').CodePad[]> {
-    return [];
-  }
-  async getPad(id: string): Promise<import('../types.js').CodePad | undefined> {
-    return undefined;
-  }
-  async createPad(input: import('../types.js').CreateProjectInput): Promise<import('../types.js').CodePad> {
-    return { id: 'pad_' + Math.random().toString(36).slice(2, 10), userId: '', title: input.name || 'Untitled Pad', code: '', language: 'javascript', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-  }
-  async updatePad(id: string, updates: import('../types.js').UpdateProjectInput): Promise<void> {
-    // No-op
-  }
-  async deletePad(id: string): Promise<void> {
-    // No-op
-  }
-  async savePadFile(instanceId: string, path: string, content: string): Promise<void> {
-    // No-op
-  }
-  async renamePadFile(instanceId: string, oldPath: string, newPath: string): Promise<void> {
-    await this.db.renameStorageItem(oldPath, newPath);
-  }
-  async deletePadFile(instanceId: string, path: string): Promise<void> {
-    await this.db.deleteStorageItems([path]);
-  }
-  async startPadRun(instanceId: string): Promise<void> {
-    // No-op
-  }
-  async getRunLogs(instanceId: string): Promise<import('../types.js').RunLog[]> {
-    return [];
-  }
-  async deployPad(instanceId: string): Promise<void> {
-    // No-op
-  }
-
-  async currentWorkspace(userId: string): Promise<import('../types.js').Workspace> {
-    return { id: 'ws_' + userId, userId, name: 'Default Workspace', createdAt: new Date().toISOString() };
-  }
-  async updateWorkspace(workspaceId: string, updates: import('../types.js').UpdateWorkspaceInput): Promise<void> {
-    // No-op
-  }
-
-  async deleteAccount(userId: string): Promise<void> {
-    // No-op
-  }
-
-  // ── forward methods for any missing calls ──
-  async getNotificationSettings(userId: string): Promise<import('../types.js').UserNotificationSettings> {
-    return { email: true, push: false, sms: false };
-  }
-  async updateNotificationSettings(userId: string, updates: import('../types.js').UpdateNotificationSettingsInput): Promise<void> {
-    // No-op
-  }
-  async getApiUsage(userId: string): Promise<import('../types.js').ApiUsage[]> {
-    return [];
-  }
-  async listApiRequests(userId: string): Promise<import('../types.js').APIRequest[]> {
-    return [];
-  }
-  async tryApi(apiId: string): Promise<import('../types.js').APIRequest | null> {
-    return null;
-  }
-  async listApiKeys(userId: string): Promise<import('../types.js').ApiKey[]> {
-    return [];
-  }
-  async createApiKey(userId: string, name: string): Promise<import('../types.js').ApiKey> {
-    return { id: 'key_' + Math.random().toString(36).slice(2, 10), userId, name, key: 'sk_' + Math.random().toString(36).slice(2, 10), createdAt: new Date().toISOString(), lastUsed: null, isRevoked: false };
-  }
-  async revokeApiKey(apiKeyId: string): Promise<void> {
-    // No-op
-  }
-  async listStorageFolders(userId: string): Promise<import('../types.js').StorageObject[]> {
-    return [];
-  }
-  async renameStorageItem(path: string, name: string, makePublic: boolean): Promise<void> {
-    await this.db.renameStorageItem(path, name, makePublic);
-  }
-  async moveStorageItems(sourcePaths: string[], targetPath: string): Promise<void> {
-    await this.db.moveStorageItems(sourcePaths, targetPath);
-  }
-  async deleteStorageItems(items: string[]): Promise<void> {
-    await this.db.deleteStorageItems(items);
-  }
-  async searchStorage(userId: string, query: string): Promise<import('../types.js').StorageObject[]> {
-    return this.db.searchStorage(userId, query);
-  }
-  async getStorageList(userId: string, directoryId?: string): Promise<import('../types.js').StorageObject[]> {
-    return this.db.getStorageList(userId, directoryId);
-  }
-
-  async createInfrastructureInstance(userId: string, input: import('../types.js').CreateInfrastructureInstanceInput): Promise<import('../types.js').InfrastructureResource> {
-    const instanceId = `inst_${Math.random().toString(36).slice(2, 10)}`;
-    const instance: import('../types.js').InfrastructureResource = {
-      id: instanceId,
-      workspaceId: userId,
-      hostname: input.hostname || `instance-${instanceId.slice(-6)}`,
-      image: input.image,
-      status: 'provisioning',
-      ip: null,
-      region: input.region ?? null,
-      plan: input.plan ?? {},
-      usage: { cpu: 0, ram: 0, disk: 0 },
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    await this.collection('infrastructure_instances').insertOne(instance);
-    return instance;
-  }
-
-  async getInfrastructureInstance(workspaceId: string, instanceId: string): Promise<import('../types.js').InfrastructureResource | undefined> {
-    const coll = this.collection('infrastructure_instances');
-    return coll.findOne({ id: instanceId, workspaceId }) as Promise<import('../types.js').InfrastructureResource | undefined>;
-  }
-
-  async listInfrastructureInstances(workspaceId: string): Promise<import('../types.js').InfrastructureResource[]> {
-    const coll = this.db.collection('infrastructure_instances');
-    return coll.find({ workspaceId }).toArray() as Promise<import('../types.js').InfrastructureResource[]>;
-  }
-
-  async updateInfrastructureInstanceStatus(workspaceId: string, instanceId: string, status: string): Promise<void> {
-    const coll = this.collection('infrastructure_instances');
-    await coll.updateOne({ id: instanceId, workspaceId }, { $set: { status, updatedAt: new Date().toISOString() } });
-  }
-
-  async deleteInfrastructureInstance(workspaceId: string, instanceId: string): Promise<void> {
-    const coll = this.collection('infrastructure_instances');
-    await coll.deleteOne({ id: instanceId, workspaceId });
   }
 }
