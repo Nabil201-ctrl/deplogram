@@ -56,7 +56,7 @@ export class ProjectsService {
       buildCommand: string | null;
       startCommand: string | null;
       port: number | null;
-      rootDirectory: string | null;
+      rootDirectory?: string | null;
     };
     env: { key: string; value: string }[];
     target?: ProjectDeploymentTargetInput | null;
@@ -100,11 +100,11 @@ export class ProjectsService {
 
     const project = await this.db.createProject(userId, {
       ...input,
-      config: input.config ?? {
-        buildCommand: null,
-        startCommand: null,
-        port: null,
-        rootDirectory: null,
+      config: {
+        buildCommand: input.config?.buildCommand ?? null,
+        startCommand: input.config?.startCommand ?? null,
+        port: input.config?.port ?? null,
+        rootDirectory: input.config?.rootDirectory ?? null,
       },
       env: input.env ?? [],
       target: deploymentTarget,
@@ -132,11 +132,12 @@ export class ProjectsService {
 
   async updateProject(id: string, userId: string, update: ProjectUpdate): Promise<Project | undefined> {
     await this.requireOwnedProject(id, userId);
-    return this.db.updateProject(id, {
+    await this.db.updateProject(id, {
       name: update.name,
       branch: update.branch,
       config: update.config,
     });
+    return this.db.getProject(id);
   }
 
   async deleteProject(id: string, userId: string): Promise<void> {
