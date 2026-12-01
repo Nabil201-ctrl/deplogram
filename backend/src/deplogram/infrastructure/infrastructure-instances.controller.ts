@@ -182,7 +182,7 @@ export class InfrastructureInstancesController {
   async action(@Req() request: Request, @Param('id') id: string, @Body() body: InstanceActionDto) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const resource = await this.db.getInfrastructureInstance(workspace.id, id);
+    const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
     const path = `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}/${body.action}`;
     return this.controlPlane.request('POST', path, undefined, workspace.id);
@@ -194,7 +194,7 @@ export class InfrastructureInstancesController {
   async remove(@Req() request: Request, @Param('id') id: string) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const resource = await this.db.getInfrastructureInstance(workspace.id, id);
+    const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
     const result = await this.controlPlane.request(
       'DELETE',
