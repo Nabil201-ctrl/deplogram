@@ -35,10 +35,12 @@ transport: submit a release, restore a prior immutable release, and retrieve
 the authoritative release snapshot and lifecycle events.
 
 `NairaCloudControlPlaneClient` currently implements this contract over the
-existing private HMAC API. This is intentional: the product service can now
-depend on a Deplogram-owned capability boundary while the transport remains
-unchanged. A later native dispatcher can implement the same contract and
-enqueue work directly without changing the deployment orchestration API.
+existing private HMAC API and is bound to the port through Nest dependency
+injection. `NairaCloudDeploymentService` consumes the port for release
+submission, rollback, and status reconciliation; instance readiness remains on
+the existing control-plane adapter for now. A later native dispatcher can
+implement the same contract and enqueue work directly without changing the
+deployment orchestration API.
 
 The contract does not move worker execution or persistence into the Deplogram
 Nest process yet. The worker still owns durable queue processing, artifact
