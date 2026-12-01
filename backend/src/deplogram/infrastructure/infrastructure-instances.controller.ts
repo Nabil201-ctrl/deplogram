@@ -123,7 +123,7 @@ export class InfrastructureInstancesController {
 
   @Post()
   @HttpCode(201)
-  @ApiOperation({ summary: 'Provision an instance under the platform partner billing principal' })
+  @ApiOperation({ summary: 'Provision an instance under the Deplogram workspace service principal' })
   async create(@Req() request: Request, @Body() body: CreateManagedInstanceDto) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
