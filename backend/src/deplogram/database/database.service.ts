@@ -328,4 +328,3 @@ export class DatabaseService implements OnModuleInit {
     await this.db.deleteWorkspace(workspaceId);
   }
 }
-PYEOF
