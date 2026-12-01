@@ -42,8 +42,8 @@ export type NairaCloudInstance = {
 };
 
 /**
- * Server-to-server adapter for NairaCloud's documented hosting-partner API.
- * The nc_partner_ token is a platform credential and must never reach a browser.
+ * Server-to-server adapter for Deplogram's private NairaCloud infrastructure API.
+ * Every request is signed with a short-lived, replay-protected HMAC identity.
  */
 @Injectable()
 export class NairaCloudControlPlaneClient {
