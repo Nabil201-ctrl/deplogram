@@ -64,6 +64,12 @@ type UpstreamInstance = {
   allocatedStorageGb?: number;
 }
 
+type UpstreamCreateResult = {
+  instance?: UpstreamInstance;
+  credentials?: { username: string; password: string };
+  billing?: { principal: string; mode: string };
+}
+
 @Injectable()
 @Controller('v1/infrastructure/instances')
 export class InfrastructureInstancesController {
@@ -128,7 +134,7 @@ export class InfrastructureInstancesController {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
     const generatedPassword = body.rootPassword ? null : `${randomBytes(24).toString('base64url')}Aa1!`;
-    let response: UpstreamInstance;
+    let response: UpstreamCreateResult;
     try {
       response = await this.controlPlane.createInstance({
         ...body,
@@ -139,7 +145,7 @@ export class InfrastructureInstancesController {
       console.error('Create instance proxy error:', err);
       throw new NotFoundException('Infrastructure provider unavailable');
     }
-    const instance = response as UpstreamInstance;
+    const instance = response?.instance;
     const upstreamId = instance?.id ?? instance?._id;
     if (!upstreamId) {
       throw new Error('NairaCloud create response did not contain an instance identifier.');
