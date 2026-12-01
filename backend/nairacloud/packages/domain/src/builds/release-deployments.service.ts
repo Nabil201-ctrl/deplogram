@@ -274,7 +274,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       if (['waiting', 'active', 'delayed', 'waiting-children', 'prioritized'].includes(state)) {
         return;
       }
-      await existing.remove().catch(() => undefined);
+      await existing.remove();
     }
     await this.builds.add(
       JOBS.DEPLOY_RELEASE,
