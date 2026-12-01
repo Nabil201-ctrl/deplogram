@@ -58,6 +58,10 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       { status: 1, createdAt: 1, _id: 1 },
       { name: 'deplogram_release_pending_recovery' },
     );
+    await db.collection('deplogramReleases').createIndex(
+      { status: 1, updatedAt: 1, _id: 1 },
+      { name: 'deplogram_release_running_reconciliation' },
+    );
   }
 
   private db() {
@@ -468,7 +472,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
    */
   async reconcileRunningReleases(
     limit = 100,
-    staleAfterMs = 5 * 60_000,
+    staleAfterMs = 10 * 60_000,
   ): Promise<{ scanned: number; activated: number; recoveryRequired: number }> {
     const cutoff = new Date(Date.now() - Math.max(60_000, staleAfterMs));
     const collection = this.db().collection('deplogramReleases');
@@ -634,6 +638,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       [{
         $set: {
           eventSequence: sequence,
+          updatedAt: '$NOW',
           events: {
             $slice: [
               {
