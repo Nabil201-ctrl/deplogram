@@ -52,10 +52,15 @@ uses a deterministic BullMQ job ID, preserves active jobs on duplicate requests,
 and configures three exponential-backoff attempts. A failed job can be removed
 and re-enqueued when the release is explicitly retried.
 
-The worker validates the deterministic job ID and idempotency key before
-processing, and rejects unsupported schema versions. It temporarily accepts
-unversioned legacy jobs already in Redis so a rolling deployment does not
-strand queued releases. Resource lookups remain scoped by the partner service
+The producer and consumer now share a runtime-validated envelope in
+`backend/nairacloud/packages/domain/src/builds/release-job.contract.ts`.
+The worker validates the queue job ID, release ID, workspace service principal,
+schema version, and idempotency key before processing. It rejects malformed
+payloads and unsupported versions, while temporarily accepting unversioned
+legacy jobs already in Redis so a rolling deployment does not strand queued
+releases. Unit tests cover valid version 1 messages, legacy compatibility,
+wrong queue identities, unsupported versions, mismatched idempotency keys, and
+malformed payloads. Resource lookups remain scoped by the partner service
 principal, which is derived from the Deplogram workspace at the private API
 boundary.
 
