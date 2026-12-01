@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Post, Query, Req,
+  Body, Controller, Delete, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { randomBytes } from 'node:crypto';
@@ -52,27 +52,7 @@ type UpstreamInstance = {
   id?: string;
   _id?: string;
   hostname?: string;
-  status?: string;
-  region?: string;
-  plan?: { cpu?: number; ramMb?: number; storageGb?: number };
-  cpu?: number;
-  ramMb?: number;
-  storageGb?: number;
-  allocatedCpu?: number;
-  allocatedRamMb?: number;
-  allocatedStorageGb?: number;
-}
-
-type UpstreamCreateResult = {
-  instance?: UpstreamInstance;
-  id?: string;
-  _id?: string;
-}
-
-type UpstreamInstance = {
-  id?: string;
-  _id?: string;
-  hostname?: string;
+  image?: string;
   status?: string;
   region?: string;
   plan?: { cpu?: number; ramMb?: number; storageGb?: number };
@@ -146,7 +126,7 @@ export class InfrastructureInstancesController {
   async get(@Req() request: Request, @Param('id') id: string) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const resource = await this.db.getInfrastructureInstance(workspaceId, id);
+    const resource = await this.db.getInfrastructureInstance(workspace.id, id);
     this.assertManagedInstance(resource);
     return this.controlPlane.request(
       'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
@@ -222,12 +202,12 @@ export class InfrastructureInstancesController {
       undefined,
       workspace.id,
     );
-    const updated = await this.db.updateInfrastructureInstanceStatus(workspaceId, id, 'deleting');
+    const updated = await this.db.updateInfrastructureInstanceStatus(workspace.id, id, 'deleting');
     if (!updated) throw new NotFoundException('Managed instance not found.');
     return { result, resource: updated };
   }
 
-  private assertManagedInstance(resource: { kind: string; provider: string; legacyResourceId: string | null }): asserts resource is { kind: 'instance'; provider: 'nairacloud'; legacyResourceId: string } {
+  private assertManagedInstance(resource: InfrastructureResource | undefined): asserts resource is InfrastructureResource & { kind: 'instance'; provider: 'nairacloud'; legacyResourceId: string } {
     if (resource.kind !== 'instance' || resource.provider !== 'nairacloud' || !resource.legacyResourceId) {
       throw new NotFoundException('Managed instance not found.');
     }
