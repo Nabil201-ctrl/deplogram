@@ -11,6 +11,7 @@ describe('InfrastructureTenantMigrationService', () => {
 
   beforeEach(async () => {
     db = new DatabaseService();
+    await db.connect();
     service = new InfrastructureTenantMigrationService(db);
     const result = await db.signUp({
       name: 'Compute Owner',
