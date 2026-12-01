@@ -135,6 +135,11 @@ export class BuildQueueProcessor extends WorkerHost {
       ? await NodeModel.findOne({ _id: instance.nodeId }).lean() as any
       : null;
     if (!node?.agentUrl || !node?.agentHmacSecret) throw new Error('Target instance node has no configured agent connection');
+    const sshHost = node.ip ?? instance.ip;
+    const sshPort = Number(instance.sshPort);
+    if (!sshHost || !Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
+      throw new Error('Target instance has no valid guest SSH endpoint; refusing to fall back to the node host SSH port');
+    }
 
     const releaseKey = String(release._id);
 
@@ -193,8 +198,8 @@ export class BuildQueueProcessor extends WorkerHost {
       if (!rootPassword) throw new Error('Could not decrypt target instance SSH credentials');
       ssh = new SshSession();
       await ssh.connect({
-        host: node.ip ?? instance.ip,
-        port: instance.sshPort ?? 22,
+        host: sshHost,
+        port: sshPort,
         user: 'root',
         password: rootPassword,
         timeoutMs: BUILD_TIMEOUT_MS,
