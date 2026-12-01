@@ -320,7 +320,7 @@ export class BuildQueueProcessor extends WorkerHost {
             { enableGroqObserver: false },
           );
           if (build.code !== 0) {
-            throw new Error(`Release build failed with exit code ${build.code}: ${build.out.slice(-3000)}`);
+            throw new Error(`Release build failed with exit code ${build.code}; application output was withheld to protect environment secrets`);
           }
         }
 
@@ -365,8 +365,7 @@ export class BuildQueueProcessor extends WorkerHost {
         await new Promise((resolve) => setTimeout(resolve, 2_000));
       }
       if (!healthy) {
-        const tail = await ssh.exec(`tail -n 40 ${this.shellQuote(logPath)}`, 10_000, { enableGroqObserver: false });
-        throw new Error(`Candidate release failed its health check. ${tail.out.slice(-2000)}`);
+        throw new Error('Candidate release failed its health check; application output was withheld to protect environment secrets');
       }
 
       const hmacSecret = aes256GcmDecrypt(
