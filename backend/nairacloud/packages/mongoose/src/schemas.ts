@@ -362,6 +362,8 @@ const instanceSchema = new Schema(
       // Every instance starts with one "web" site on guest :80.
       default: [{ label: 'web', originPort: 80, customDomains: [] }],
     },
+    /** One Deplogram project owns this instance's default production route. */
+    deplogramProjectId: { type: String, default: null },
     /** Deplogram release pointer. Updated only after a candidate passes health checks and edge activation succeeds. */
     deplogramActiveReleaseId: { type: String, default: null },
     deplogramActiveReleasePort: { type: Number, default: null },
