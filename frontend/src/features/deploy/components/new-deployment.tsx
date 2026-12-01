@@ -55,7 +55,7 @@ export function NewDeployment() {
   const { data: repositories } = useRepositories("")
   const repository = repositories?.find((r) => r.id === values.repositoryId)
   const branches = useBranches(values.repositoryId || undefined)
-  const detection = useDetection(values.repositoryId || undefined, values.branch || undefined)
+  const detection = useDetection(values.repositoryId || undefined, values.branch || undefined, values.rootDirectory || "")
   const create = useCreateProject()
 
   // ── Choosing a repository ─────────────────────────────────────────────────────────

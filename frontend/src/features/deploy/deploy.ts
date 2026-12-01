@@ -80,7 +80,7 @@ export const gitKeys = {
   connection: () => [...gitKeys.all, "connection"] as const,
   repositories: (q: string) => [...gitKeys.all, "repositories", q] as const,
   branches: (repositoryId: string) => [...gitKeys.all, "branches", repositoryId] as const,
-  detection: (repositoryId: string, branch: string) => [...gitKeys.all, "detect", repositoryId, branch] as const,
+  detection: (repositoryId: string, branch: string, rootDirectory: string) => [...gitKeys.all, "detect", repositoryId, branch, rootDirectory] as const,
 }
 
 export function useGitConnection() {
@@ -103,15 +103,15 @@ export function useBranches(repositoryId: string | undefined) {
   })
 }
 
-export const detectionQuery = (repositoryId: string, branch: string) =>
+export const detectionQuery = (repositoryId: string, branch: string, rootDirectory = "") =>
   queryOptions({
-    queryKey: gitKeys.detection(repositoryId, branch),
-    queryFn: () => apiFetch(`/v1/git/repositories/${repositoryId}/detect?branch=${encodeURIComponent(branch)}`, { schema: detectionSchema }),
+    queryKey: gitKeys.detection(repositoryId, branch, rootDirectory),
+    queryFn: () => apiFetch(`/v1/git/repositories/${repositoryId}/detect?${new URLSearchParams({ branch, rootDirectory }).toString()}`, { schema: detectionSchema }),
     staleTime: 5 * 60_000,
   })
 
-export function useDetection(repositoryId: string | undefined, branch: string | undefined) {
-  return useQuery({ ...detectionQuery(repositoryId ?? "", branch ?? ""), enabled: Boolean(repositoryId && branch) })
+export function useDetection(repositoryId: string | undefined, branch: string | undefined, rootDirectory = "") {
+  return useQuery({ ...detectionQuery(repositoryId ?? "", branch ?? "", rootDirectory), enabled: Boolean(repositoryId && branch) })
 }
 
 export function useNameAvailability(name: string) {

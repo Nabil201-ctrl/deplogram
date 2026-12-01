@@ -13,6 +13,7 @@ import { apiFetch } from "@/lib/api-client"
 import { z } from "zod"
 import { projectNameSchema, type NewDeploymentValues } from "@/features/deploy/components/schema"
 import { EnvTable } from "@/features/deploy/components/env-table"
+import { RootDirectoryPicker } from "@/features/deploy/components/root-directory-picker"
 import { useUsage } from "@/features/usage/usage"
 import { Icon, type IconName } from "@/components/shared/icon"
 import { Spinner } from "@/components/ui/spinner"
@@ -223,7 +224,7 @@ function DeploymentTargetSelector() {
   )
 }
 
-function ConfigSettings() {
+function ConfigSettings({ repositoryId, branch }: { repositoryId: string; branch: string }) {
   const { control, register } = useFormContext<NewDeploymentValues>()
   const { errors } = useFormState({ control })
   const runtime = useWatch({ control, name: "runtime" })
@@ -261,8 +262,8 @@ function ConfigSettings() {
           </SettingRow>
         </>
       )}
-      <SettingRow label="Root directory" htmlFor="cfg-root" error={errors.rootDirectory?.message}>
-        <input id="cfg-root" {...register("rootDirectory")} spellCheck={false} placeholder="./" className={inlineInput} />
+      <SettingRow label="Root directory" error={errors.rootDirectory?.message}>
+        <RootDirectoryPicker repositoryId={repositoryId} branch={branch} />
       </SettingRow>
     </SettingsTable>
   )
@@ -397,7 +398,7 @@ export function DeployConfig({
         </Section>
 
         <Section title="Settings">
-          <ConfigSettings />
+          <ConfigSettings repositoryId={repository.id} branch={branchName} />
         </Section>
 
         <Section title="Environment" meta="encrypted · values never shown again in full">

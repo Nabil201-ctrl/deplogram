@@ -145,13 +145,14 @@ export class GitController {
     @Req() req: Request,
     @Param('repositoryId') repositoryId: string,
     @Query('branch') branch: string,
+    @Query('rootDirectory') rootDirectory = '',
   ): Promise<GitDetection> {
     const userId = requireUser(req).id;
     const repositories = await this.store.getRepositories(userId);
     if (!repositories.some((repository) => repository.id === repositoryId)) {
       throw new NotFoundException('That repository is not available to this account.');
     }
-    return this.store.detect(repositoryId, branch);
+    return this.store.detect(repositoryId, branch, rootDirectory);
   }
 
   @Get('repositories/:repositoryId/directory')
@@ -174,7 +175,7 @@ export class GitController {
     if (!repositories.some((repository) => repository.id === repositoryId)) {
       throw new NotFoundException('That repository is not available to this account.');
     }
-    return this.store.getDirectoryContents(userId, repositoryId, path);
+    return this.store.getDirectoryContents(userId, repositoryId, path ?? '', branch);
   }
 
   @Post('repositories/:repositoryId/directory')
@@ -194,13 +195,6 @@ export class GitController {
     if (!repositories.some((repository) => repository.id === repositoryId)) {
       throw new NotFoundException('That repository is not available to this account.');
     }
-    const coll = this.store.getCollection('repositories');
-    const repoDoc = await coll.findOne({ id: repositoryId, userId });
-    if (!repoDoc) throw new NotFoundException('Repository not found.');
-    await coll.updateOne(
-      { id: repositoryId },
-      { $set: { rootDirectory: body.directoryPath } },
-    );
-    return { success: true, directoryPath: body.directoryPath };
+    return this.store.setRepositoryRootDirectory(userId, repositoryId, body.directoryPath);
   }
 }

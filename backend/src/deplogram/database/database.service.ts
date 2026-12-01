@@ -19,8 +19,24 @@ export class DatabaseService implements OnModuleInit {
     this.db = new MongoDatabase();
   }
 
-  async getDirectoryContents(userId: string, repositoryId: string, path: string): Promise<{ name: string; type: 'file' | 'directory'; path: string; size: number }[]> {
-    return this.db.getDirectoryContents(userId, repositoryId, path);
+  async getDirectoryContents(userId: string, repositoryId: string, path: string, branch?: string): Promise<{ name: string; type: 'file' | 'directory'; path: string; size: number }[]> {
+    return this.db.getDirectoryContents(userId, repositoryId, path, branch);
+  }
+
+  async setRepositoryRootDirectory(userId: string, repositoryId: string, directoryPath: string): Promise<{ success: true; directoryPath: string }> {
+    return this.db.setRepositoryRootDirectory(userId, repositoryId, directoryPath);
+  }
+
+  async getRepositories(userId: string, q?: string): Promise<import('../types.js').GitRepository[]> {
+    return this.db.getRepositories(userId, q);
+  }
+
+  async getBranches(repositoryId: string): Promise<import('../types.js').GitBranch[]> {
+    return this.db.getBranches(repositoryId);
+  }
+
+  async detect(repositoryId: string, branch: string, rootDirectory = ''): Promise<import('../types.js').GitDetection> {
+    return this.db.detect(repositoryId, branch, rootDirectory);
   }
 
   async onModuleInit(): Promise<void> {
@@ -312,4 +328,3 @@ export class DatabaseService implements OnModuleInit {
     await this.db.deleteWorkspace(workspaceId);
   }
 }
-PYEOF
