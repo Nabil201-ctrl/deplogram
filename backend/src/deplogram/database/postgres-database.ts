@@ -1035,6 +1035,19 @@ export class PostgresDatabase implements Database {
     });
   }
 
+  async unmarkLive(projectId: string, deploymentId: string): Promise<void> {
+    await this.client(async (client) => {
+      await client.query(
+        'UPDATE deployments SET live = FALSE WHERE project_id = $1 AND id = $2',
+        [projectId, deploymentId],
+      );
+      await client.query(
+        'UPDATE projects SET live_deployment_id = NULL WHERE id = $1 AND live_deployment_id = $2',
+        [projectId, deploymentId],
+      );
+    });
+  }
+
   async rollbackTo(projectId: string, deploymentId: string): Promise<Deployment | undefined> {
     const deployment = await this.getDeployment(deploymentId);
     const project = await this.getProject(projectId);
