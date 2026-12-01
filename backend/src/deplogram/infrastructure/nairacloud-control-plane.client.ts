@@ -150,6 +150,7 @@ export class NairaCloudControlPlaneClient {
   async submitRelease(input: {
     deploymentId: string;
     instanceId: string;
+    projectId: string;
     artifactBase64: string;
     sha256: string;
     buildCommand?: string | null;
