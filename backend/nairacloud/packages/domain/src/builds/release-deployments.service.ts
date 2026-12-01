@@ -91,7 +91,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     );
   }
 
-  async submit(partnerId: string, input: SubmitReleaseInput) {
+  async submit(partnerId: string, input: SubmitReleaseInput, ownerUserId?: string) {
     this.validate(input);
     const partner = await PartnerProgramModel.findOne({ _id: partnerId, isActive: true }).lean();
     if (!partner) throw new NotFoundException('Partner program not found');
@@ -99,6 +99,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const instance = await InstanceModel.findOne({
       _id: input.instanceId,
       partnerId,
+      ...(ownerUserId ? { userId: ownerUserId } : {}),
       deletedAt: null,
       status: 'RUNNING',
     }).lean() as any;
@@ -110,6 +111,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       {
         _id: input.instanceId,
         partnerId,
+        ...(ownerUserId ? { userId: ownerUserId } : {}),
         deletedAt: null,
         status: 'RUNNING',
         $or: [
@@ -199,7 +201,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
   }
 
-  async rollback(partnerId: string, releaseId: string, deploymentId: string) {
+  async rollback(partnerId: string, releaseId: string, deploymentId: string, ownerUserId?: string) {
     if (!RELEASE_ID_RE.test(deploymentId)) throw new ConflictException('Invalid deployment ID');
     const source = await this.db().collection('deplogramReleases').findOne({
       _id: this.objectId(releaseId),
@@ -208,6 +210,15 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     });
     if (!source || !source.artifactFileId || !source.artifactSha256) {
       throw new NotFoundException('A previously activated immutable release artifact was not found');
+    }
+    if (ownerUserId) {
+      const ownedInstance = await InstanceModel.findOne({
+        _id: source.instanceId,
+        partnerId,
+        userId: ownerUserId,
+        deletedAt: null,
+      }).select('_id').lean();
+      if (!ownedInstance) throw new NotFoundException('Release not found');
     }
     const existing = await this.db().collection('deplogramReleases').findOne({ partnerId, deploymentId });
     if (existing) {
@@ -270,7 +281,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
   }
 
-  async get(releaseId: string, partnerId: string) {
+  async get(releaseId: string, partnerId: string, ownerUserId?: string) {
     const release = await this.db().collection('deplogramReleases').findOne({
       _id: this.objectId(releaseId),
       partnerId,
@@ -279,6 +290,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const instance = await InstanceModel.findOne({
       _id: release.instanceId,
       partnerId,
+      ...(ownerUserId ? { userId: ownerUserId } : {}),
       deletedAt: null,
     }).select({ deplogramActiveReleaseId: 1, hostname: 1 }).lean() as any;
     return this.publicRelease({
