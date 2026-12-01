@@ -113,7 +113,7 @@ export class FreeTierAllocationService {
     const plan = await this.selectFreePlan(workspace.id);
     let instance;
     try {
-      instance = await this.controlPlane.createInstance(
+      const created = await this.controlPlane.createInstance(
         {
           planId: plan.id,
           image: FREE_IMAGE,
@@ -123,6 +123,7 @@ export class FreeTierAllocationService {
         },
         workspace.id,
       );
+      instance = created.instance;
     } catch (error) {
       this.logger.error(
         `Free-tier provisioning failed for workspace ${workspace.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
