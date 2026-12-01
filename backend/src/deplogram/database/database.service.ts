@@ -13,7 +13,7 @@ export class DatabaseService implements OnModuleInit {
     DatabaseService.instance = this;
     const mongoUri = process.env.MONGODB_URI?.trim() || process.env.DATABASE_URL?.trim();
     if (!mongoUri || !/^mongodb(\+srv)?:\/\//i.test(mongoUri)) {
-      if (process.env.NODE_ENV === 'test') {
+      if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
         // MongoDatabase retains an in-memory adapter for isolated unit tests.
         this.db = new MongoDatabase();
         return;
