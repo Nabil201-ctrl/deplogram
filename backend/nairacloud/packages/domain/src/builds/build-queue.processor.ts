@@ -36,7 +36,9 @@ export class BuildQueueProcessor extends WorkerHost {
     if (job.name === JOBS.DEPLOY_RELEASE) {
       try {
         if (!job.data.releaseId || !job.data.partnerId) throw new Error('Release job is missing its release or partner ID');
-        await this.runReleaseDeployment(job.data.releaseId, job.data.partnerId);
+        const maxAttempts = Number(job.opts.attempts ?? 1);
+        const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
+        await this.runReleaseDeployment(job.data.releaseId, job.data.partnerId, isFinalAttempt);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`release deployment failed: release=${job.data.releaseId ?? 'unknown'} error=${message}`);
@@ -95,17 +97,39 @@ export class BuildQueueProcessor extends WorkerHost {
    * Deploy a pre-built immutable artifact from GridFS. The previous process
    * and edge route stay live while the candidate is staged on a separate port.
    */
-  private async runReleaseDeployment(releaseId: string, partnerId: string): Promise<void> {
+  private async runReleaseDeployment(
+    releaseId: string,
+    partnerId: string,
+    isFinalAttempt: boolean,
+  ): Promise<void> {
     const release = await this.releases.findForWorker(releaseId, partnerId);
     if (release.status === 'ACTIVE') return;
 
     const instance = await InstanceModel.findOne({
       _id: release.instanceId,
       partnerId,
+      deplogramProjectId: release.projectId,
       deletedAt: null,
       status: InstanceStatus.RUNNING,
     }).lean() as any;
     if (!instance) throw new Error('Target instance is not running or is not owned by this partner');
+
+    // A previous worker attempt may have switched the edge route and committed
+    // the instance pointer, then crashed before persisting release.status=ACTIVE.
+    // The pointer is only committed after the candidate passed health checks;
+    // finalize that release instead of treating itself as its own predecessor.
+    if (instance.deplogramActiveReleaseId === String(release._id)) {
+      await this.releases.update(String(release._id), partnerId, {
+        status: 'ACTIVE',
+        activatedAt: release.activatedAt ?? new Date(),
+        error: null,
+      });
+      await InstanceModel.updateOne(
+        { _id: instance._id, partnerId, deplogramPendingReleaseId: String(release._id) },
+        { $set: { deplogramPendingReleaseId: null, updatedAt: new Date() } },
+      );
+      return;
+    }
 
     const node = instance.nodeId
       ? await NodeModel.findOne({ _id: instance.nodeId }).lean() as any
@@ -113,13 +137,6 @@ export class BuildQueueProcessor extends WorkerHost {
     if (!node?.agentUrl || !node?.agentHmacSecret) throw new Error('Target instance node has no configured agent connection');
 
     const releaseKey = String(release._id);
-    const originalRoutes = normalizeRoutes(instance.routes, {
-      webOriginPort: instance.webOriginPort,
-      customDomains: instance.customDomains,
-    });
-    const previousReleaseId = instance.deplogramActiveReleaseId ?? null;
-    const previousReleasePort = instance.deplogramActiveReleasePort ?? null;
-    const previousRoutes = originalRoutes.map((route) => ({ ...route, customDomains: [...(route.customDomains ?? [])] }));
 
     // A compare-and-set lock prevents two releases from racing on one instance.
     const locked = await InstanceModel.findOneAndUpdate(
@@ -136,6 +153,20 @@ export class BuildQueueProcessor extends WorkerHost {
       { new: true },
     ).lean();
     if (!locked) throw new Error('Another deployment is already activating on this instance');
+
+    // Use the document returned by the lock operation, not the earlier read:
+    // a release may have completed between the initial read and lock acquisition.
+    const lockedInstance = locked as any;
+    const originalRoutes = normalizeRoutes(lockedInstance.routes, {
+      webOriginPort: lockedInstance.webOriginPort,
+      customDomains: lockedInstance.customDomains,
+    });
+    const previousReleaseId = lockedInstance.deplogramActiveReleaseId ?? null;
+    const previousReleasePort = lockedInstance.deplogramActiveReleasePort ?? null;
+    const previousRoutes = originalRoutes.map((route) => ({
+      ...route,
+      customDomains: [...(route.customDomains ?? [])],
+    }));
 
     let ssh: SshSession | null = null;
     let edgeAdapter: any = null;
@@ -233,17 +264,30 @@ export class BuildQueueProcessor extends WorkerHost {
         // First execution consumes the source snapshot. Once a built snapshot
         // exists (including after a retry), restore that immutable output and
         // never execute the build command again.
+        if (!release.artifactFileId || !release.artifactSha256) {
+          const recovered = await this.releases.findStoredBuiltArtifact(release, partnerId);
+          if (recovered) Object.assign(release, recovered);
+        }
         const hasBuiltArtifact = Boolean(release.artifactFileId && release.artifactSha256);
         const artifact = hasBuiltArtifact
           ? await this.releases.getArtifact(release)
           : await this.releases.getSourceArtifact(release);
         await ssh.writeFile(archivePath, artifact);
 
+        const entryCount = await ssh.exec(
+          `set -o pipefail; tar -tzf ${this.shellQuote(archivePath)} | wc -l`,
+          60_000,
+          { enableGroqObserver: false },
+        );
+        const parsedEntryCount = Number(entryCount.out.trim());
+        if (entryCount.code !== 0 || !Number.isSafeInteger(parsedEntryCount) || parsedEntryCount < 1 || parsedEntryCount > 20_000) {
+          throw new Error('Artifact must contain between 1 and 20,000 filesystem entries');
+        }
         const listing = await ssh.exec(`tar -tvzf ${this.shellQuote(archivePath)}`, 60_000, { enableGroqObserver: false });
         if (listing.code !== 0) throw new Error(`Artifact is not a readable gzip tar archive: ${listing.out.slice(-500)}`);
         const entries = listing.out.split('\n').filter(Boolean);
-        if (entries.some((line) => !['-', 'd', 'l', 'h'].includes(line[0]))) {
-          throw new Error('Artifact contains a special file type that cannot be deployed');
+        if (entries.some((line) => !['-', 'd'].includes(line[0]))) {
+          throw new Error('Artifact contains a symbolic link, hard link, or special file; only regular files and directories are accepted');
         }
         const sizeCheck = await ssh.exec(
           `tar -tvzf ${this.shellQuote(archivePath)} | awk '{ total += $3; if (total > 536870912) exit 1 } END { if (total > 536870912) exit 1 }'`,
@@ -253,7 +297,7 @@ export class BuildQueueProcessor extends WorkerHost {
         if (sizeCheck.code !== 0) throw new Error('Expanded artifact exceeds the 512 MiB deployment limit');
         const names = await ssh.exec(`tar -tzf ${this.shellQuote(archivePath)}`, 60_000, { enableGroqObserver: false });
         if (names.code !== 0) throw new Error('Could not inspect artifact paths');
-        if (names.out.split('\n').some((name) => name.startsWith('/') || name.split('/').includes('..'))) {
+        if (names.out.split('\n').some((name) => name.startsWith('/') || name.split(/[\\/]/).includes('..') || name.includes('\\'))) {
           throw new Error('Artifact contains an unsafe path');
         }
         await ssh.mustExec(
@@ -325,14 +369,14 @@ export class BuildQueueProcessor extends WorkerHost {
         this.config.get<string>('ONBOARD_ENC_KEY', ''),
       );
       edgeAdapter = this.adapters.forNode({
-        id: node.id,
+        id: String(node._id ?? node.id),
         provider: node.provider,
         agentUrl: node.agentUrl,
         hmacSecret,
       });
       edgeRef = {
-        instanceId: instance.id,
-        nodeId: node.id,
+        instanceId: String(instance._id ?? instance.id),
+        nodeId: String(node._id ?? node.id),
         provider: node.provider,
         externalId: instance.providerRef ?? instance.id,
       };
@@ -399,7 +443,7 @@ export class BuildQueueProcessor extends WorkerHost {
           { enableGroqObserver: false },
         ).catch(() => undefined);
       }
-      this.logger.log(`Deplogram release activated: deployment=${release.deploymentId} instance=${instance.id} port=${candidatePort}`);
+      this.logger.log(`Deplogram release activated: deployment=${release.deploymentId} instance=${String(instance._id ?? instance.id)} port=${candidatePort}`);
     } catch (error) {
       // Compensating transaction: restore the old edge config before clearing
       // the lock. The old process is never stopped by a failed candidate.
@@ -441,7 +485,11 @@ export class BuildQueueProcessor extends WorkerHost {
       }
       const message = error instanceof Error ? error.message : String(error);
       await this.releases.update(releaseKey, partnerId, {
-        status: recoveryFailed ? 'RECOVERY_REQUIRED' : 'FAILED',
+        status: recoveryFailed && isFinalAttempt
+          ? 'RECOVERY_REQUIRED'
+          : isFinalAttempt
+            ? 'FAILED'
+            : 'RETRYING',
         error: message.slice(0, 2000),
       });
       throw error;
