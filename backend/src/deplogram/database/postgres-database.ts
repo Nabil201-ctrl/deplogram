@@ -1063,6 +1063,18 @@ export class PostgresDatabase {
     return target;
   }
 
+  async setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void> {
+    await this.pool.query('UPDATE deployments SET provider_release_id = $2 WHERE id = $1', [deploymentId, releaseId]);
+  }
+
+  async setDeploymentUrl(deploymentId: string, url: string): Promise<void> {
+    await this.pool.query('UPDATE deployments SET url = $2 WHERE id = $1', [deploymentId, url]);
+  }
+
+  async setProjectUrl(projectId: string, url: string): Promise<void> {
+    await this.pool.query('UPDATE projects SET url = $2, updated_at = $3 WHERE id = $1', [projectId, url, isoNow()]);
+  }
+
   async finishDeployment(deploymentId: string, state: DeploymentState): Promise<void> {
     const row = await this.pool.query('SELECT created_at FROM deployments WHERE id = $1 LIMIT 1', [deploymentId]);
     let durationSeconds = null;
@@ -1399,6 +1411,30 @@ export class PostgresDatabase {
 
   private gitRepositoryRowToDto(row: any): GitRepository {
     return { id: row.id, fullName: row.full_name, private: Boolean(row.private), defaultBranch: row.default_branch, updatedAt: row.updated_at, projectId: row.project_id ?? null, rootDirectory: null };
+  }
+
+  async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
+    if (!ref || ref.length > 128 || /[\\r\\n]/.test(ref)) throw new Error('Invalid repository ref');
+    const { rows: repositories } = await this.pool.query(
+      'SELECT full_name FROM git_repositories WHERE id = $1 AND user_id = $2 LIMIT 1',
+      [repositoryId, userId],
+    );
+    const fullName = repositories[0]?.full_name;
+    if (!fullName) throw new Error('Repository not found');
+    const { rows: connections } = await this.pool.query(
+      'SELECT access_token FROM git_connections WHERE user_id = $1 AND connected = TRUE LIMIT 1',
+      [userId],
+    );
+    const accessToken = connections[0]?.access_token;
+    if (!accessToken) throw new Error('GitHub access token not found. Please reconnect GitHub.');
+    const [owner, name] = String(fullName).split('/');
+    const response = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/tarball/${encodeURIComponent(ref)}`, {
+      headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(30_000),
+      redirect: 'follow',
+    });
+    if (!response.ok) throw new Error(`GitHub could not provide the selected source revision (HTTP ${response.status})`);
+    return Buffer.from(await response.arrayBuffer());
   }
 
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
