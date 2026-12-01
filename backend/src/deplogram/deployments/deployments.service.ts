@@ -1,6 +1,7 @@
 import { Inject, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
+import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
   BuildStep,
   BuildStepId,
@@ -33,7 +34,10 @@ const STEP_LABELS: Record<BuildStepId, string> = {
 
 @Injectable()
 export class DeploymentService {
-  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly db: DatabaseService,
+    private readonly nairaCloudDeployments: NairaCloudDeploymentService,
+  ) {}
 
   /** The state of every build step, keyed by deployment — the build-log UI. */
   private readonly builds = new Map<string, BuildStep[]>();
@@ -73,8 +77,10 @@ export class DeploymentService {
     const page = Math.max(1, params.page);
     const pageSize = Math.max(1, params.pageSize);
     const start = (page - 1) * pageSize;
+    const items = filtered.slice(start, start + pageSize);
+    const reconciled = await Promise.all(items.map((deployment) => this.nairaCloudDeployments.sync(deployment)));
     return {
-      items: filtered.slice(start, start + pageSize),
+      items: reconciled,
       total: filtered.length,
       page,
       pageSize,
@@ -95,7 +101,7 @@ export class DeploymentService {
       // Do not disclose whether a deployment owned by another workspace exists.
       throw new NotFoundException('That deployment does not exist.');
     }
-    return deployment;
+    return this.nairaCloudDeployments.sync(deployment);
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────
@@ -121,8 +127,14 @@ export class DeploymentService {
       commitMessage: deployment.commit.message,
       author: deployment.commit.author,
     });
-    this.startBuild(fresh.id);
-    return fresh;
+    const project = await this.db.engine.getProject(deployment.projectId);
+    if (!project) throw new NotFoundException('Project not found.');
+    try {
+      await this.nairaCloudDeployments.deploy(userId, project, fresh);
+    } catch {
+      await this.db.engine.finishDeployment(fresh.id, 'DEPLOY_FAILED');
+    }
+    return (await this.db.engine.getDeployment(fresh.id)) ?? fresh;
   }
 
   /**
@@ -133,6 +145,9 @@ export class DeploymentService {
     const target = await this.getDeployment(id, userId);
     if (target.state !== 'RUNNING' || target.live)
       throw new ConflictException('No earlier deployment to roll back to');
+    if (!target.providerReleaseId) {
+      throw new ConflictException('This deployment has no immutable NairaCloud artifact to restore.');
+    }
 
     const currentLive = (await this.db.deploymentsOfProject(target.projectId)).find(
       (deployment) => deployment.live,
@@ -148,8 +163,15 @@ export class DeploymentService {
       previousLiveId,
     });
 
-    // Production must not switch until the executor restores the release and health checks pass.
-    return { deployment: rollbackDeployment, previousLiveId };
+    // NairaCloud restores the stored artifact, checks candidate health, and
+    // changes the edge route. Deplogram marks it live only after ACTIVE.
+    try {
+      await this.nairaCloudDeployments.rollback(target, rollbackDeployment);
+    } catch {
+      await this.db.engine.finishDeployment(rollbackDeployment.id, 'DEPLOY_FAILED');
+    }
+    const current = (await this.db.engine.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment;
+    return { deployment: current, previousLiveId };
   }
 
   // ── build simulation ─────────────────────────────────────────────────────────
