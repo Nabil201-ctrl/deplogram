@@ -1,15 +1,14 @@
-import { ConflictException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bullmq';
+import { ConflictException, Inject, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { GridFSBucket, ObjectId } from 'mongodb';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
-import type { Queue } from 'bullmq';
 import { InstanceModel, PartnerProgramModel } from '@nairacloud/mongoose';
-import { JOBS, QUEUES } from '@nairacloud/common';
 import { MongooseService } from '@nairacloud/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { aes256GcmEncrypt } from '@nairacloud/common';
+import { RELEASE_JOB_DISPATCHER } from './release-job-dispatcher';
+import type { ReleaseJobDispatcher } from './release-job-dispatcher';
 
 const MAX_ARTIFACT_BYTES = 25 * 1024 * 1024;
 const RELEASE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -36,7 +35,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
 
   constructor(
     private readonly mongoose: MongooseService,
-    @InjectQueue(QUEUES.BUILDS) private readonly builds: Queue,
+    @Inject(RELEASE_JOB_DISPATCHER) private readonly releaseJobs: ReleaseJobDispatcher,
     private readonly config: ConfigService,
   ) {}
 
@@ -55,6 +54,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       { partnerId: 1, instanceId: 1, createdAt: -1 },
       { name: 'deplogram_release_instance_history' },
     );
+    await db.collection('deplogramReleases').createIndex(
+      { status: 1, createdAt: 1, _id: 1 },
+      { name: 'deplogram_release_pending_recovery' },
+    );
+    await db.collection('deplogramReleases').createIndex(
+      { status: 1, updatedAt: 1, _id: 1 },
+      { name: 'deplogram_release_running_reconciliation' },
+    );
   }
 
   private db() {
@@ -68,30 +75,13 @@ export class ReleaseDeploymentsService implements OnModuleInit {
   }
 
 
-  /** Enqueue idempotently so an HTTP retry can recover a PENDING release if
-   * Redis was unavailable after its MongoDB record was created. */
+  /** Dispatch through the durable queue port; the workspace principal is
+   * carried as partnerId and revalidated by the worker before touching compute. */
   private async enqueueRelease(releaseId: string, partnerId: string): Promise<void> {
-    const jobId = `deplogram-release-${releaseId}`;
-    const existingJob = await this.builds.getJob(jobId);
-    if (existingJob) {
-      const state = await existingJob.getState();
-      if (['waiting', 'active', 'delayed', 'waiting-children', 'prioritized'].includes(state)) return;
-      await existingJob.remove();
-    }
-    await this.builds.add(
-      JOBS.DEPLOY_RELEASE,
-      { releaseId, partnerId },
-      {
-        jobId,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: true,
-        removeOnFail: false,
-      },
-    );
+    await this.releaseJobs.dispatchRelease({ releaseId, partnerId });
   }
 
-  async submit(partnerId: string, input: SubmitReleaseInput) {
+  async submit(partnerId: string, input: SubmitReleaseInput, ownerUserId?: string) {
     this.validate(input);
     const partner = await PartnerProgramModel.findOne({ _id: partnerId, isActive: true }).lean();
     if (!partner) throw new NotFoundException('Partner program not found');
@@ -99,6 +89,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const instance = await InstanceModel.findOne({
       _id: input.instanceId,
       partnerId,
+      ...(ownerUserId ? { userId: ownerUserId } : {}),
       deletedAt: null,
       status: 'RUNNING',
     }).lean() as any;
@@ -110,6 +101,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       {
         _id: input.instanceId,
         partnerId,
+        ...(ownerUserId ? { userId: ownerUserId } : {}),
         deletedAt: null,
         status: 'RUNNING',
         $or: [
@@ -186,6 +178,11 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       port: input.port,
       healthPath: input.healthPath ?? '/',
       status: 'PENDING',
+      eventSequence: 2,
+      events: [
+        { sequence: 1, step: 'clone', state: 'succeeded', message: 'Source archive uploaded and SHA-256 verified', at: new Date() },
+        { sequence: 2, step: 'install', state: 'skipped', message: 'No separate dependency-install stage is configured', at: new Date() },
+      ],
       previousRoutes: null,
       previousReleaseId: null,
       previousReleasePort: null,
@@ -199,7 +196,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
   }
 
-  async rollback(partnerId: string, releaseId: string, deploymentId: string) {
+  async rollback(partnerId: string, releaseId: string, deploymentId: string, ownerUserId?: string) {
     if (!RELEASE_ID_RE.test(deploymentId)) throw new ConflictException('Invalid deployment ID');
     const source = await this.db().collection('deplogramReleases').findOne({
       _id: this.objectId(releaseId),
@@ -208,6 +205,15 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     });
     if (!source || !source.artifactFileId || !source.artifactSha256) {
       throw new NotFoundException('A previously activated immutable release artifact was not found');
+    }
+    if (ownerUserId) {
+      const ownedInstance = await InstanceModel.findOne({
+        _id: source.instanceId,
+        partnerId,
+        userId: ownerUserId,
+        deletedAt: null,
+      }).select('_id').lean();
+      if (!ownedInstance) throw new NotFoundException('Release not found');
     }
     const existing = await this.db().collection('deplogramReleases').findOne({ partnerId, deploymentId });
     if (existing) {
@@ -253,6 +259,11 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       port: source.port,
       healthPath: source.healthPath,
       status: 'PENDING',
+      eventSequence: 2,
+      events: [
+        { sequence: 1, step: 'clone', state: 'skipped', message: 'Rollback uses a previously stored immutable artifact', at: new Date() },
+        { sequence: 2, step: 'install', state: 'skipped', message: 'Rollback restores the built artifact without reinstalling dependencies', at: new Date() },
+      ],
       previousRoutes: null,
       previousReleaseId: null,
       previousReleasePort: null,
@@ -270,7 +281,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
   }
 
-  async get(releaseId: string, partnerId: string) {
+  async get(releaseId: string, partnerId: string, ownerUserId?: string) {
     const release = await this.db().collection('deplogramReleases').findOne({
       _id: this.objectId(releaseId),
       partnerId,
@@ -279,8 +290,13 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const instance = await InstanceModel.findOne({
       _id: release.instanceId,
       partnerId,
+      ...(ownerUserId ? { userId: ownerUserId } : {}),
       deletedAt: null,
     }).select({ deplogramActiveReleaseId: 1, hostname: 1 }).lean() as any;
+    // Partner IDs are shared across Deplogram workspaces for wholesale
+    // billing. A release lookup must therefore fail closed when its instance
+    // does not belong to the resolved workspace service principal.
+    if (ownerUserId && !instance) throw new NotFoundException('Release not found');
     return this.publicRelease({
       ...release,
       isActive: instance?.deplogramActiveReleaseId === String(release._id),
@@ -424,6 +440,128 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return artifact;
   }
 
+  /**
+   * Reconcile release records whose insert committed but whose queue publish
+   * did not. A grace period avoids racing the normal submit() enqueue path.
+   * Dispatch is idempotent: the deterministic BullMQ job ID deduplicates
+   * waiting/active work and safely replaces terminal jobs.
+   */
+  async recoverPendingReleases(limit = 100): Promise<{ scanned: number; dispatched: number }> {
+    const cutoff = new Date(Date.now() - 30_000);
+    const pending = await this.db().collection('deplogramReleases')
+      .find({ status: 'PENDING', createdAt: { $lte: cutoff } })
+      .sort({ createdAt: 1 })
+      .limit(Math.max(1, Math.min(limit, 500)))
+      .project({ _id: 1, partnerId: 1 })
+      .toArray();
+
+    let dispatched = 0;
+    for (const release of pending) {
+      if (!release._id || typeof release.partnerId !== 'string' || !release.partnerId) continue;
+      await this.enqueueRelease(String(release._id), release.partnerId);
+      dispatched += 1;
+    }
+    return { scanned: pending.length, dispatched };
+  }
+
+  /**
+   * Reconcile old RUNNING releases without replaying deployment side effects.
+   * The active-release pointer is committed only after the edge accepts routes.
+   * If it does not match, this adapter cannot read back edge routes or guest
+   * processes, so the only safe action is to require operator recovery.
+   */
+  async reconcileRunningReleases(
+    limit = 100,
+    staleAfterMs = 10 * 60_000,
+  ): Promise<{ scanned: number; activated: number; recoveryRequired: number }> {
+    const cutoff = new Date(Date.now() - Math.max(60_000, staleAfterMs));
+    const collection = this.db().collection('deplogramReleases');
+    const candidates = await collection
+      .find({ status: 'RUNNING', updatedAt: { $lte: cutoff } })
+      .sort({ updatedAt: 1, _id: 1 })
+      .limit(Math.max(1, Math.min(limit, 500)))
+      .project({ _id: 1, partnerId: 1, instanceId: 1, previousReleaseId: 1, activatedAt: 1 })
+      .toArray();
+
+    let activated = 0;
+    let recoveryRequired = 0;
+    for (const release of candidates) {
+      if (!release._id || typeof release.partnerId !== 'string' || !release.partnerId) continue;
+      const releaseId = String(release._id);
+      const instance = await InstanceModel.findOne({
+        _id: release.instanceId,
+        partnerId: release.partnerId,
+        deletedAt: null,
+      }).select({
+        _id: 1,
+        status: 1,
+        deplogramActiveReleaseId: 1,
+        deplogramPendingReleaseId: 1,
+      }).lean() as any;
+
+      if (instance?.status === 'RUNNING' && instance.deplogramActiveReleaseId === releaseId) {
+        const finalized = await collection.updateOne(
+          { _id: release._id, partnerId: release.partnerId, status: 'RUNNING', updatedAt: { $lte: cutoff } },
+          { $set: {
+            status: 'ACTIVE',
+            activatedAt: release.activatedAt ?? new Date(),
+            error: null,
+            recoveryState: 'RECONCILED_ACTIVE',
+            recoveryCheckedAt: new Date(),
+            updatedAt: new Date(),
+          } },
+        );
+        if (finalized.modifiedCount > 0) {
+          activated += 1;
+          if (instance.deplogramPendingReleaseId === releaseId) {
+            await InstanceModel.updateOne(
+              { _id: instance._id, partnerId: release.partnerId, deplogramActiveReleaseId: releaseId, deplogramPendingReleaseId: releaseId },
+              { $set: { deplogramPendingReleaseId: null, updatedAt: new Date() } },
+            );
+          }
+          await this.recordEvent(releaseId, release.partnerId, {
+            step: 'deploy',
+            state: 'succeeded',
+            message: 'Recovery finalized release metadata because the instance production pointer already referenced this release',
+          });
+          if (release.previousReleaseId) {
+            await collection.updateOne(
+              { _id: this.objectId(String(release.previousReleaseId)), partnerId: release.partnerId, status: 'ACTIVE' },
+              { $set: { status: 'SUPERSEDED', supersededAt: new Date(), updatedAt: new Date() } },
+            );
+          }
+        }
+        continue;
+      }
+
+      const reason = !instance
+        ? 'Target instance is missing or no longer belongs to this workspace'
+        : instance.status !== 'RUNNING'
+          ? 'Target instance is not running; runtime and edge state cannot be verified'
+          : 'Production pointer does not reference this release; edge route and candidate process read-back are unavailable, so automatic replay is unsafe';
+      const quarantined = await collection.updateOne(
+        { _id: release._id, partnerId: release.partnerId, status: 'RUNNING', updatedAt: { $lte: cutoff } },
+        { $set: {
+          status: 'RECOVERY_REQUIRED',
+          recoveryState: 'MANUAL_REVIEW',
+          recoveryReason: reason,
+          recoveryCheckedAt: new Date(),
+          error: reason,
+          updatedAt: new Date(),
+        } },
+      );
+      if (quarantined.modifiedCount > 0) {
+        recoveryRequired += 1;
+        await this.recordEvent(releaseId, release.partnerId, {
+          step: 'deploy',
+          state: 'failed',
+          message: `Automatic recovery stopped safely: ${reason}`,
+        });
+      }
+    }
+    return { scanned: candidates.length, activated, recoveryRequired };
+  }
+
   async findForWorker(releaseId: string, partnerId: string) {
     const release = await this.db().collection('deplogramReleases').findOne({
       _id: this.objectId(releaseId),
@@ -488,6 +626,42 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return `https://${hostname}.nairacloud.xyz`;
   }
 
+  async recordEvent(
+    releaseId: string,
+    partnerId: string,
+    event: { step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime'; state: 'running' | 'succeeded' | 'failed' | 'skipped'; message: string },
+  ): Promise<void> {
+    const collection = this.db().collection('deplogramReleases');
+    const sequence = { $add: [{ $ifNull: ['$eventSequence', 0] }, 1] };
+    const result = await collection.updateOne(
+      { _id: this.objectId(releaseId), partnerId },
+      [{
+        $set: {
+          eventSequence: sequence,
+          updatedAt: '$NOW',
+          events: {
+            $slice: [
+              {
+                $concatArrays: [
+                  { $ifNull: ['$events', []] },
+                  [{
+                    sequence,
+                    step: { $literal: event.step },
+                    state: { $literal: event.state },
+                    message: { $literal: event.message.slice(0, 500) },
+                    at: '$NOW',
+                  }],
+                ],
+              },
+              -250,
+            ],
+          },
+        },
+      }],
+    );
+    if (result.matchedCount === 0) throw new NotFoundException('Release not found');
+  }
+
   private publicRelease(release: any, url: string | null = null) {
     return {
       id: String(release._id),
@@ -499,6 +673,16 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       status: release.status,
       isActive: release.isActive === true,
       error: release.error ?? null,
+      recoveryState: release.recoveryState ?? null,
+      recoveryReason: release.recoveryReason ?? null,
+      recoveryCheckedAt: release.recoveryCheckedAt ?? null,
+      events: Array.isArray(release.events) ? [...release.events].sort((a: any, b: any) => a.sequence - b.sequence).map((event: any) => ({
+        sequence: Number(event.sequence),
+        step: event.step,
+        state: event.state,
+        message: String(event.message ?? ''),
+        at: event.at instanceof Date ? event.at.toISOString() : new Date(event.at).toISOString(),
+      })) : [],
       createdAt: release.createdAt,
       updatedAt: release.updatedAt,
     };

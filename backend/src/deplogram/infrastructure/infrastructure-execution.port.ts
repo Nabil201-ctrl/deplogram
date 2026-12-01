@@ -1,0 +1,64 @@
+/**
+ * Deplogram-owned application contract for durable release execution.
+ *
+ * The current implementation is the private HMAC control-plane adapter.
+ * A native in-process dispatcher/worker can implement this contract later
+ * without changing project or deployment orchestration.
+ */
+export type InfrastructureReleaseEvent = {
+  sequence: number;
+  step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime';
+  state: 'running' | 'succeeded' | 'failed' | 'skipped';
+  message: string;
+  at: string;
+};
+
+export type SubmitInfrastructureRelease = {
+  deploymentId: string;
+  instanceId: string;
+  projectId: string;
+  artifactBase64: string;
+  sha256: string;
+  buildCommand?: string | null;
+  rootDirectory?: string | null;
+  stripTopLevel?: boolean;
+  env?: Record<string, string>;
+  startCommand: string;
+  port: number;
+  healthPath?: string;
+};
+
+export type InfrastructureReleaseResult = {
+  id: string;
+  deploymentId: string;
+  status: string;
+  url?: string | null;
+  artifactSha256?: string | null;
+};
+
+export type InfrastructureReleaseSnapshot = {
+  id: string;
+  deploymentId: string;
+  instanceId: string;
+  url?: string | null;
+  artifactSha256: string | null;
+  status: string;
+  isActive: boolean;
+  error: string | null;
+  events: InfrastructureReleaseEvent[];
+};
+
+/**
+ * Release execution boundary owned by Deplogram.
+ *
+ * Implementations must preserve workspace scoping, idempotent deployment IDs,
+ * immutable artifact semantics, and the worker's health-check/atomic-activation
+ * guarantees. Implementations must never report ACTIVE before activation commits.
+ */
+export const INFRASTRUCTURE_EXECUTION_PORT = Symbol('INFRASTRUCTURE_EXECUTION_PORT');
+
+export interface InfrastructureExecutionPort {
+  submitRelease(input: SubmitInfrastructureRelease, workspaceId: string): Promise<InfrastructureReleaseResult>;
+  rollbackRelease(releaseId: string, deploymentId: string, workspaceId: string): Promise<InfrastructureReleaseResult>;
+  getRelease(releaseId: string, workspaceId: string): Promise<InfrastructureReleaseSnapshot>;
+}

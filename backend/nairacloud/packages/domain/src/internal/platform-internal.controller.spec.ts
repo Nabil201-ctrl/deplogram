@@ -23,7 +23,7 @@ describe('platformOrganizationIdForWorkspace', () => {
 describe('PlatformInternalController health', () => {
   it('returns a health response behind the platform HMAC guard', () => {
     const config = { get: jest.fn().mockReturnValue(false) };
-    const controller = new PlatformInternalController(config as any, {} as any, {} as any);
+    const controller = new PlatformInternalController(config as any, {} as any, {} as any, {} as any);
     const result = controller.health();
 
     expect(result.ok).toBe(true);
@@ -47,3 +47,63 @@ describe('workspace platform service principals', () => {
     expect(platformPrincipalEmailForWorkspace('workspace-beta', 'platform@deplogram.internal')).not.toBe(first);
   });
 });
+
+
+describe('workspace-scoped internal release operations', () => {
+  const workspaceContext = { userId: 'workspace-principal-1', partnerId: 'deplogram-platform' };
+
+  function controllerWithReleaseMocks() {
+    const releases = {
+      submit: jest.fn().mockResolvedValue({ id: 'release_1' }),
+      get: jest.fn().mockResolvedValue({ id: 'release_1' }),
+      rollback: jest.fn().mockResolvedValue({ id: 'rollback_1' }),
+    };
+    const controller = new PlatformInternalController(
+      { get: jest.fn().mockReturnValue(false) } as any,
+      {} as any,
+      {} as any,
+      releases as any,
+    );
+    jest.spyOn(controller as any, 'context').mockResolvedValue(workspaceContext);
+    return { controller, releases };
+  }
+
+  it('submits a release under the resolved workspace principal', async () => {
+    const { controller, releases } = controllerWithReleaseMocks();
+    const input = { deploymentId: 'dep_1', instanceId: 'instance_1', projectId: 'project_1' } as any;
+
+    await controller.submitRelease('workspace_1', 'org_1', input);
+
+    expect(releases.submit).toHaveBeenCalledWith(
+      'deplogram-platform',
+      input,
+      'workspace-principal-1',
+    );
+  });
+
+  it('scopes release status reads to the resolved workspace principal', async () => {
+    const { controller, releases } = controllerWithReleaseMocks();
+
+    await controller.getRelease('workspace_1', 'org_1', 'release_1');
+
+    expect(releases.get).toHaveBeenCalledWith(
+      'release_1',
+      'deplogram-platform',
+      'workspace-principal-1',
+    );
+  });
+
+  it('scopes artifact rollback to the resolved workspace principal', async () => {
+    const { controller, releases } = controllerWithReleaseMocks();
+
+    await controller.rollbackRelease('workspace_1', 'org_1', 'release_1', { deploymentId: 'dep_rollback_1' });
+
+    expect(releases.rollback).toHaveBeenCalledWith(
+      'deplogram-platform',
+      'release_1',
+      'dep_rollback_1',
+      'workspace-principal-1',
+    );
+  });
+});
+

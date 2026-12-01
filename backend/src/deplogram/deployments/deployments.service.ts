@@ -3,12 +3,10 @@ import { Inject, ConflictException, Injectable, NotFoundException } from '@nestj
 import { DatabaseService } from '../database/database.service.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
-  BuildStep,
-  BuildStepId,
-  BuildStepState,
   Deployment,
   DeploymentState,
   DeploymentLogs,
+  type BuildStep,
 } from '../types.js';
 
 const IN_PROGRESS_STATES: readonly DeploymentState[] = [
@@ -24,23 +22,12 @@ const STATUS_GROUPS: Record<string, readonly DeploymentState[]> = {
   failed: ['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'],
 };
 
-const STEP_LABELS: Record<BuildStepId, string> = {
-  clone: 'Clone the repository',
-  install: 'Install dependencies',
-  build: 'Build the project',
-  deploy: 'Deploy',
-  runtime: 'Start the runtime',
-};
-
 @Injectable()
 export class DeploymentService {
   constructor(
     @Inject(DatabaseService) private readonly db: DatabaseService,
-    private readonly nairaCloudDeployments?: NairaCloudDeploymentService,
+    private readonly nairaCloudDeployments: NairaCloudDeploymentService,
   ) {}
-
-  /** The state of every build step, keyed by deployment — the build-log UI. */
-  private readonly builds = new Map<string, BuildStep[]>();
 
   // ── list ─────────────────────────────────────────────────────────────────────
 
@@ -78,9 +65,7 @@ export class DeploymentService {
     const pageSize = Math.max(1, params.pageSize);
     const start = (page - 1) * pageSize;
     const items = filtered.slice(start, start + pageSize);
-    const reconciled = this.nairaCloudDeployments
-      ? await Promise.all(items.map((deployment) => this.nairaCloudDeployments!.sync(deployment, userId)))
-      : items;
+    const reconciled = await Promise.all(items.map((deployment) => this.nairaCloudDeployments.sync(deployment, userId)));
     return {
       items: reconciled,
       total: filtered.length,
@@ -103,17 +88,64 @@ export class DeploymentService {
       // Do not disclose whether a deployment owned by another workspace exists.
       throw new NotFoundException('That deployment does not exist.');
     }
-    return this.nairaCloudDeployments ? this.nairaCloudDeployments.sync(deployment, userId) : deployment;
+    return this.nairaCloudDeployments.sync(deployment, userId);
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────
 
   async getLogs(id: string, after: number, userId: string): Promise<DeploymentLogs> {
     const deployment = await this.getDeployment(id, userId);
-    const { lines } = await this.db.getBuildLog(id, after);
+    const stored = await this.db.getBuildLog(id, after);
+    let events: Awaited<ReturnType<NairaCloudDeploymentService['deploymentEvents']>> = [];
+    try {
+      events = await this.nairaCloudDeployments.deploymentEvents(deployment, userId);
+    } catch {
+      // A temporary provider outage must not hide locally persisted log lines.
+    }
+
+    const stepLabels: Record<string, string> = {
+      clone: 'Fetch source',
+      install: 'Install dependencies',
+      build: 'Build application',
+      deploy: 'Deploy candidate',
+      runtime: 'Start and verify runtime',
+    };
+    const stepState: Record<string, BuildStep> = {};
+    for (const id of Object.keys(stepLabels)) {
+      stepState[id] = {
+        id: id as BuildStep['id'],
+        label: stepLabels[id],
+        state: 'pending',
+        startedAt: null,
+        endedAt: null,
+      };
+    }
+    const providerLines = events
+      .slice()
+      .sort((a, b) => a.sequence - b.sequence)
+      .map((event) => {
+        const step = stepState[event.step];
+        if (step) {
+          if (event.state === 'running' && !step.startedAt) step.startedAt = event.at;
+          if (event.state === 'succeeded' || event.state === 'failed' || event.state === 'skipped') {
+            step.state = event.state;
+            step.endedAt = event.at;
+          } else if (event.state === 'running') {
+            step.state = 'running';
+          }
+        }
+        return {
+          n: 1_000_000 + event.sequence,
+          at: event.at,
+          step: event.step,
+          stream: event.state === 'failed' ? 'stderr' as const : 'stdout' as const,
+          text: event.message,
+        };
+      })
+      .filter((line) => line.n > after);
     return {
-      lines,
-      steps: this.buildsFor(id),
+      lines: [...stored.lines, ...providerLines].sort((a, b) => a.n - b.n),
+      steps: Object.values(stepState),
       done: !IN_PROGRESS_STATES.includes(deployment.state),
     };
   }
@@ -131,16 +163,12 @@ export class DeploymentService {
     });
     const project = await this.db.getProject(deployment.projectId);
     if (!project) throw new NotFoundException('Project not found.');
-    if (this.nairaCloudDeployments) {
-      try {
-        await this.nairaCloudDeployments.deploy(userId, project, fresh);
-      } catch {
-        await this.db.finishDeployment(fresh.id, 'DEPLOY_FAILED');
-      }
-      return (await this.db.getDeployment(fresh.id)) ?? fresh;
+    try {
+      await this.nairaCloudDeployments.deploy(userId, project, fresh);
+    } catch {
+      await this.db.finishDeployment(fresh.id, 'DEPLOY_FAILED');
     }
-    this.startBuild(fresh.id);
-    return fresh;
+    return (await this.db.getDeployment(fresh.id)) ?? fresh;
   }
 
   /**
@@ -151,7 +179,7 @@ export class DeploymentService {
     const target = await this.getDeployment(id, userId);
     if (target.state !== 'RUNNING' || target.live)
       throw new ConflictException('No earlier deployment to roll back to');
-    if (this.nairaCloudDeployments && !target.providerReleaseId) {
+    if (!target.providerReleaseId) {
       throw new ConflictException('This deployment has no immutable NairaCloud artifact to restore.');
     }
 
@@ -171,33 +199,13 @@ export class DeploymentService {
 
     // NairaCloud restores the stored artifact, checks candidate health, and
     // changes the edge route. Deplogram marks it live only after ACTIVE.
-    if (this.nairaCloudDeployments) {
-      try {
-        await this.nairaCloudDeployments.rollback(target, rollbackDeployment);
-      } catch {
-        await this.db.finishDeployment(rollbackDeployment.id, 'DEPLOY_FAILED');
-      }
+    try {
+      await this.nairaCloudDeployments.rollback(target, rollbackDeployment, userId);
+    } catch {
+      await this.db.finishDeployment(rollbackDeployment.id, 'DEPLOY_FAILED');
     }
-    const current = this.nairaCloudDeployments
-      ? (await this.db.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment
-      : rollbackDeployment;
+    const current = (await this.db.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment;
     return { deployment: current, previousLiveId };
-  }
-
-  // ── build simulation ─────────────────────────────────────────────────────────
-
-  /** The current state of every build step, for the build-log UI. */
-  private buildsFor(deploymentId: string): BuildStep[] {
-    return this.builds.get(deploymentId) ?? [];
-  }
-
-  /**
-   * The build a newly created deployment goes through, played out by timers so
-   * the frontend can watch QUEUED → BUILDING → BUILT → DEPLOYING → RUNNING
-   * happen. Clears itself once the deployment reaches a final state.
-   */
-  startBuild(deploymentId: string): void {
-    this.builds.set(deploymentId, []);
   }
 
   private sort(

@@ -1,3 +1,4 @@
+import { createHash, createHmac } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
@@ -8,53 +9,50 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('NairaCloudControlPlaneClient partner authentication', () => {
-  it('uses the NairaCloud partner bearer token against the versioned API', async () => {
-    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
-    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ items: [] }), { status: 200 }),
-    );
+function configureInternalApi() {
+  vi.stubEnv('NAIRACLOUD_API_URL', 'https://infra.nairacloud.test');
+  vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'deplogram-platform');
+  vi.stubEnv('DEPLOGRAM_SERVICE_SECRET', 'integration-test-secret');
+}
+
+describe('NairaCloudControlPlaneClient private HMAC API', () => {
+  it('does not default to the public NairaCloud customer API', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', '');
+    vi.stubEnv('NAIRACLOUD_CONTROL_PLANE_URL', '');
+    vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'deplogram-platform');
+    vi.stubEnv('DEPLOGRAM_SERVICE_SECRET', 'integration-test-secret');
+    const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
     const client = new NairaCloudControlPlaneClient();
-    await expect(client.request('GET', '/v1/instances')).resolves.toEqual({ items: [] });
-
-    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    expect(String(url)).toBe('https://api.nairacloud.test/v1/instances');
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer nc_partner_test-secret');
-    expect(new Headers(init.headers).get('x-nairacloud-signature')).toBeNull();
+    expect(client.isInternalConfigured()).toBe(false);
+    await expect(client.getInstance('instance_1', 'workspace_1')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('forwards the authenticated Deplogram workspace as tenant context', async () => {
-    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
-    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 'inst_1' }), { status: 200 }));
+  it('rejects plaintext HTTP control-plane URLs outside loopback', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'http://api.nairacloud.xyz');
+    vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'deplogram-platform');
+    vi.stubEnv('DEPLOGRAM_SERVICE_SECRET', 'integration-test-secret');
+    const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
     const client = new NairaCloudControlPlaneClient();
-    await client.request('GET', '/v1/instances/inst_1', undefined, 'ws_deplogram_1');
-
-    const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    expect(new Headers(init.headers).get('x-nairacloud-workspace-id')).toBe('ws_deplogram_1');
+    expect(client.isInternalConfigured()).toBe(false);
+    await expect(client.getInstance('instance_1', 'workspace_1')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('submits an immutable release with the Deplogram project ownership binding', async () => {
-    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
-    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
-    const release = {
-      id: 'release_1',
-      deploymentId: 'dep_1',
-      status: 'PENDING',
-      artifactSha256: 'a'.repeat(64),
-    };
+  it('signs the exact release request path and body with the service HMAC identity', async () => {
+    configureInternalApi();
+    const release = { id: 'release_1', deploymentId: 'dep_1', status: 'PENDING' };
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ success: true, data: release }), { status: 201 }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
     const client = new NairaCloudControlPlaneClient();
-    await expect(client.submitRelease({
+    const input = {
       deploymentId: 'dep_1',
       instanceId: 'instance_1',
       projectId: 'project_1',
@@ -66,45 +64,107 @@ describe('NairaCloudControlPlaneClient partner authentication', () => {
       env: {},
       startCommand: 'npm start',
       port: 3000,
-    })).resolves.toMatchObject({ id: 'release_1', status: 'PENDING' });
+    };
+    await expect(client.submitRelease(input, 'workspace-alpha')).resolves.toMatchObject({
+      id: 'release_1',
+      status: 'PENDING',
+    });
 
     const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    expect(String(url)).toBe('https://api.nairacloud.test/v1/partner/releases');
-    expect(JSON.parse(String(init.body))).toMatchObject({
-      deploymentId: 'dep_1',
-      instanceId: 'instance_1',
-      projectId: 'project_1',
-      sha256: 'a'.repeat(64),
-    });
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer nc_partner_test-secret');
+    const path = new URL(String(url)).pathname;
+    const headers = new Headers(init.headers);
+    const timestamp = headers.get('x-nairacloud-timestamp')!;
+    const nonce = headers.get('x-nairacloud-nonce')!;
+    expect(typeof init.body).toBe('string');
+    const body = init.body as string;
+    const bodyHash = createHash('sha256').update(body).digest('hex');
+    const canonical = ['deplogram-platform', timestamp, nonce, 'POST', path, bodyHash].join('\n');
+    const expected = createHmac('sha256', 'integration-test-secret').update(canonical).digest('hex');
+
+    expect(path).toMatch(/^\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/releases$/);
+    expect(headers.get('x-nairacloud-signature')).toBe(expected);
+    expect(headers.get('authorization')).toBeNull();
+    expect(JSON.parse(body)).toMatchObject({ deploymentId: 'dep_1', projectId: 'project_1' });
   });
 
-  it('rejects missing or non-partner credentials before making a request', async () => {
-    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
-    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'not-a-partner-token');
+  it('provisions instances through the workspace-scoped internal API without a partner token', async () => {
+    configureInternalApi();
+    const instance = { id: 'instance_1', status: 'PROVISIONING' };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true, data: { instance, credentials: { username: 'root', password: 'one-time' } } }), { status: 201 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.createInstance({
+      planId: 'plan_free',
+      image: 'ubuntu-24.04',
+      imageType: 'os',
+      rootPassword: 'Strong-test-password-1!',
+    }, 'workspace-alpha')).resolves.toMatchObject({ instance: { id: 'instance_1' } });
+
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(String(url)).toMatch(/\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/instances$/);
+    expect(new Headers(init.headers).get('authorization')).toBeNull();
+    expect(new Headers(init.headers).get('x-nairacloud-signature')).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('reconciles infrastructure usage through the workspace-scoped internal API', async () => {
+    configureInternalApi();
+    const snapshot = {
+      workspaceId: 'workspace-alpha',
+      billingPrincipalId: 'deplogram-platform',
+      totals: { instances: 2, running: 1, samples: 20, estimatedMonthlyNgn: 5000 },
+      items: [],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true, data: snapshot }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.reconcileWorkspaceUsage('workspace-alpha')).resolves.toMatchObject({
+      workspaceId: 'workspace-alpha',
+      billingPrincipalId: 'deplogram-platform',
+      totals: { instances: 2, estimatedMonthlyNgn: 5000 },
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(String(url)).toMatch(/\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/usage$/);
+    expect(init.method).toBe('GET');
+    expect(new Headers(init.headers).get('authorization')).toBeNull();
+  });
+
+  it('reconciles infrastructure usage through the workspace-scoped internal endpoint', async () => {
+    configureInternalApi();
+    const snapshot = {
+      period: { start: '2026-12-01T00:00:00.000Z', asOf: '2026-12-01T12:00:00.000Z' },
+      totals: { instances: 2, running: 1, samples: 10, estimatedMonthlyNgn: 5000 },
+      items: [],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true, data: snapshot }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.reconcileWorkspaceUsage('workspace-alpha')).resolves.toEqual(snapshot);
+
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(String(url)).toMatch(/\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/usage$/);
+    expect(init.method).toBe('GET');
+    expect(new Headers(init.headers).get('authorization')).toBeNull();
+  });
+
+  it('fails closed when the service secret is missing', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'https://infra.nairacloud.test');
+    vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'deplogram-platform');
+    vi.stubEnv('DEPLOGRAM_SERVICE_SECRET', '');
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
     const client = new NairaCloudControlPlaneClient();
-    await expect(client.request('GET', '/v1/instances')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(client.listPlans('workspace_1')).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects paths outside the NairaCloud versioned API', async () => {
-    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
-    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
-    const client = new NairaCloudControlPlaneClient();
-    await expect(client.request('GET', '/internal/v1/platform/health')).rejects.toBeInstanceOf(ServiceUnavailableException);
-  });
-
-  it('does not follow redirects from the provider API', async () => {
-    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
-    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
-    const fetchMock = vi.fn().mockRejectedValue(new Error('redirect blocked'));
-    vi.stubGlobal('fetch', fetchMock);
-
-    const client = new NairaCloudControlPlaneClient();
-    await expect(client.request('GET', '/v1/instances')).rejects.toThrow('Unable to reach the NairaCloud API.');
-    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: 'error' });
   });
 });

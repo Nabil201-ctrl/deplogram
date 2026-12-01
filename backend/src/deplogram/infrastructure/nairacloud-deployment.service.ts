@@ -1,9 +1,11 @@
-import { Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
+import { Inject, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureResource, InfrastructureResourceStatus } from '../database/database.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
+import { INFRASTRUCTURE_EXECUTION_PORT } from './infrastructure-execution.port.js';
+import type { InfrastructureExecutionPort } from './infrastructure-execution.port.js';
 import type { Deployment, Project } from '../types.js';
 
 function normalizeInstanceStatus(status: string | undefined): InfrastructureResourceStatus {
@@ -31,7 +33,7 @@ function normalizeInstanceStatus(status: string | undefined): InfrastructureReso
 }
 
 /**
- * Coordinates Deplogram releases with NairaCloud's partner deployment worker.
+ * Coordinates Deplogram releases with its private NairaCloud infrastructure worker.
  * NairaCloud owns the durable build job, immutable artifact, health gate and
  * production route activation. Deplogram only marks a deployment live after
  * NairaCloud reports that activation completed.
@@ -43,6 +45,8 @@ export class NairaCloudDeploymentService {
   constructor(
     private readonly database: DatabaseService,
     private readonly controlPlane: NairaCloudControlPlaneClient,
+    @Inject(INFRASTRUCTURE_EXECUTION_PORT)
+    private readonly execution: InfrastructureExecutionPort,
   ) {}
 
   async deploy(
@@ -53,8 +57,8 @@ export class NairaCloudDeploymentService {
     if (project.target?.provider !== 'nairacloud') {
       throw new UnprocessableEntityException('This project is not connected to a NairaCloud instance.');
     }
-    if (!this.controlPlane.isConfigured()) {
-      throw new ServiceUnavailableException('NairaCloud deployment credentials are not configured on Deplogram.');
+    if (!this.controlPlane.isInternalConfigured()) {
+      throw new ServiceUnavailableException('Deplogram internal infrastructure service credentials are not configured.');
     }
 
     const config = deployment.config;
@@ -99,7 +103,7 @@ export class NairaCloudDeploymentService {
         .filter((item) => item.value !== null)
         .map((item) => [item.key, item.value as string]),
     );
-    const response = await this.controlPlane.submitRelease({
+    const response = await this.execution.submitRelease({
       deploymentId: deployment.id,
       instanceId: resource.legacyResourceId!,
       projectId: project.id,
@@ -111,7 +115,7 @@ export class NairaCloudDeploymentService {
       env,
       startCommand: config.startCommand,
       port: config.port,
-    });
+    }, workspace.id);
 
     if (!response?.id) {
       throw new Error('NairaCloud accepted the request without returning a release identifier.');
@@ -183,15 +187,18 @@ export class NairaCloudDeploymentService {
   async rollback(
     target: Deployment,
     rollbackDeployment: Deployment,
+    userId: string,
   ): Promise<{ releaseId: string; status: string }> {
     if (!target.providerReleaseId) {
       throw new UnprocessableEntityException(
         'This deployment has no stored NairaCloud artifact, so it cannot be rolled back without rebuilding.',
       );
     }
-    const response = await this.controlPlane.rollbackRelease(
+    const workspace = await this.database.engine.currentWorkspace(userId);
+    const response = await this.execution.rollbackRelease(
       target.providerReleaseId,
       rollbackDeployment.id,
+      workspace.id,
     );
     if (!response?.id) {
       throw new Error('NairaCloud did not return the rollback release identifier.');
@@ -230,6 +237,13 @@ export class NairaCloudDeploymentService {
     await db.setProjectUrl(projectId, url.origin);
   }
 
+  async deploymentEvents(deployment: Deployment, userId: string) {
+    if (!deployment.providerReleaseId) return [];
+    const workspace = await this.database.engine.currentWorkspace(userId);
+    const release = await this.execution.getRelease(deployment.providerReleaseId, workspace.id);
+    return release.events ?? [];
+  }
+
   /** Reconcile the dashboard state with the authoritative NairaCloud release. */
   async sync(deployment: Deployment, userId?: string): Promise<Deployment> {
     if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'].includes(deployment.state)) {
@@ -261,9 +275,11 @@ export class NairaCloudDeploymentService {
     }
 
     if (!deployment.providerReleaseId) return deployment;
+    if (!userId) return deployment;
 
     try {
-      const release = await this.controlPlane.getRelease(deployment.providerReleaseId);
+      const workspace = await this.database.engine.currentWorkspace(userId);
+      const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspace.id);
       const db = this.database.engine;
       if ((release.status === 'ACTIVE' || release.status === 'SUPERSEDED') && release.url) {
         await this.persistProductionUrl(deployment.projectId, deployment.id, release.url);

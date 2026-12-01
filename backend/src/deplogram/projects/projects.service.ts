@@ -1,4 +1,4 @@
-import { Inject, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import { FreeTierAllocationService, freeTierEnabled } from '../infrastructure/free-tier-allocation.service.js';
@@ -23,7 +23,7 @@ const METRICS_RANGES: readonly MetricsRange[] = ['1h', '24h', '7d'];
 export class ProjectsService {
   constructor(
     @Inject(DatabaseService) private readonly db: DatabaseService,
-    private readonly nairaCloudDeployments?: NairaCloudDeploymentService,
+    private readonly nairaCloudDeployments: NairaCloudDeploymentService,
     private readonly freeTierAllocation?: FreeTierAllocationService,
   ) {}
 
@@ -33,7 +33,7 @@ export class ProjectsService {
     const workspace = await this.db.currentWorkspace(userId);
     const summaries: ProjectSummary[] = [];
     for (const project of await this.db.listProjects(workspace.id)) {
-      summaries.push(await this.summarize(project, false));
+      summaries.push(await this.summarize(project, false, userId));
     }
     return summaries;
   }
@@ -138,20 +138,16 @@ export class ProjectsService {
       commitMessage: selectedBranch.commit.message,
       author: { name: 'GitHub', avatarUrl: null },
     });
-    if (this.nairaCloudDeployments) {
-      try {
-        await this.nairaCloudDeployments.deploy(userId, project, deployment);
-      } catch {
-        // Keep the project and deployment visible so the user can correct the
-        // configuration and redeploy; never mark a failed provider submission live.
-        await this.db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
-      }
+    try {
+      await this.nairaCloudDeployments.deploy(userId, project, deployment);
+    } catch {
+      // Keep the project and deployment visible so the user can correct the
+      // configuration and redeploy; never mark a failed provider submission live.
+      await this.db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
     }
-    const currentDeployment = this.nairaCloudDeployments
-      ? (await this.db.getDeployment(deployment.id)) ?? deployment
-      : deployment;
+    const currentDeployment = (await this.db.getDeployment(deployment.id)) ?? deployment;
     return {
-      project: await this.summarize(project, false),
+      project: await this.summarize(project, false, userId),
       deployment: currentDeployment,
       ...(deploymentTarget?.tier === 'free'
         ? { allocation: { tier: 'free' as const, message: allocationMessage ?? 'You are on the free tier.' } }
@@ -255,11 +251,11 @@ export class ProjectsService {
     return project;
   }
 
-  private async summarize(project: Project, withConfig: boolean): Promise<ProjectSummary | Project> {
+  private async summarize(project: Project, withConfig: boolean, userId: string): Promise<ProjectSummary | Project> {
     const deployments = await this.db.deploymentsOfProject(project.id);
-    const latest = deployments[0] && this.nairaCloudDeployments
-      ? await this.nairaCloudDeployments.sync(deployments[0])
-      : deployments[0];
+    const latest = deployments[0]
+      ? await this.nairaCloudDeployments.sync(deployments[0], userId)
+      : undefined;
     const state: DeploymentState = latest ? latest.state : 'QUEUED';
     const url = state === 'RUNNING' && latest ? project.url : null;
     const summary: ProjectSummary = {

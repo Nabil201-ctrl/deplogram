@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req,
+  BadGatewayException, Body, Controller, Delete, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { randomBytes } from 'node:crypto';
@@ -9,7 +9,7 @@ import {
   Max, MaxLength, Min, MinLength,
 } from 'class-validator';
 import {
-  ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags,
+  ApiOperation, ApiParam, ApiQuery, ApiResponse,
 } from '@nestjs/swagger';
 import { requireUser } from '../auth/require-auth.js';
 import { DatabaseService } from '../database/database.service.js';
@@ -66,8 +66,8 @@ type UpstreamInstance = {
 
 type UpstreamCreateResult = {
   instance?: UpstreamInstance;
-  id?: string;
-  _id?: string;
+  credentials?: { username: string; password: string };
+  billing?: { principal: string; mode: string };
 }
 
 @Injectable()
@@ -91,26 +91,7 @@ export class InfrastructureInstancesController {
     const page = resources.slice(start, start + (Number(query.limit) || 20));
     const items = await Promise.all(page.map(async (resource) => {
       if (!resource.legacyResourceId) return null;
-      try {
-        return await this.controlPlane.request<UpstreamInstance>(
-          'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
-          undefined,
-          workspace.id,
-        );
-      } catch {
-        return {
-          id: resource.legacyResourceId,
-          hostname: resource.name,
-          status: resource.status,
-          ip: resource.legacyResourceId,
-          region: resource.region,
-          plan: {
-            cpu: resource.cpu,
-            ramMb: resource.memoryMb,
-            storageGb: resource.diskGb,
-          },
-        } as UpstreamInstance;
-      }
+      return this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
     }));
     return {
       items: items.filter((item): item is UpstreamInstance => item !== null),
@@ -128,30 +109,32 @@ export class InfrastructureInstancesController {
     const workspace = await this.db.currentWorkspace(userId);
     const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
-    return this.controlPlane.request(
-      'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
-      undefined,
-      workspace.id,
-    );
+    return this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
   }
 
   @Post()
   @HttpCode(201)
-  @ApiOperation({ summary: 'Provision an instance under the platform partner billing principal' })
+  @ApiOperation({ summary: 'Provision an instance under the Deplogram workspace service principal' })
   async create(@Req() request: Request, @Body() body: CreateManagedInstanceDto) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
     const generatedPassword = body.rootPassword ? null : `${randomBytes(24).toString('base64url')}Aa1!`;
     let response: UpstreamCreateResult;
     try {
-      response = await this.controlPlane.request<UpstreamCreateResult>('POST', '/v1/instances', {
-        ...body,
+      response = await this.controlPlane.createInstance({
+        planId: body.planId,
+        image: body.image,
+        imageType: body.imageType,
+        hostname: body.hostname,
+        region: body.region,
+        env: body.env,
+        managedServices: body.managedServices,
         authMethod: 'password',
-        rootPassword: body.rootPassword ?? generatedPassword,
+        rootPassword: body.rootPassword ?? generatedPassword ?? undefined,
       }, workspace.id);
     } catch (err: any) {
-      console.error('Create instance proxy error:', err);
-      throw new NotFoundException('Infrastructure provider unavailable');
+      console.error('Create managed instance failed:', err);
+      throw new BadGatewayException('The infrastructure service could not provision this instance.');
     }
     const instance = response?.instance;
     const upstreamId = instance?.id ?? instance?._id;
@@ -184,8 +167,7 @@ export class InfrastructureInstancesController {
     const workspace = await this.db.currentWorkspace(userId);
     const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
-    const path = `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}/${body.action}`;
-    return this.controlPlane.request('POST', path, undefined, workspace.id);
+    return this.controlPlane.actionInstance(resource.legacyResourceId, body.action, workspace.id);
   }
 
   @Delete(':id')
@@ -196,12 +178,7 @@ export class InfrastructureInstancesController {
     const workspace = await this.db.currentWorkspace(userId);
     const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
-    const result = await this.controlPlane.request(
-      'DELETE',
-      `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
-      undefined,
-      workspace.id,
-    );
+    const result = await this.controlPlane.deleteInstance(resource.legacyResourceId, workspace.id);
     const updated = await this.db.updateInfrastructureResourceStatus(workspace.id, id, 'deleting');
     if (!updated) throw new NotFoundException('Managed instance not found.');
     return { result, resource: updated };

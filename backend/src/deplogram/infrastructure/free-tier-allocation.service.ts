@@ -63,7 +63,7 @@ export class FreeTierAllocationService {
     tier: 'free';
     message: string;
   }> {
-    if (!this.controlPlane.isConfigured()) {
+    if (!this.controlPlane.isInternalConfigured()) {
       throw new ServiceUnavailableException(
         'Free-tier compute is not configured on this environment yet.',
       );
@@ -110,10 +110,10 @@ export class FreeTierAllocationService {
       );
     }
 
-    const plan = await this.selectFreePlan();
+    const plan = await this.selectFreePlan(workspace.id);
     let instance;
     try {
-      instance = await this.controlPlane.createInstance(
+      const created = await this.controlPlane.createInstance(
         {
           planId: plan.id,
           image: FREE_IMAGE,
@@ -123,6 +123,7 @@ export class FreeTierAllocationService {
         },
         workspace.id,
       );
+      instance = created.instance;
     } catch (error) {
       this.logger.error(
         `Free-tier provisioning failed for workspace ${workspace.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
@@ -162,8 +163,8 @@ export class FreeTierAllocationService {
     };
   }
 
-  private async selectFreePlan() {
-    const plans = await this.controlPlane.listPlans();
+  private async selectFreePlan(workspaceId: string) {
+    const plans = await this.controlPlane.listPlans(workspaceId);
     const usable = plans.filter(
       (plan) => plan.status !== 'DISABLED' && plan.priceNgn === 0 && plan.cpu && plan.ramMb,
     );

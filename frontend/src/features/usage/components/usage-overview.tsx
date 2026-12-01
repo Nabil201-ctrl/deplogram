@@ -4,7 +4,7 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 import { formatBytes, formatCompact, formatNumber, formatPercent } from "@/lib/format"
-import { useUsage, type Usage, type UsageLimit } from "@/features/usage/usage"
+import { useUsage, useInfrastructureUsage, type Usage, type UsageLimit } from "@/features/usage/usage"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/app-shell/error-state"
 import {
@@ -111,6 +111,7 @@ function peakOf(traffic: Usage["trafficByHour"]) {
  */
 export function UsageOverview() {
   const { data, isPending, error, refetch } = useUsage()
+  const { data: infrastructure, isPending: infrastructurePending, error: infrastructureError } = useInfrastructureUsage()
 
   if (error && !data) return <ErrorState title="Usage didn't load." onRetry={() => refetch()} />
 
@@ -249,6 +250,49 @@ export function UsageOverview() {
           </ChartCard>
         </div>
       </div>
+
+      <ChartCard title="Managed compute" icon="server" action={<span>Workspace infrastructure</span>} loading={infrastructurePending} skeletonHeight={150}>
+        {infrastructureError && !infrastructure && (
+          <p className="text-sm text-muted-foreground">Infrastructure telemetry is temporarily unavailable.</p>
+        )}
+        {infrastructure && (
+          <div className="grid gap-4">
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <p className="text-2xl font-medium tabular-nums">{formatNumber(infrastructure.totals.instances)}</p>
+                <p className="text-xs text-muted-foreground">Instances</p>
+              </div>
+              <div>
+                <p className="text-2xl font-medium tabular-nums">{formatNumber(infrastructure.totals.running)}</p>
+                <p className="text-xs text-muted-foreground">Running</p>
+              </div>
+              <div>
+                <p className="text-2xl font-medium tabular-nums">{formatCompact(infrastructure.totals.samples)}</p>
+                <p className="text-xs text-muted-foreground">Metric samples</p>
+              </div>
+            </div>
+            {infrastructure.items.length > 0 ? (
+              <div className="divide-y divide-border/60">
+                {infrastructure.items.slice(0, 5).map((item) => (
+                  <div key={item.instanceId} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{item.plan}</p>
+                      <p className="text-xs text-muted-foreground">{item.status.replaceAll("_", " ").toLowerCase()}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      <span>CPU {formatPercent(item.usage.averageCpuPct / 100, 0)}</span>
+                      <span>RAM {formatBytes(item.usage.peakRamMb * 1024 * 1024)}</span>
+                      <span>Disk {item.usage.peakDiskGb.toFixed(2)} GB</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">No managed compute instances are assigned to this workspace yet.</p>
+            )}
+          </div>
+        )}
+      </ChartCard>
     </div>
   )
 }

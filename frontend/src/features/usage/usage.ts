@@ -46,3 +46,38 @@ export const usageQuery = () =>
 export function useUsage() {
   return useQuery(usageQuery())
 }
+
+
+/** Workspace-scoped compute telemetry; provider wholesale prices are never exposed. */
+export const infrastructureUsageSchema = z.object({
+  period: z.object({ start: z.string(), asOf: z.string() }),
+  totals: z.object({
+    instances: z.number(),
+    running: z.number(),
+    samples: z.number(),
+  }),
+  items: z.array(z.object({
+    instanceId: z.string(),
+    status: z.string(),
+    plan: z.string(),
+    usage: z.object({
+      averageCpuPct: z.number(),
+      peakRamMb: z.number(),
+      peakDiskGb: z.number(),
+      latestNetworkMb: z.number(),
+      samples: z.number(),
+    }),
+  })),
+})
+export type InfrastructureUsage = z.infer<typeof infrastructureUsageSchema>
+
+export const infrastructureUsageQuery = () =>
+  queryOptions({
+    queryKey: [...usageKeys.all, "infrastructure"] as const,
+    queryFn: () => apiFetch("/v1/usage/infrastructure", { schema: infrastructureUsageSchema }),
+    staleTime: 30_000,
+  })
+
+export function useInfrastructureUsage() {
+  return useQuery(infrastructureUsageQuery())
+}

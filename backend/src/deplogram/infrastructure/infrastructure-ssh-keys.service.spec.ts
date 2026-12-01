@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -19,7 +20,9 @@ describe('InfrastructureSshKeysService', () => {
   let secondUserId: string;
 
   beforeEach(async () => {
+    process.env.MONGODB_URI = `mongodb://127.0.0.1:27017/deplogram_test_${randomUUID()}`;
     db = new DatabaseService();
+    await db.connect();
     service = new InfrastructureSshKeysService(db);
     const first = await db.signUp({ name: 'First Owner', email: 'ssh-first@example.test', password: 'test-password-123' });
     const second = await db.signUp({ name: 'Second Owner', email: 'ssh-second@example.test', password: 'test-password-123' });

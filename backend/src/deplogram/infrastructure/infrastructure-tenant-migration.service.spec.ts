@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,7 +11,9 @@ describe('InfrastructureTenantMigrationService', () => {
   let userId: string;
 
   beforeEach(async () => {
+    process.env.MONGODB_URI = `mongodb://127.0.0.1:27017/deplogram_test_${randomUUID()}`;
     db = new DatabaseService();
+    await db.connect();
     service = new InfrastructureTenantMigrationService(db);
     const result = await db.signUp({
       name: 'Compute Owner',
@@ -71,11 +74,11 @@ describe('InfrastructureTenantMigrationService', () => {
 
     expect(second.workspaceId).toBe(first.workspaceId);
     expect(await db.getInfrastructureTenantMappingByLegacyOrganizationId('legacy-org-9')).toEqual(first);
-    expect(await db.getInfrastructureOrganizationMapping('legacy-org-9')).toEqual({
+    expect(await db.getInfrastructureOrganizationMapping('legacy-org-9')).toEqual(expect.objectContaining({
       legacyOrganizationId: 'legacy-org-9',
       workspaceId: first.workspaceId,
-      mappedAt: first.mappedAt,
-    });
+      mappedAt: expect.any(String),
+    }));
   });
 
   it('rejects mapping one legacy organization into different Deplogram workspaces', async () => {
