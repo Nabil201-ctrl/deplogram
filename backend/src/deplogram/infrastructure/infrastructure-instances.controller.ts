@@ -92,11 +92,7 @@ export class InfrastructureInstancesController {
     const items = await Promise.all(page.map(async (resource) => {
       if (!resource.legacyResourceId) return null;
       try {
-        return await this.controlPlane.request<UpstreamInstance>(
-          'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
-          undefined,
-          workspace.id,
-        );
+        return await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
       } catch {
         return {
           id: resource.legacyResourceId,
@@ -128,11 +124,7 @@ export class InfrastructureInstancesController {
     const workspace = await this.db.currentWorkspace(userId);
     const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
-    return this.controlPlane.request(
-      'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
-      undefined,
-      workspace.id,
-    );
+    return this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
   }
 
   @Post()
@@ -144,7 +136,7 @@ export class InfrastructureInstancesController {
     const generatedPassword = body.rootPassword ? null : `${randomBytes(24).toString('base64url')}Aa1!`;
     let response: UpstreamCreateResult;
     try {
-      response = await this.controlPlane.request<UpstreamCreateResult>('POST', '/v1/instances', {
+      response = await this.controlPlane.createInstance({
         ...body,
         authMethod: 'password',
         rootPassword: body.rootPassword ?? generatedPassword,
@@ -153,7 +145,7 @@ export class InfrastructureInstancesController {
       console.error('Create instance proxy error:', err);
       throw new NotFoundException('Infrastructure provider unavailable');
     }
-    const instance = response?.instance;
+    const instance = response as UpstreamInstance;
     const upstreamId = instance?.id ?? instance?._id;
     if (!upstreamId) {
       throw new Error('NairaCloud create response did not contain an instance identifier.');
@@ -184,8 +176,7 @@ export class InfrastructureInstancesController {
     const workspace = await this.db.currentWorkspace(userId);
     const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
-    const path = `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}/${body.action}`;
-    return this.controlPlane.request('POST', path, undefined, workspace.id);
+    return this.controlPlane.actionInstance(resource.legacyResourceId, body.action, workspace.id);
   }
 
   @Delete(':id')
@@ -196,12 +187,7 @@ export class InfrastructureInstancesController {
     const workspace = await this.db.currentWorkspace(userId);
     const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
-    const result = await this.controlPlane.request(
-      'DELETE',
-      `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
-      undefined,
-      workspace.id,
-    );
+    const result = await this.controlPlane.deleteInstance(resource.legacyResourceId, workspace.id);
     const updated = await this.db.updateInfrastructureResourceStatus(workspace.id, id, 'deleting');
     if (!updated) throw new NotFoundException('Managed instance not found.');
     return { result, resource: updated };
