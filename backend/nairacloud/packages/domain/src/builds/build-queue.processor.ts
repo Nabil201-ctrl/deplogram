@@ -41,6 +41,14 @@ export class BuildQueueProcessor extends WorkerHost {
       return;
     }
 
+    if (job.name === JOBS.RECONCILE_RUNNING_RELEASES) {
+      const result = await this.releases.reconcileRunningReleases();
+      this.logger.log(
+        `running release reconciliation: scanned=${result.scanned} activated=${result.activated} recoveryRequired=${result.recoveryRequired}`,
+      );
+      return;
+    }
+
     if (job.name === JOBS.DEPLOY_RELEASE) {
       try {
         if (!isReleaseJobPayload(job.data, job.id === undefined ? undefined : String(job.id))) {
