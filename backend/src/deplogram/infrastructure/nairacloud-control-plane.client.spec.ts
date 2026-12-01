@@ -134,6 +134,27 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     expect(new Headers(init.headers).get('authorization')).toBeNull();
   });
 
+  it('reconciles infrastructure usage through the workspace-scoped internal endpoint', async () => {
+    configureInternalApi();
+    const snapshot = {
+      period: { start: '2026-12-01T00:00:00.000Z', asOf: '2026-12-01T12:00:00.000Z' },
+      totals: { instances: 2, running: 1, samples: 10, estimatedMonthlyNgn: 5000 },
+      items: [],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true, data: snapshot }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.reconcileWorkspaceUsage('workspace-alpha')).resolves.toEqual(snapshot);
+
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(String(url)).toMatch(/\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/usage$/);
+    expect(init.method).toBe('GET');
+    expect(new Headers(init.headers).get('authorization')).toBeNull();
+  });
+
   it('fails closed when the service secret is missing', async () => {
     vi.stubEnv('NAIRACLOUD_API_URL', 'https://infra.nairacloud.test');
     vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'deplogram-platform');
