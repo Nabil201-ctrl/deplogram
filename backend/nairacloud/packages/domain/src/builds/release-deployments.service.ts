@@ -542,7 +542,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
             $slice: -250,
           },
         },
-      },
+      } as any,
     );
   }
 
