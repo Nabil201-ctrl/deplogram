@@ -3,7 +3,6 @@ import { Inject, ConflictException, Injectable, NotFoundException } from '@nestj
 import { DatabaseService } from '../database/database.service.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
-  BuildStep,
   Deployment,
   DeploymentState,
   DeploymentLogs,
