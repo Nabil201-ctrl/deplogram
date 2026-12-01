@@ -8,7 +8,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('NairaCloudControlPlaneClient partner authentication', () => {
+describe('NairaCloudControlPlaneClient authentication', () => {
 
   it('does not default to the public NairaCloud customer API', async () => {
     vi.stubEnv('NAIRACLOUD_API_URL', '');
@@ -65,9 +65,10 @@ describe('NairaCloudControlPlaneClient partner authentication', () => {
     expect(new Headers(init.headers).get('x-nairacloud-workspace-id')).toBe('ws_deplogram_1');
   });
 
-  it('submits an immutable release with the Deplogram project ownership binding', async () => {
-    vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
-    vi.stubEnv('NAIRACLOUD_PARTNER_TOKEN', 'nc_partner_test-secret');
+  it('submits an immutable release through the workspace-scoped HMAC endpoint', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', 'https://infra.nairacloud.test');
+    vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'deplogram-platform');
+    vi.stubEnv('DEPLOGRAM_SERVICE_SECRET', 'integration-test-secret');
     const release = {
       id: 'release_1',
       deploymentId: 'dep_1',
@@ -92,18 +93,22 @@ describe('NairaCloudControlPlaneClient partner authentication', () => {
       env: {},
       startCommand: 'npm start',
       port: 3000,
-    })).resolves.toMatchObject({ id: 'release_1', status: 'PENDING' });
+    }, 'workspace-alpha')).resolves.toMatchObject({ id: 'release_1', status: 'PENDING' });
 
     const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    expect(String(url)).toBe('https://api.nairacloud.test/v1/partner/releases');
+    expect(String(url)).toMatch(/^https:\/\/infra\.nairacloud\.test\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/releases$/);
     expect(JSON.parse(String(init.body))).toMatchObject({
       deploymentId: 'dep_1',
       instanceId: 'instance_1',
       projectId: 'project_1',
       sha256: 'a'.repeat(64),
     });
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer nc_partner_test-secret');
+    const headers = new Headers(init.headers);
+    expect(headers.get('x-nairacloud-service-id')).toBe('deplogram-platform');
+    expect(headers.get('x-nairacloud-signature')).toMatch(/^[a-f0-9]{64}$/);
+    expect(headers.get('authorization')).toBeNull();
   });
+
 
   it('rejects missing or non-partner credentials before making a request', async () => {
     vi.stubEnv('NAIRACLOUD_API_URL', 'https://api.nairacloud.test');
