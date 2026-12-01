@@ -63,7 +63,7 @@ describe('NairaCloudDeploymentService release reconciliation', () => {
         error: null,
       }),
     };
-    const service = new NairaCloudDeploymentService(database as never, controlPlane as never);
+    const service = new NairaCloudDeploymentService(database as never, controlPlane as never, controlPlane as never);
 
     await service.sync(deployment as never, 'user_1');
 
