@@ -460,6 +460,104 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return { scanned: pending.length, dispatched };
   }
 
+  /**
+   * Reconcile old RUNNING releases without replaying deployment side effects.
+   * The active-release pointer is committed only after the edge accepts routes.
+   * If it does not match, this adapter cannot read back edge routes or guest
+   * processes, so the only safe action is to require operator recovery.
+   */
+  async reconcileRunningReleases(
+    limit = 100,
+    staleAfterMs = 5 * 60_000,
+  ): Promise<{ scanned: number; activated: number; recoveryRequired: number }> {
+    const cutoff = new Date(Date.now() - Math.max(60_000, staleAfterMs));
+    const collection = this.db().collection('deplogramReleases');
+    const candidates = await collection
+      .find({ status: 'RUNNING', updatedAt: { $lte: cutoff } })
+      .sort({ updatedAt: 1, _id: 1 })
+      .limit(Math.max(1, Math.min(limit, 500)))
+      .project({ _id: 1, partnerId: 1, instanceId: 1, previousReleaseId: 1, activatedAt: 1 })
+      .toArray();
+
+    let activated = 0;
+    let recoveryRequired = 0;
+    for (const release of candidates) {
+      if (!release._id || typeof release.partnerId !== 'string' || !release.partnerId) continue;
+      const releaseId = String(release._id);
+      const instance = await InstanceModel.findOne({
+        _id: release.instanceId,
+        partnerId: release.partnerId,
+        deletedAt: null,
+      }).select({
+        _id: 1,
+        status: 1,
+        deplogramActiveReleaseId: 1,
+        deplogramPendingReleaseId: 1,
+      }).lean() as any;
+
+      if (instance?.status === 'RUNNING' && instance.deplogramActiveReleaseId === releaseId) {
+        const finalized = await collection.updateOne(
+          { _id: release._id, partnerId: release.partnerId, status: 'RUNNING', updatedAt: { $lte: cutoff } },
+          { $set: {
+            status: 'ACTIVE',
+            activatedAt: release.activatedAt ?? new Date(),
+            error: null,
+            recoveryState: 'RECONCILED_ACTIVE',
+            recoveryCheckedAt: new Date(),
+            updatedAt: new Date(),
+          } },
+        );
+        if (finalized.modifiedCount > 0) {
+          activated += 1;
+          if (instance.deplogramPendingReleaseId === releaseId) {
+            await InstanceModel.updateOne(
+              { _id: instance._id, partnerId: release.partnerId, deplogramActiveReleaseId: releaseId, deplogramPendingReleaseId: releaseId },
+              { $set: { deplogramPendingReleaseId: null, updatedAt: new Date() } },
+            );
+          }
+          await this.recordEvent(releaseId, release.partnerId, {
+            step: 'deploy',
+            state: 'succeeded',
+            message: 'Recovery finalized release metadata because the instance production pointer already referenced this release',
+          });
+          if (release.previousReleaseId) {
+            await collection.updateOne(
+              { _id: this.objectId(String(release.previousReleaseId)), partnerId: release.partnerId, status: 'ACTIVE' },
+              { $set: { status: 'SUPERSEDED', supersededAt: new Date(), updatedAt: new Date() } },
+            );
+          }
+        }
+        continue;
+      }
+
+      const reason = !instance
+        ? 'Target instance is missing or no longer belongs to this workspace'
+        : instance.status !== 'RUNNING'
+          ? 'Target instance is not running; runtime and edge state cannot be verified'
+          : 'Production pointer does not reference this release; edge route and candidate process read-back are unavailable, so automatic replay is unsafe';
+      const quarantined = await collection.updateOne(
+        { _id: release._id, partnerId: release.partnerId, status: 'RUNNING', updatedAt: { $lte: cutoff } },
+        { $set: {
+          status: 'RECOVERY_REQUIRED',
+          recoveryState: 'MANUAL_REVIEW',
+          recoveryReason: reason,
+          recoveryCheckedAt: new Date(),
+          error: reason,
+          updatedAt: new Date(),
+        } },
+      );
+      if (quarantined.modifiedCount > 0) {
+        recoveryRequired += 1;
+        await this.recordEvent(releaseId, release.partnerId, {
+          step: 'deploy',
+          state: 'failed',
+          message: `Automatic recovery stopped safely: ${reason}`,
+        });
+      }
+    }
+    return { scanned: candidates.length, activated, recoveryRequired };
+  }
+
   async findForWorker(releaseId: string, partnerId: string) {
     const release = await this.db().collection('deplogramReleases').findOne({
       _id: this.objectId(releaseId),
@@ -570,6 +668,9 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       status: release.status,
       isActive: release.isActive === true,
       error: release.error ?? null,
+      recoveryState: release.recoveryState ?? null,
+      recoveryReason: release.recoveryReason ?? null,
+      recoveryCheckedAt: release.recoveryCheckedAt ?? null,
       events: Array.isArray(release.events) ? [...release.events].sort((a: any, b: any) => a.sequence - b.sequence).map((event: any) => ({
         sequence: Number(event.sequence),
         step: event.step,
