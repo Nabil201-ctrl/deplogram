@@ -36,6 +36,7 @@ jobs:
           --health-retries 20
     env:
       MONGODB_URI: mongodb://127.0.0.1:27017/deplogram_test
+      JWT_SECRET: test-only-secret-for-ci
     defaults:
       run:
         working-directory: backend
