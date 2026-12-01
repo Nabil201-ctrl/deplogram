@@ -1667,7 +1667,7 @@ export class MongoDatabase implements Database {
     return docs.map((d: any) => ({ name: d.name, commit: d.commit }));
   }
 
-  async detect(repositoryId: string, branch: string): Promise<GitDetection> {
+  async detect(repositoryId: string, branch: string, rootDirectory = ''): Promise<GitDetection> {
     const empty: GitDetection = { runtime: null, evidence: null, buildCommand: null, startCommand: null, port: null, envExample: [] };
     const db = this.db;
     if (!db) return empty;
@@ -1683,13 +1683,22 @@ export class MongoDatabase implements Database {
     const { owner, repo: repoName } = this.parseGitHubRepo(repoDoc.fullName);
     const branchName = branch || repoDoc.defaultBranch || 'main';
     const files = (await this.fetchGitHubTree(accessToken, owner, repoName, branchName)) ?? [];
-    const detection = this.detectRuntime(files);
+    const root = rootDirectory.replace(/^\\/+|\\/+$/g, '');
+    if (root.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\\\'))) {
+      throw new BadRequestException('Invalid project root directory.');
+    }
+    const prefix = root ? `${root}/` : '';
+    const scopedFiles = files
+      .filter((file) => !prefix || file.path.startsWith(prefix))
+      .map((file) => ({ ...file, path: prefix ? file.path.slice(prefix.length) : file.path }));
+    const detection = this.detectRuntime(scopedFiles);
 
     // Surface variable *names* from .env.example (never values).
-    const envFile = files.find((f) => f.type === 'blob' && (f.path === '.env.example' || f.path === '.env.sample' || f.path === '.env.template'));
+    const envFile = scopedFiles.find((f) => f.type === 'blob' && (f.path === '.env.example' || f.path === '.env.sample' || f.path === '.env.template'));
     if (envFile) {
       try {
-        const res = await fetch(`https://api.github.com/repos/${owner}/${repoName}/contents/${envFile.path}?ref=${encodeURIComponent(branchName)}`, {
+        const envPath = [root, envFile.path].filter(Boolean).join('/').split('/').map(encodeURIComponent).join('/');
+        const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/contents/${envPath}?ref=${encodeURIComponent(branchName)}`, {
           headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
           signal: AbortSignal.timeout(15000),
         });
