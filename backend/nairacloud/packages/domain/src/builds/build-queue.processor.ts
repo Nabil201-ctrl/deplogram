@@ -357,7 +357,13 @@ export class BuildQueueProcessor extends WorkerHost {
 
       // Commit the production pointer only after the edge accepts the candidate.
       const committed = await InstanceModel.findOneAndUpdate(
-        { _id: instance._id, partnerId, deplogramPendingReleaseId: releaseKey },
+        {
+          _id: instance._id,
+          partnerId,
+          status: InstanceStatus.RUNNING,
+          deletedAt: null,
+          deplogramPendingReleaseId: releaseKey,
+        },
         {
           $set: {
             deplogramActiveReleaseId: releaseKey,
