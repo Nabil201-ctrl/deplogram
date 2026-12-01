@@ -11,7 +11,7 @@ describe('DeploymentService workspace access', () => {
       getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_a' }),
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
     };
-    const service = new DeploymentService(db as never);
+    const service = new DeploymentService(db as never, { sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)), rollback: vi.fn().mockResolvedValue({ releaseId: 'rollback_release', status: 'PENDING' }) } as never);
 
     await expect(service.getDeployment('deployment_1', 'user_a')).resolves.toBe(deployment);
   });
@@ -22,7 +22,7 @@ describe('DeploymentService workspace access', () => {
       getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_b' }),
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
     };
-    const service = new DeploymentService(db as never);
+    const service = new DeploymentService(db as never, { sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)), rollback: vi.fn().mockResolvedValue({ releaseId: 'rollback_release', status: 'PENDING' }) } as never);
 
     await expect(service.getDeployment('deployment_1', 'user_a')).rejects.toBeInstanceOf(NotFoundException);
   });
@@ -33,7 +33,7 @@ describe('DeploymentService workspace access', () => {
       getProject: vi.fn().mockResolvedValue(undefined),
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
     };
-    const service = new DeploymentService(db as never);
+    const service = new DeploymentService(db as never, { sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)), rollback: vi.fn().mockResolvedValue({ releaseId: 'rollback_release', status: 'PENDING' }) } as never);
 
     await expect(service.getDeployment('deployment_1', 'user_a')).rejects.toBeInstanceOf(NotFoundException);
   });
@@ -44,19 +44,20 @@ describe('DeploymentService workspace access', () => {
       projectId: 'project_1',
       state: 'RUNNING',
       live: false,
+      providerReleaseId: 'release_previous',
       commit: { sha: 'abc123', message: 'previous release', author: { name: 'Dev', avatarUrl: null } },
       config: { runtimeVersion: '20', buildCommand: 'npm run build', startCommand: 'npm start', port: 3000 },
     };
     const live = { id: 'deployment_live', live: true };
     const db = {
-      getDeployment: vi.fn().mockResolvedValue(target),
+      getDeployment: vi.fn().mockImplementation(async (id: string) => id === 'rollback_1' ? { id: 'rollback_1', state: 'QUEUED', live: false } : target),
       getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_a' }),
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
       deploymentsOfProject: vi.fn().mockResolvedValue([live, target]),
       createDeployment: vi.fn().mockResolvedValue({ id: 'rollback_1', state: 'QUEUED', live: false }),
       markLive: vi.fn(),
     };
-    const service = new DeploymentService(db as never);
+    const service = new DeploymentService(db as never, { sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)), rollback: vi.fn().mockResolvedValue({ releaseId: 'rollback_release', status: 'PENDING' }) } as never);
 
     const result = await service.rollback('deployment_old', 'user_a');
 
@@ -77,7 +78,7 @@ describe('DeploymentService workspace access', () => {
       getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_a' }),
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
     };
-    const service = new DeploymentService(db as never);
+    const service = new DeploymentService(db as never, { sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)), rollback: vi.fn().mockResolvedValue({ releaseId: 'rollback_release', status: 'PENDING' }) } as never);
 
     await expect(service.rollback('deployment_old', 'user_a')).rejects.toBeInstanceOf(ConflictException);
   });
