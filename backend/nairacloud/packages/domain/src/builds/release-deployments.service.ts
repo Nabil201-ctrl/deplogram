@@ -101,7 +101,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       partnerId,
       deletedAt: null,
       status: 'RUNNING',
-    }).lean();
+    }).lean() as any;
     if (!instance) throw new NotFoundException('A running instance belonging to this partner was not found');
     if (instance.deplogramProjectId && instance.deplogramProjectId !== input.projectId) {
       throw new ConflictException('This NairaCloud instance is already assigned to another Deplogram project. Use a separate instance for each project.');
