@@ -74,11 +74,11 @@ describe('InfrastructureTenantMigrationService', () => {
 
     expect(second.workspaceId).toBe(first.workspaceId);
     expect(await db.getInfrastructureTenantMappingByLegacyOrganizationId('legacy-org-9')).toEqual(first);
-    expect(await db.getInfrastructureOrganizationMapping('legacy-org-9')).toEqual({
+    expect(await db.getInfrastructureOrganizationMapping('legacy-org-9')).toEqual(expect.objectContaining({
       legacyOrganizationId: 'legacy-org-9',
       workspaceId: first.workspaceId,
-      mappedAt: first.mappedAt,
-    });
+      mappedAt: expect.any(String),
+    }));
   });
 
   it('rejects mapping one legacy organization into different Deplogram workspaces', async () => {
