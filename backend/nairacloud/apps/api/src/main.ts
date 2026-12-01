@@ -1,4 +1,5 @@
 import { RequestMethod, ValidationPipe } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -8,6 +9,7 @@ import cookieParser from 'cookie-parser';
 import compression from 'compression';
 import { gunzipSync } from 'zlib';
 import { GlobalExceptionFilter, TransformInterceptor, corsOrigins } from '@nairacloud/common';
+import { IdempotencyInterceptor, REDIS } from '@nairacloud/domain';
 import * as Sentry from '@sentry/node';
 import { AppModule } from './app.module';
 
@@ -67,20 +69,44 @@ async function bootstrap() {
   // (gzip decompress errors, body parser). Otherwise Firefox reports
   // "CORS request did not succeed" with status null on those 400s.
   const allowedOrigins = corsOrigins(config.get('CORS_ORIGINS', ''));
+  // Include the configured browser application URL as a first-class origin.
+  // Historically only APP_URL (the API's own URL) was added automatically,
+  // which meant a valid frontend could receive HTTP 200 without CORS headers
+  // whenever CORS_ORIGINS was missing or stale in the production environment.
+  const configuredFrontendUrl = config.get('FRONTEND_URL', '');
   const apiUrl = config.get('APP_URL', '');
-  if (apiUrl && !allowedOrigins.includes(apiUrl)) {
-    allowedOrigins.push(apiUrl);
+  for (const url of [configuredFrontendUrl, apiUrl]) {
+    if (url && !allowedOrigins.includes(url)) allowedOrigins.push(url);
   }
+
+  const isAllowedOrigin = (origin: string) => {
+    if (allowedOrigins.includes(origin)) return true;
+
+    // NairaCloud's customer, admin, and dashboard frontends are hosted on
+    // HTTPS subdomains of nairacloud.xyz. Allow only that owned domain family;
+    // never reflect arbitrary origins when credentialed cookies are enabled.
+    try {
+      const parsed = new URL(origin);
+      const hostname = parsed.hostname.toLowerCase();
+      return (
+        parsed.protocol === 'https:' &&
+        (hostname === 'nairacloud.xyz' || hostname.endsWith('.nairacloud.xyz')) &&
+        parsed.port === ''
+      );
+    } catch {
+      return false;
+    }
+  };
 
   const applyCors = (req: any, res: any) => {
     const origin = req.headers.origin;
-    if (origin && allowedOrigins.includes(origin)) {
+    if (origin && isAllowedOrigin(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Origin,X-Requested-With,Content-Type,Accept,Authorization,X-CSRF-Token,X-NairaCloud-Customer-Id,X-NairaCloud-Customer-Email',
+        'Origin,X-Requested-With,Content-Type,Accept,Authorization,X-CSRF-Token,X-NairaCloud-Customer-Id,X-NairaCloud-Customer-Email,Content-Encoding',
       );
       res.setHeader('Access-Control-Max-Age', '86400');
       res.setHeader('Vary', 'Origin');
@@ -158,7 +184,10 @@ async function bootstrap() {
     }),
   );
   app.useGlobalFilters(new GlobalExceptionFilter());
-  app.useGlobalInterceptors(new TransformInterceptor());
+  app.useGlobalInterceptors(
+    new TransformInterceptor(),
+    new IdempotencyInterceptor(app.get(Reflector), app.get(REDIS)),
+  );
 
   const swagger = new DocumentBuilder()
     .setTitle('NairaCloud API')
@@ -169,7 +198,7 @@ async function bootstrap() {
         '**Browser auth:** `POST /v1/auth/login` sets `nc_access` + `nc_refresh` (httpOnly) and `nc_csrf`.',
         'Send `X-CSRF-Token` on mutating requests. Call `POST /v1/auth/refresh` when the access cookie expires.',
         '',
-        '**Programmatic auth:** `Authorization: Bearer nc_live_...` (no CSRF).',
+        '**Programmatic auth:** `Authorization: Bearer nc_live_...` (no CSRF).\n        **Partner control-plane auth:** `Authorization: Bearer nc_partner_...` for scoped infrastructure and deployment APIs.',
         '',
         '**CS agent (n8n):** `Authorization: Bearer nc_agent_...` plus `X-NairaCloud-Customer-Id` or `X-NairaCloud-Customer-Email` to scope ownership. See docs/CS_AGENT.md.',
         '',
@@ -186,7 +215,7 @@ async function bootstrap() {
       'access-cookie',
     )
     .addBearerAuth(
-      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT | nc_live_ | nc_agent_' },
+      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT | nc_live_ | nc_agent_ | nc_partner_' },
       'bearer',
     )
     .addTag('Auth')
