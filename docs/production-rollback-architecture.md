@@ -28,7 +28,7 @@ Restore a previously successful release without rebuilding it, while keeping the
 
 ### NairaCloud
 
-- `POST /v1/partner/releases` accepts a base64 gzip-tar source archive (25 MiB compressed limit), verifies its SHA-256, stores it in MongoDB GridFS, and enqueues a BullMQ release job.
+- `POST /v1/partner/releases` accepts a base64 gzip-tar source archive (25 MiB compressed limit), verifies its SHA-256, stores it in MongoDB GridFS, and enqueues a BullMQ release job with a deterministic job ID. Retried API submissions re-enqueue pending records if Redis was unavailable after the database write.
 - The worker checks that the instance belongs to the authenticated partner and is running.
 - It decrypts the stored environment snapshot, stages the source in a release-specific directory, runs the configured build command, then freezes the resulting filesystem as a second SHA-256-verified GridFS artifact (512 MiB limit).
 - Retries and rollback restore the frozen built artifact; they do not rerun the build command once that artifact has been persisted.
@@ -51,7 +51,7 @@ The release API is for existing running NairaCloud instances. New-instance provi
 ## Remaining production hardening
 
 - Add an operator-controlled artifact retention policy and garbage collection that protects active releases and releases referenced by rollback history.
-- Add a durable outbox or reconciliation process for the narrow MongoDB-write/BullMQ-enqueue failure window. Idempotent submission re-enqueues pending records, but a formal outbox is still preferable.
+- Replace the current retry-safe database-plus-queue dispatch with a formal transactional outbox/reconciler if release throughput or recovery requirements outgrow the existing idempotent queue repair.
 - Add configurable readiness policies (multiple paths, expected status/body, startup grace period, and optional TCP checks).
 - Add release cleanup for inactive candidate directories, old environment files, and orphaned GridFS artifacts.
 - Add an operator recovery workflow for `RECOVERY_REQUIRED` releases that verifies the actual edge route before clearing the recovery state.
