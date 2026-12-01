@@ -114,7 +114,7 @@ export class DatabaseService implements OnModuleInit {
 
   // ── deployments ───────────────────────────────────────────────────
 
-  async createDeployment(projectId: string, input: import('../types.js').CreateDeploymentInput): Promise<import('../types.js').Deployment> {
+  async createDeployment(projectId: string, input: Parameters<Database['createDeployment']>[1]): Promise<import('../types.js').Deployment> {
     return this.db.createDeployment(projectId, input);
   }
   getDeployment(deploymentId: string): Promise<import('../types.js').Deployment | undefined> {
@@ -291,7 +291,7 @@ export class DatabaseService implements OnModuleInit {
 
   // ── deployments ─────────────────────────────────────────────────
 
-  async createDeployment(projectId: string, input: import('../types.js').CreateDeploymentInput): Promise<import('../types.js').Deployment> {
+  async createDeployment(projectId: string, input: Parameters<Database['createDeployment']>[1]): Promise<import('../types.js').Deployment> {
     return this.db.createDeployment(projectId, input);
   }
   getDeployment(deploymentId: string): Promise<import('../types.js').Deployment | undefined> {
