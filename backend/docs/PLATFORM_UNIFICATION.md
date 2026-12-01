@@ -149,3 +149,15 @@ The deployment service now requires the real NairaCloud release service and no l
 The release worker now appends ordered deployment-stage events atomically to each release record. Deplogram's deployment log API merges those persisted events with local build-log records, derives step state and timestamps, and the deployment pipeline renders worker-confirmed build, health-check, and traffic-activation progress. Event history is bounded to the latest 250 entries per release. These are lifecycle/progress logs, not raw build stdout/stderr: arbitrary command output is intentionally withheld because it can contain customer secrets. A separate, secret-safe console-log design is still required before exposing raw process output.
 
 The remaining work is native dispatcher wiring from Deplogram into the shared worker process, the shared persistence boundary, charge reconciliation in Deplogram's billing ledger, static/container runtime adapters, and end-to-end deployment/rollback validation. The API and worker are still separate processes; this must not be represented as a completed single-backend merge merely because both codebases live in one Git repository.
+
+
+### Stuck release reconciliation
+
+A repeatable worker job checks releases that have remained `RUNNING` without an update for five minutes. The sweep is bounded to 100 records per run and uses conditional status updates so it cannot overwrite a worker that has resumed.
+
+- If the instance is still running and its persisted `deplogramActiveReleaseId` already equals the release ID, the pointer proves that the edge accepted the candidate before the worker stopped. Reconciliation finalizes the release as `ACTIVE`, clears a matching pending pointer, and marks the previous active release `SUPERSEDED`.
+- If the instance is missing, stopped, or points to a different release, reconciliation marks the release `RECOVERY_REQUIRED` with a diagnostic reason and an ordered deployment event. It does not enqueue the release again, kill candidate processes, change routes, or switch production traffic.
+- The provider adapter currently exposes route writes but no route read-back, and the worker has no durable guest-process inspection result. Therefore a non-matching active pointer is insufficient evidence to safely infer edge or process state. Automatic replay/rollback is intentionally withheld until those read APIs exist.
+- Recovery state, reason, and check timestamp are included in the release response so the dashboard/API can surface operator attention.
+
+This is a fail-closed reconciliation step, not an automatic repair of unknown edge state. It prevents stale jobs from being blindly replayed while preserving production traffic.
