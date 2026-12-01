@@ -121,7 +121,7 @@ export class NairaCloudControlPlaneClient {
           ...(body ? { 'content-type': 'application/json' } : {}),
         },
         ...(body ? { body } : {}),
-        signal: AbortSignal.timeout(this.config.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs ?? this.config.timeoutMs),
         redirect: 'error',
       });
     } catch {
