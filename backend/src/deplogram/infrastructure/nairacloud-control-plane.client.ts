@@ -256,6 +256,28 @@ export class NairaCloudControlPlaneClient {
     return this.internalRequest('GET', path);
   }
 
+  async reconcileWorkspaceUsage(workspaceId: string): Promise<{
+    period: { start: string; asOf: string };
+    totals: { instances: number; running: number; samples: number; estimatedMonthlyNgn: number };
+    items: Array<{
+      instanceId: string;
+      status: string;
+      plan: string;
+      unitPriceNgn: number;
+      usage: {
+        averageCpuPct: number;
+        peakRamMb: number;
+        peakDiskGb: number;
+        latestNetworkMb: number;
+        samples: number;
+      };
+    }>;
+  }> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/usage`;
+    return this.internalRequest('GET', path);
+  }
+
   async status(): Promise<NairaCloudControlPlaneStatus> {
     const checkedAt = new Date().toISOString();
     if (!this.isInternalConfigured()) {
