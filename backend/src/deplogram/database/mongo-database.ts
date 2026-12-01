@@ -1756,7 +1756,7 @@ export class MongoDatabase implements Database {
     if (!accessToken) throw new NotFoundException('GitHub access token not found.');
 
     const safePath = path.replace(/^\/+|\/+$/g, '');
-    if (root.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\'))) {
+    if (safePath.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\'))) {
       throw new BadRequestException('Invalid repository directory path.');
     }
     const encodedPath = safePath.split('/').filter(Boolean).map(encodeURIComponent).join('/');
