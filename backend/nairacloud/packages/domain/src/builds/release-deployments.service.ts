@@ -145,15 +145,16 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       if (['ACTIVE', 'SUPERSEDED', 'RECOVERY_REQUIRED'].includes(existing.status)) {
         return this.publicRelease(existing);
       }
+      if (!['PENDING', 'RUNNING', 'FAILED'].includes(existing.status)) {
+        return this.publicRelease(existing);
+      }
       if (existing.status === 'FAILED') {
         await releases.updateOne(
           { _id: existing._id, partnerId, status: 'FAILED' },
           { $set: { status: 'PENDING', error: null, updatedAt: new Date() } },
         );
       }
-      if (['PENDING', 'RUNNING', 'FAILED'].includes(existing.status)) {
-        await this.enqueueRelease(String(existing._id), partnerId);
-      }
+      await this.enqueueRelease(String(existing._id), partnerId);
       return this.publicRelease({
         ...existing,
         status: existing.status === 'RUNNING' ? 'RUNNING' : 'PENDING',
@@ -219,15 +220,16 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       if (['ACTIVE', 'SUPERSEDED', 'RECOVERY_REQUIRED'].includes(existing.status)) {
         return this.publicRelease(existing);
       }
+      if (!['PENDING', 'RUNNING', 'FAILED'].includes(existing.status)) {
+        return this.publicRelease(existing);
+      }
       if (existing.status === 'FAILED') {
         await this.db().collection('deplogramReleases').updateOne(
           { _id: existing._id, partnerId, status: 'FAILED' },
           { $set: { status: 'PENDING', error: null, updatedAt: new Date() } },
         );
       }
-      if (['PENDING', 'RUNNING', 'FAILED'].includes(existing.status)) {
-        await this.enqueueRelease(String(existing._id), partnerId);
-      }
+      await this.enqueueRelease(String(existing._id), partnerId);
       return this.publicRelease({
         ...existing,
         status: existing.status === 'RUNNING' ? 'RUNNING' : 'PENDING',
