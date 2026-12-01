@@ -60,6 +60,17 @@ export interface OrganizationMember {
   createdAt: Date;
 }
 
+export interface Workspace {
+  id: string;
+  organizationId: string;
+  name: string;
+  slug: string;
+  createdBy: string;
+  isDefault: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface SshKey {
   id: string;
   userId: string;
@@ -159,6 +170,7 @@ export interface Instance {
   id: string;
   userId: string;
   organizationId: string;
+  workspaceId?: string | null;
   nodeId?: string | null;
   planId: string;
   hostname: string;
@@ -168,6 +180,9 @@ export interface Instance {
   customDomains?: string[];
   webOriginPort?: number;
   routes?: Array<{ label: string; originPort: number; customDomains?: string[] }>;
+  deplogramActiveReleaseId?: string | null;
+  deplogramActiveReleasePort?: number | null;
+  deplogramPendingReleaseId?: string | null;
   sshKeyId?: string | null;
   authMethod?: 'ssh-key' | 'password';
   rootPasswordEnc?: string | null;
@@ -235,6 +250,8 @@ export interface AgentJob {
 
 export interface Subscription {
   id: string;
+  organizationId?: string | null;
+  workspaceId?: string | null;
   userId: string;
   instanceId: string;
   planId: string;
@@ -250,6 +267,8 @@ export interface Subscription {
 
 export interface Payment {
   id: string;
+  organizationId?: string | null;
+  workspaceId?: string | null;
   userId: string;
   subscriptionId?: string | null;
   instanceId?: string | null;
@@ -266,6 +285,9 @@ export interface Payment {
 
 export interface Invoice {
   id: string;
+  organizationId?: string | null;
+  workspaceId?: string | null;
+  instanceId?: string | null;
   userId: string;
   subscriptionId?: string | null;
   paymentId?: string | null;
