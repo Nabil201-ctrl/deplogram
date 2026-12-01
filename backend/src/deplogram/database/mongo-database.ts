@@ -1223,6 +1223,24 @@ export class MongoDatabase implements Database {
     if (project) project.liveDeploymentId = deploymentId;
   }
 
+  async unmarkLive(projectId: string, deploymentId: string): Promise<void> {
+    if (this.useMongo()) {
+      await this.collection('deployments').updateOne(
+        { id: deploymentId, projectId },
+        { $set: { live: false } },
+      );
+      await this.collection('projects').updateOne(
+        { id: projectId, liveDeploymentId: deploymentId },
+        { $set: { liveDeploymentId: null } },
+      );
+      return;
+    }
+    const deployment = this.deployments.get(deploymentId);
+    if (deployment && deployment.projectId === projectId) deployment.live = false;
+    const project = this.projects.get(projectId);
+    if (project && project.liveDeploymentId === deploymentId) project.liveDeploymentId = null;
+  }
+
   async rollbackTo(projectId: string, deploymentId: string): Promise<Deployment | undefined> {
     return this.markLive(projectId, deploymentId).then(() => this.getDeployment(deploymentId));
   }
