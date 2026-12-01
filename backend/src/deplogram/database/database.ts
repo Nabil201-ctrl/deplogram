@@ -339,6 +339,7 @@ export abstract class Database {
       config?: DeploymentConfigSnapshot;
       /** Release that was live when the rollback was requested. */
       previousLiveId?: string | null;
+      providerReleaseId?: string | null;
     },
     id?: string,
   ): Promise<Deployment>;
@@ -352,6 +353,7 @@ export abstract class Database {
     deploymentId: string,
   ): Promise<Deployment | undefined>;
   abstract finishDeployment(deploymentId: string, state: DeploymentState): Promise<void>;
+  abstract setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void>;
 
   // ── logs ─────────────────────────────────────────────────────────────────────
 
