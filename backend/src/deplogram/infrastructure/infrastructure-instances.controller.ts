@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req,
+  BadGatewayException, Body, Controller, Delete, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { randomBytes } from 'node:crypto';
@@ -91,22 +91,7 @@ export class InfrastructureInstancesController {
     const page = resources.slice(start, start + (Number(query.limit) || 20));
     const items = await Promise.all(page.map(async (resource) => {
       if (!resource.legacyResourceId) return null;
-      try {
-        return await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
-      } catch {
-        return {
-          id: resource.legacyResourceId,
-          hostname: resource.name,
-          status: resource.status,
-          ip: resource.legacyResourceId,
-          region: resource.region,
-          plan: {
-            cpu: resource.cpu,
-            ramMb: resource.memoryMb,
-            storageGb: resource.diskGb,
-          },
-        } as UpstreamInstance;
-      }
+      return this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
     }));
     return {
       items: items.filter((item): item is UpstreamInstance => item !== null),
@@ -142,8 +127,8 @@ export class InfrastructureInstancesController {
         rootPassword: body.rootPassword ?? generatedPassword,
       }, workspace.id);
     } catch (err: any) {
-      console.error('Create instance proxy error:', err);
-      throw new NotFoundException('Infrastructure provider unavailable');
+      console.error('Create managed instance failed:', err);
+      throw new BadGatewayException('The infrastructure service could not provision this instance.');
     }
     const instance = response?.instance;
     const upstreamId = instance?.id ?? instance?._id;
