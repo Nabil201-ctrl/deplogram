@@ -201,7 +201,7 @@ export class PlatformInternalController {
     @Body() input: SubmitReleaseInput,
   ) {
     const context = await this.context(workspaceId, organizationId);
-    return this.releases.submit(context.partnerId, input);
+    return this.releases.submit(context.partnerId, input, context.userId);
   }
 
   @Get('workspaces/:workspaceId/organizations/:organizationId/releases/:id')
@@ -211,7 +211,7 @@ export class PlatformInternalController {
     @Param('id') id: string,
   ) {
     const context = await this.context(workspaceId, organizationId);
-    return this.releases.get(id, context.partnerId);
+    return this.releases.get(id, context.partnerId, context.userId);
   }
 
   @Post('workspaces/:workspaceId/organizations/:organizationId/releases/:id/rollback')
@@ -222,7 +222,7 @@ export class PlatformInternalController {
     @Body() body: { deploymentId: string },
   ) {
     const context = await this.context(workspaceId, organizationId);
-    return this.releases.rollback(context.partnerId, id, body.deploymentId);
+    return this.releases.rollback(context.partnerId, id, body.deploymentId, context.userId);
   }
 
   @Post('workspaces/:workspaceId/organization')
