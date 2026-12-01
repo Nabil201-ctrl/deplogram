@@ -16,6 +16,7 @@ export class RepeatableJobsBootstrap implements OnModuleInit {
     @InjectQueue(QUEUES.BILLING) private readonly billing: Queue,
     @InjectQueue(QUEUES.BACKUPS) private readonly backups: Queue,
     @InjectQueue(QUEUES.NAMESPACE_CLEANUP) private readonly namespaceCleanup: Queue,
+    @InjectQueue(QUEUES.BUILDS) private readonly builds: Queue,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -88,6 +89,11 @@ export class RepeatableJobsBootstrap implements OnModuleInit {
       JOBS.NAMESPACE_CLEANUP,
       {},
       { repeat: { pattern: '0 3 * * *' }, jobId: 'namespace-cleanup-daily' },
+    );
+    await this.builds.add(
+      JOBS.RECOVER_PENDING_RELEASES,
+      {},
+      { repeat: { every: 30_000 }, jobId: 'deplogram-release-recovery' },
     );
     this.logger.log('Repeatable jobs registered');
   }
