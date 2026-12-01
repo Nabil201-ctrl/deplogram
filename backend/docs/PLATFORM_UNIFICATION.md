@@ -153,7 +153,7 @@ The remaining work is native dispatcher wiring from Deplogram into the shared wo
 
 ### Stuck release reconciliation
 
-A repeatable worker job checks releases that have remained `RUNNING` without an update for five minutes. The sweep is bounded to 100 records per run and uses conditional status updates so it cannot overwrite a worker that has resumed.
+A repeatable worker job checks releases that have remained `RUNNING` without an update for ten minutes. Each persisted lifecycle event refreshes the release heartbeat timestamp, and a dedicated `{ status, updatedAt, _id }` index supports the sweep. The sweep is bounded to 100 records per run and uses conditional status updates so it cannot overwrite a worker that has resumed.
 
 - If the instance is still running and its persisted `deplogramActiveReleaseId` already equals the release ID, the pointer proves that the edge accepted the candidate before the worker stopped. Reconciliation finalizes the release as `ACTIVE`, clears a matching pending pointer, and marks the previous active release `SUPERSEDED`.
 - If the instance is missing, stopped, or points to a different release, reconciliation marks the release `RECOVERY_REQUIRED` with a diagnostic reason and an ordered deployment event. It does not enqueue the release again, kill candidate processes, change routes, or switch production traffic.
