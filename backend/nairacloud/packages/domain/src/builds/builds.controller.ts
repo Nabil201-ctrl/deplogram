@@ -2,12 +2,13 @@ import { Body, Controller, Delete, Get, Param, Post, Query, Res } from '@nestjs/
 import { Response } from 'express';
 import {
   ApiCookieAuth,
+  ApiBearerAuth,
   ApiOperation,
   ApiProperty,
   ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
-import { IsString, IsOptional, IsIn } from 'class-validator';
+import { IsString, IsOptional, IsInt, IsObject, IsBoolean, Matches, MaxLength, Min } from 'class-validator';
 import {
   AppError,
   Audit,
@@ -17,6 +18,7 @@ import {
 } from '@nairacloud/common';
 import { BuildsService } from './builds.service';
 import { LogsService } from '../logs/logs.service';
+import { ReleaseDeploymentsService } from './release-deployments.service';
 import { PartnerProgramModel } from '@nairacloud/mongoose';
 
 class TriggerBuildDto {
@@ -55,14 +57,116 @@ class TriggerBuildDto {
   command?: string;
 }
 
+class RollbackReleaseDto {
+  @ApiProperty({ example: 'dep_rollback_abc123' })
+  @IsString()
+  @MaxLength(128)
+  deploymentId!: string;
+}
+
+class SubmitReleaseDto {
+  @ApiProperty({ example: 'dep_abc123' })
+  @IsString()
+  @MaxLength(128)
+  deploymentId!: string;
+
+  @ApiProperty({ example: 'instance_abc123' })
+  @IsString()
+  @MaxLength(128)
+  instanceId!: string;
+
+  @ApiProperty({ description: 'Base64-encoded .tar.gz artifact; maximum decoded size 25 MiB' })
+  @IsString()
+  @MaxLength(35_000_000)
+  artifactBase64!: string;
+
+  @ApiPropertyOptional({ example: 'npm ci && npm run build', description: 'Runs in the isolated customer instance before the built artifact is frozen' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  buildCommand?: string;
+
+  @ApiPropertyOptional({ example: 'apps/web' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  rootDirectory?: string;
+
+  @ApiPropertyOptional({ description: 'Set true for GitHub tarball archives containing one wrapper directory' })
+  @IsOptional()
+  @IsBoolean()
+  stripTopLevel?: boolean;
+
+  @ApiProperty({ example: '64-character SHA-256 digest' })
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/i)
+  sha256!: string;
+
+  @ApiPropertyOptional({ description: 'Application environment variables; encrypted at rest and never returned by the release status API' })
+  @IsOptional()
+  @IsObject()
+  env?: Record<string, string>;
+
+  @ApiProperty({ example: 'npm start' })
+  @IsString()
+  @MaxLength(1000)
+  startCommand!: string;
+
+  @ApiProperty({ example: 3000 })
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  port!: number;
+
+  @ApiPropertyOptional({ example: '/health' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  healthPath?: string;
+}
+
 @ApiTags('Partners')
 @ApiCookieAuth('access-cookie')
+@ApiBearerAuth('bearer')
 @Controller('partner')
 export class BuildsController {
   constructor(
     private readonly builds: BuildsService,
     private readonly logs: LogsService,
+    private readonly releases: ReleaseDeploymentsService,
   ) {}
+
+
+  @Post('releases')
+  @Audit({ action: 'partner.release.submit', resource: 'DeplogramRelease' })
+  @ApiOperation({
+    summary: 'Upload an immutable deployment artifact and activate it on a partner-owned NairaCloud instance',
+    description: 'Accepts a gzip tar artifact (25 MiB maximum). The worker verifies its SHA-256, stages it on a separate port, checks health, then atomically switches the instance edge route. The previous release remains available for rollback.',
+  })
+  async submitRelease(@CurrentUser() user: AuthenticatedUser, @Body() dto: SubmitReleaseDto) {
+    return this.releases.submit(user.id, dto);
+  }
+
+  @Post('releases/:id/rollback')
+  @Audit({ action: 'partner.release.rollback', resource: 'DeplogramRelease' })
+  @ApiOperation({
+    summary: 'Create a rollback deployment from a previously activated immutable artifact',
+    description: 'Reuses the stored artifact bytes; no source checkout or rebuild is performed.',
+  })
+  async rollbackRelease(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() body: RollbackReleaseDto,
+  ) {
+    return this.releases.rollback(user.id, id, body.deploymentId);
+  }
+
+  @Get('releases/:id')
+  @Audit({ action: 'partner.release.read', resource: 'DeplogramRelease' })
+  @ApiOperation({ summary: 'Get deployment release status' })
+  async getRelease(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.releases.get(id, user.id);
+  }
 
   @Post('builds')
   @ApiOperation({
