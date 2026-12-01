@@ -1,20 +1,21 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import type {
   DeploymentProvidersResponse,
   DeploymentProviderStatus,
 } from './deployment-targets.types.js';
 
-const HEALTH_TIMEOUT_MS = 3_000;
-
 /**
- * Provider discovery is deliberately read-only. A healthy NairaCloud API does
- * not mean Deplogram is authorized to provision billable resources; that
- * requires a separately designed service identity and customer-ownership map.
+ * Reports capabilities backed by the authenticated partner API, not merely
+ * by a public health endpoint. NairaCloud can deploy to existing running
+ * partner-owned instances; provisioning remains a separate capability.
  */
 @Injectable()
 export class DeploymentTargetsService {
   private readonly logger = new Logger(DeploymentTargetsService.name);
+
+  constructor(private readonly nairaCloud: NairaCloudControlPlaneClient) {}
 
   async providers(): Promise<DeploymentProvidersResponse> {
     const checkedAt = new Date().toISOString();
@@ -22,7 +23,6 @@ export class DeploymentTargetsService {
       Promise.resolve(this.sshStatus()),
       this.nairaCloudStatus(),
     ]);
-
     return { providers: [ssh, nairacloud], checkedAt };
   }
 
@@ -39,101 +39,37 @@ export class DeploymentTargetsService {
   }
 
   private async nairaCloudStatus(): Promise<DeploymentProviderStatus> {
-    const configuredUrl = process.env.NAIRACLOUD_API_URL?.trim();
-    if (!configuredUrl) {
+    const status = await this.nairaCloud.status();
+    if (!status.configured) {
       return {
         provider: 'nairacloud',
         label: 'Managed NairaCloud compute',
         state: 'unconfigured',
-        enabled: false,
-        capabilities: { deploy: false, provision: false },
-        message: 'Set NAIRACLOUD_API_URL to enable the read-only control-plane health check.',
-      };
-    }
-
-    const healthUrl = this.healthUrl(configuredUrl);
-    if (!healthUrl) {
-      return {
-        provider: 'nairacloud',
-        label: 'Managed NairaCloud compute',
-        state: 'unconfigured',
-        enabled: false,
-        capabilities: { deploy: false, provision: false },
-        message: 'NAIRACLOUD_API_URL must be an HTTPS origin (HTTP localhost is allowed outside production).',
-      };
-    }
-
-    try {
-      const response = await fetch(healthUrl, {
-        method: 'GET',
-        headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
-        cache: 'no-store',
-        redirect: 'error',
-      });
-
-      if (!response.ok) {
-        this.logger.warn(`NairaCloud health check returned HTTP ${response.status}`);
-        return {
-          provider: 'nairacloud',
-          label: 'Managed NairaCloud compute',
-          state: 'unreachable',
-          enabled: false,
-          capabilities: { deploy: false, provision: false },
-          message: 'The NairaCloud control plane did not report a healthy response.',
-        };
-      }
-
-      return {
-        provider: 'nairacloud',
-        label: 'Managed NairaCloud compute',
-        state: 'ready',
         enabled: false,
         capabilities: { deploy: false, provision: false },
         message:
-          'NairaCloud health endpoint is reachable. Provisioning and deployment remain disabled until service authentication and ownership mapping are implemented.',
+          'Configure NAIRACLOUD_API_URL and NAIRACLOUD_PARTNER_TOKEN to deploy to existing NairaCloud instances.',
       };
-    } catch (error) {
-      this.logger.warn(
-        `NairaCloud health check failed: ${error instanceof Error ? error.name : 'unknown error'}`,
-      );
+    }
+    if (!status.reachable) {
+      this.logger.warn('NairaCloud partner API is not reachable or rejected the configured credential.');
       return {
         provider: 'nairacloud',
         label: 'Managed NairaCloud compute',
         state: 'unreachable',
         enabled: false,
         capabilities: { deploy: false, provision: false },
-        message: 'Could not reach the NairaCloud control plane within the health-check timeout.',
+        message: status.message,
       };
     }
-  }
-
-  /**
-   * Only environment-controlled origins are accepted. The caller cannot supply
-   * a URL, preventing this endpoint from becoming an SSRF proxy.
-   */
-  private healthUrl(value: string): string | null {
-    try {
-      const url = new URL(value);
-      const localHttp =
-        process.env.NODE_ENV !== 'production' &&
-        url.protocol === 'http:' &&
-        ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-
-      if (
-        (!localHttp && url.protocol !== 'https:') ||
-        url.username ||
-        url.password ||
-        url.search ||
-        url.hash ||
-        (url.pathname !== '/' && url.pathname !== '')
-      ) {
-        return null;
-      }
-
-      return new URL('/health', url.origin).toString();
-    } catch {
-      return null;
-    }
+    return {
+      provider: 'nairacloud',
+      label: 'Managed NairaCloud compute',
+      state: 'ready',
+      enabled: true,
+      capabilities: { deploy: true, provision: false },
+      message:
+        'Partner API authenticated. Deplogram can deploy to existing running NairaCloud instances; new instance provisioning is not enabled here.',
+    };
   }
 }
