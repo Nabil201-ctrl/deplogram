@@ -6,6 +6,7 @@ import {
   Deployment,
   DeploymentState,
   DeploymentLogs,
+  BuildStep,
 } from '../types.js';
 
 const IN_PROGRESS_STATES: readonly DeploymentState[] = [
@@ -94,10 +95,57 @@ export class DeploymentService {
 
   async getLogs(id: string, after: number, userId: string): Promise<DeploymentLogs> {
     const deployment = await this.getDeployment(id, userId);
-    const { lines } = await this.db.getBuildLog(id, after);
+    const stored = await this.db.getBuildLog(id, after);
+    let events: Awaited<ReturnType<NairaCloudDeploymentService['deploymentEvents']>> = [];
+    try {
+      events = await this.nairaCloudDeployments.deploymentEvents(deployment, userId);
+    } catch {
+      // A temporary provider outage must not hide locally persisted log lines.
+    }
+
+    const stepLabels: Record<string, string> = {
+      clone: 'Fetch source',
+      install: 'Install dependencies',
+      build: 'Build application',
+      deploy: 'Deploy candidate',
+      runtime: 'Start and verify runtime',
+    };
+    const stepState: Record<string, BuildStep> = {};
+    for (const id of Object.keys(stepLabels)) {
+      stepState[id] = {
+        id: id as BuildStep['id'],
+        label: stepLabels[id],
+        state: 'pending',
+        startedAt: null,
+        endedAt: null,
+      };
+    }
+    const providerLines = events
+      .slice()
+      .sort((a, b) => a.sequence - b.sequence)
+      .map((event) => {
+        const step = stepState[event.step];
+        if (step) {
+          if (event.state === 'running' && !step.startedAt) step.startedAt = event.at;
+          if (event.state === 'succeeded' || event.state === 'failed' || event.state === 'skipped') {
+            step.state = event.state;
+            step.endedAt = event.at;
+          } else if (event.state === 'running') {
+            step.state = 'running';
+          }
+        }
+        return {
+          n: stored.end + event.sequence,
+          at: event.at,
+          step: event.step,
+          stream: event.state === 'failed' ? 'stderr' as const : 'stdout' as const,
+          text: event.message,
+        };
+      })
+      .filter((line) => line.n > after);
     return {
-      lines,
-      steps: [],
+      lines: [...stored.lines, ...providerLines].sort((a, b) => a.n - b.n),
+      steps: Object.values(stepState),
       done: !IN_PROGRESS_STATES.includes(deployment.state),
     };
   }
