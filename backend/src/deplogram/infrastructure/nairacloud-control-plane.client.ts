@@ -63,7 +63,7 @@ export class NairaCloudControlPlaneClient {
       response = await this.fetcher(target, {
         method: 'GET',
         headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(timeoutMs ?? this.config.timeoutMs),
+        signal: AbortSignal.timeout(this.config.timeoutMs),
         redirect: 'error',
       });
     } catch {
