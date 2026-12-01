@@ -140,7 +140,7 @@ export class ProjectsService {
     });
     try {
       await this.nairaCloudDeployments.deploy(userId, project, deployment);
-    } catch (error) {
+    } catch {
       // Keep the project and deployment visible so the user can correct the
       // configuration and redeploy; never mark a failed provider submission live.
       await this.db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
