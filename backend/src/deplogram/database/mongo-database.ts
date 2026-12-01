@@ -902,7 +902,7 @@ export class MongoDatabase implements Database {
         buildCommand: string | null;
         startCommand: string | null;
         port: number | null;
-        rootDirectory: string | null;
+        rootDirectory?: string | null;
       };
       env: { key: string; value: string }[];
       target?: import('../types.js').ProjectDeploymentTarget | null;
@@ -931,7 +931,7 @@ export class MongoDatabase implements Database {
         buildCommand: input.config.buildCommand,
         startCommand: input.config.startCommand,
         port: input.config.port,
-        rootDirectory: input.config.rootDirectory,
+        rootDirectory: input.config.rootDirectory ?? null,
       },
       env: input.env.map((e: { key: string; value: string }) => ({ key: e.key, value: e.value, updatedAt: now })),
       target: input.target ?? null,
