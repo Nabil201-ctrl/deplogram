@@ -18,6 +18,7 @@ const SHA256_RE = /^[a-f0-9]{64}$/i;
 export interface SubmitReleaseInput {
   deploymentId: string;
   instanceId: string;
+  projectId: string;
   artifactBase64: string;
   sha256: string;
   buildCommand?: string;
@@ -66,6 +67,30 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return new GridFSBucket(this.db(), { bucketName: this.bucketName });
   }
 
+
+  /** Enqueue idempotently so an HTTP retry can recover a PENDING release if
+   * Redis was unavailable after its MongoDB record was created. */
+  private async enqueueRelease(releaseId: string, partnerId: string): Promise<void> {
+    const jobId = `deplogram-release-${releaseId}`;
+    const existingJob = await this.builds.getJob(jobId);
+    if (existingJob) {
+      const state = await existingJob.getState();
+      if (['waiting', 'active', 'delayed', 'waiting-children', 'prioritized'].includes(state)) return;
+      await existingJob.remove();
+    }
+    await this.builds.add(
+      JOBS.DEPLOY_RELEASE,
+      { releaseId, partnerId },
+      {
+        jobId,
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 5000 },
+        removeOnComplete: true,
+        removeOnFail: false,
+      },
+    );
+  }
+
   async submit(partnerId: string, input: SubmitReleaseInput) {
     this.validate(input);
     const partner = await PartnerProgramModel.findOne({ _id: partnerId, isActive: true }).lean();
@@ -78,6 +103,26 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       status: 'RUNNING',
     }).lean();
     if (!instance) throw new NotFoundException('A running instance belonging to this partner was not found');
+    if (instance.deplogramProjectId && instance.deplogramProjectId !== input.projectId) {
+      throw new ConflictException('This NairaCloud instance is already assigned to another Deplogram project. Use a separate instance for each project.');
+    }
+    const assignedInstance = await InstanceModel.findOneAndUpdate(
+      {
+        _id: input.instanceId,
+        partnerId,
+        deletedAt: null,
+        status: 'RUNNING',
+        $or: [
+          { deplogramProjectId: null },
+          { deplogramProjectId: input.projectId },
+        ],
+      },
+      { $set: { deplogramProjectId: input.projectId, updatedAt: new Date() } },
+      { new: true },
+    ).lean();
+    if (!assignedInstance) {
+      throw new ConflictException('This instance was assigned to another Deplogram project concurrently.');
+    }
 
     const buffer = Buffer.from(input.artifactBase64, 'base64');
     if (!buffer.length || buffer.length > MAX_ARTIFACT_BYTES) {
@@ -91,22 +136,25 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const releases = this.db().collection('deplogramReleases');
     const existing = await releases.findOne({ partnerId, deploymentId: input.deploymentId });
     if (existing) {
+      if (existing.instanceId !== input.instanceId || existing.projectId !== input.projectId) {
+        throw new ConflictException('A deployment ID cannot be moved to a different project or instance');
+      }
       if (existing.sourceArtifactSha256 !== actualSha) {
         throw new ConflictException('A deployment ID is immutable and already has a different artifact');
       }
-      if (['PENDING', 'RUNNING', 'ACTIVE'].includes(existing.status)) {
+      if (existing.status === 'RECOVERY_REQUIRED') {
         return this.publicRelease(existing);
       }
-      await releases.updateOne(
-        { _id: existing._id, partnerId },
-        { $set: { status: 'PENDING', error: null, updatedAt: new Date() } },
-      );
-      await this.builds.add(JOBS.DEPLOY_RELEASE, { releaseId: String(existing._id), partnerId }, {
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: true,
-        removeOnFail: false,
-      });
+      if (['RUNNING', 'ACTIVE'].includes(existing.status)) {
+        return this.publicRelease(existing);
+      }
+      if (existing.status !== 'PENDING') {
+        await releases.updateOne(
+          { _id: existing._id, partnerId },
+          { $set: { status: 'PENDING', error: null, updatedAt: new Date() } },
+        );
+      }
+      await this.enqueueRelease(String(existing._id), partnerId);
       return this.publicRelease({ ...existing, status: 'PENDING' });
     }
 
@@ -127,6 +175,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       partnerId,
       deploymentId: input.deploymentId,
       instanceId: input.instanceId,
+      projectId: input.projectId,
       sourceArtifactFileId: fileId.toHexString(),
       sourceArtifactSha256: actualSha,
       artifactFileId: null,
@@ -149,13 +198,8 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       updatedAt: new Date(),
     };
     const result = await releases.insertOne(doc);
-    await this.builds.add(JOBS.DEPLOY_RELEASE, { releaseId: String(result.insertedId), partnerId }, {
-      attempts: 3,
-      backoff: { type: 'exponential', delay: 5000 },
-      removeOnComplete: true,
-      removeOnFail: false,
-    });
-    return this.publicRelease({ ...doc, _id: result.insertedId });
+    await this.enqueueRelease(String(result.insertedId), partnerId);
+    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
   }
 
   async rollback(partnerId: string, releaseId: string, deploymentId: string) {
@@ -170,15 +214,29 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     }
     const existing = await this.db().collection('deplogramReleases').findOne({ partnerId, deploymentId });
     if (existing) {
+      if (existing.instanceId !== source.instanceId || existing.projectId !== source.projectId) {
+        throw new ConflictException('A rollback deployment ID cannot be moved to a different project or instance');
+      }
       if (existing.artifactSha256 !== source.artifactSha256) {
         throw new ConflictException('Deployment ID already belongs to a different immutable artifact');
       }
+      if (existing.status === 'RECOVERY_REQUIRED') return this.publicRelease(existing);
+      if (existing.status === 'FAILED') {
+        await this.db().collection('deplogramReleases').updateOne(
+          { _id: existing._id, partnerId },
+          { $set: { status: 'PENDING', error: null, updatedAt: new Date() } },
+        );
+        await this.enqueueRelease(String(existing._id), partnerId);
+        return this.publicRelease({ ...existing, status: 'PENDING' });
+      }
+      if (existing.status === 'PENDING') await this.enqueueRelease(String(existing._id), partnerId);
       return this.publicRelease(existing);
     }
     const doc = {
       partnerId,
       deploymentId,
       instanceId: source.instanceId,
+      projectId: source.projectId,
       sourceArtifactFileId: null,
       sourceArtifactSha256: null,
       artifactFileId: source.artifactFileId,
@@ -202,13 +260,11 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       updatedAt: new Date(),
     };
     const result = await this.db().collection('deplogramReleases').insertOne(doc);
-    await this.builds.add(JOBS.DEPLOY_RELEASE, { releaseId: String(result.insertedId), partnerId }, {
-      attempts: 3,
-      backoff: { type: 'exponential', delay: 5000 },
-      removeOnComplete: true,
-      removeOnFail: false,
-    });
-    return this.publicRelease({ ...doc, _id: result.insertedId });
+    await this.enqueueRelease(String(result.insertedId), partnerId);
+    const instance = await InstanceModel.findOne({ _id: source.instanceId, partnerId, deletedAt: null })
+      .select({ hostname: 1 })
+      .lean() as any;
+    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
   }
 
   async get(releaseId: string, partnerId: string) {
@@ -221,11 +277,11 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       _id: release.instanceId,
       partnerId,
       deletedAt: null,
-    }).select({ deplogramActiveReleaseId: 1 }).lean() as any;
+    }).select({ deplogramActiveReleaseId: 1, hostname: 1 }).lean() as any;
     return this.publicRelease({
       ...release,
       isActive: instance?.deplogramActiveReleaseId === String(release._id),
-    });
+    }, this.instanceUrl(instance));
   }
 
   async getArtifact(release: any): Promise<Buffer> {
@@ -250,6 +306,33 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const actualSha = createHash('sha256').update(buffer).digest('hex');
     if (actualSha !== expectedSha256) throw new Error('Stored release artifact failed SHA-256 verification');
     return buffer;
+  }
+
+  async findStoredBuiltArtifact(release: any, partnerId: string): Promise<{
+    artifactFileId: string;
+    artifactSha256: string;
+    artifactBytes: number;
+  } | null> {
+    const existing = await this.db().collection(`${this.bucketName}.files`).findOne({
+      'metadata.partnerId': partnerId,
+      'metadata.deploymentId': release.deploymentId,
+      'metadata.artifactKind': 'release',
+      'metadata.immutable': true,
+    });
+    if (!existing) return null;
+    const artifactFileId = String(existing._id);
+    const artifactSha256 = String(existing.metadata?.sha256 ?? '');
+    if (!/^[a-f0-9]{64}$/i.test(artifactSha256)) {
+      throw new Error('Stored built artifact is missing its SHA-256 metadata');
+    }
+    const verified = await this.readVerifiedArtifact(artifactFileId, artifactSha256);
+    const artifact = {
+      artifactFileId,
+      artifactSha256,
+      artifactBytes: verified.length,
+    };
+    await this.update(String(release._id), partnerId, artifact);
+    return artifact;
   }
 
   async storeBuiltArtifact(
@@ -318,9 +401,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
   private validate(input: SubmitReleaseInput): void {
     if (!RELEASE_ID_RE.test(input.deploymentId)) throw new ConflictException('Invalid deployment ID');
     if (!input.instanceId || input.instanceId.length > 128) throw new ConflictException('Invalid instance ID');
+    if (!input.projectId || input.projectId.length > 128) throw new ConflictException('Invalid Deplogram project ID');
     if (!SHA256_RE.test(input.sha256)) throw new ConflictException('SHA-256 must be a 64-character hex digest');
-    if (!input.artifactBase64 || input.artifactBase64.length > 35_000_000) {
-      throw new ConflictException('Artifact payload exceeds the 25 MiB limit');
+    if (
+      !input.artifactBase64 ||
+      input.artifactBase64.length > 35_000_000 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.artifactBase64)
+    ) {
+      throw new ConflictException('Artifact must be valid base64 and must not exceed 25 MiB');
     }
     if (!input.startCommand || input.startCommand.length > 1000) throw new ConflictException('Invalid start command');
     const env = input.env ?? {};
@@ -352,11 +440,18 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return new ObjectId(value);
   }
 
-  private publicRelease(release: any) {
+  private instanceUrl(instance: any): string | null {
+    const hostname = String(instance?.hostname ?? '').trim().toLowerCase();
+    if (!hostname || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(hostname)) return null;
+    return `https://${hostname}.nairacloud.xyz`;
+  }
+
+  private publicRelease(release: any, url: string | null = null) {
     return {
       id: String(release._id),
       deploymentId: release.deploymentId,
       instanceId: release.instanceId,
+      url,
       artifactSha256: release.artifactSha256 ?? release.sourceArtifactSha256 ?? null,
       artifactBytes: release.artifactBytes ?? null,
       status: release.status,
