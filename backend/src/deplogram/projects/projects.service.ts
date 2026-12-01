@@ -22,27 +22,27 @@ const METRICS_RANGES: readonly MetricsRange[] = ['1h', '24h', '7d'];
 export class ProjectsService {
   constructor(
     @Inject(DatabaseService) private readonly db: DatabaseService,
-    private readonly nairaCloudDeployments: NairaCloudDeploymentService,
+    private readonly nairaCloudDeployments?: NairaCloudDeploymentService,
   ) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
 
   async listProjects(userId: string): Promise<ProjectSummary[]> {
-    const workspace = await this.db.engine.currentWorkspace(userId);
+    const workspace = await this.db.currentWorkspace(userId);
     const summaries: ProjectSummary[] = [];
-    for (const project of await this.db.engine.listProjects(workspace.id)) {
+    for (const project of await this.db.listProjects(workspace.id)) {
       summaries.push(await this.summarize(project, false));
     }
     return summaries;
   }
 
   async getProject(id: string, userId: string): Promise<Project | undefined> {
-    const project = await this.db.engine.getProject(id);
+    const project = await this.db.getProject(id);
     if (!project) return undefined;
 
     // Never authorize access by project ID alone. A project must belong to the
     // authenticated user's current workspace before it can be read or mutated.
-    const workspace = await this.db.engine.currentWorkspace(userId);
+    const workspace = await this.db.currentWorkspace(userId);
     if (!project.workspaceId || project.workspaceId !== workspace.id) return undefined;
     return project;
   }
@@ -63,13 +63,13 @@ export class ProjectsService {
   }): Promise<{ project: ProjectSummary; deployment: Deployment }> {
     // Repository IDs are untrusted client input. Resolve them against the
     // authenticated user's GitHub connection before creating any resources.
-    const repositories = await this.db.engine.getRepositories(userId);
+    const repositories = await this.db.getRepositories(userId);
     const repository = repositories.find((item) => item.id === input.repositoryId);
     if (!repository) {
       throw new NotFoundException('That repository is not available to this account.');
     }
 
-    const branches = await this.db.engine.getBranches(repository.id);
+    const branches = await this.db.getBranches(repository.id);
     const selectedBranch = branches.find((item) => item.name === input.branch);
     if (!selectedBranch?.commit.sha) {
       throw new UnprocessableEntityException('That branch is unavailable or has no commit to deploy.');
@@ -86,8 +86,8 @@ export class ProjectsService {
       if (typeof input.target.resourceId !== 'string' || input.target.resourceId.length > 128) {
         throw new UnprocessableEntityException('Choose a valid managed compute instance.');
       }
-      const workspace = await this.db.engine.currentWorkspace(userId);
-      const targetInstance = await this.db.engine.getInfrastructureResource(workspace.id, input.target.resourceId);
+      const workspace = await this.db.currentWorkspace(userId);
+      const targetInstance = await this.db.getInfrastructureResource(workspace.id, input.target.resourceId);
       if (!targetInstance || targetInstance.workspaceId !== workspace.id || targetInstance.kind !== 'instance' || targetInstance.status !== 'running') {
         throw new UnprocessableEntityException('Choose a running compute instance in the current workspace.');
       }
@@ -98,7 +98,7 @@ export class ProjectsService {
       };
     }
 
-    const project = await this.db.engine.createProject(userId, {
+    const project = await this.db.createProject(userId, {
       ...input,
       config: input.config ?? {
         buildCommand: null,
@@ -109,26 +109,28 @@ export class ProjectsService {
       env: input.env ?? [],
       target: deploymentTarget,
     });
-    const deployment = await this.db.engine.createDeployment(project.id, {
+    const deployment = await this.db.createDeployment(project.id, {
       trigger: 'git',
       commitSha: selectedBranch.commit.sha,
       commitMessage: selectedBranch.commit.message,
       author: { name: 'GitHub', avatarUrl: null },
     });
-    try {
-      await this.nairaCloudDeployments.deploy(userId, project, deployment);
-    } catch {
-      // Keep the project and deployment visible so the user can correct the
-      // configuration and redeploy; never mark a failed provider submission live.
-      await this.db.engine.finishDeployment(deployment.id, 'DEPLOY_FAILED');
+    if (this.nairaCloudDeployments) {
+      try {
+        await this.nairaCloudDeployments.deploy(userId, project, deployment);
+      } catch {
+        // Keep the project and deployment visible so the user can correct the
+        // configuration and redeploy; never mark a failed provider submission live.
+        await this.db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
+      }
     }
-    const currentDeployment = (await this.db.engine.getDeployment(deployment.id)) ?? deployment;
+    const currentDeployment = (await this.db.getDeployment(deployment.id)) ?? deployment;
     return { project: await this.summarize(project, false), deployment: currentDeployment };
   }
 
   async updateProject(id: string, userId: string, update: ProjectUpdate): Promise<Project | undefined> {
     await this.requireOwnedProject(id, userId);
-    return this.db.engine.updateProject(id, {
+    return this.db.updateProject(id, {
       name: update.name,
       branch: update.branch,
       config: update.config,
@@ -137,7 +139,7 @@ export class ProjectsService {
 
   async deleteProject(id: string, userId: string): Promise<void> {
     await this.requireOwnedProject(id, userId);
-    await this.db.engine.deleteProject(id);
+    await this.db.deleteProject(id);
   }
 
   /** Is the name (and therefore the URL) still free within the user's workspace? */
@@ -146,8 +148,8 @@ export class ProjectsService {
     url: string;
     suggestion: string | null;
   }> {
-    const workspace = await this.db.engine.currentWorkspace(userId);
-    for (const project of await this.db.engine.listProjects(workspace.id)) {
+    const workspace = await this.db.currentWorkspace(userId);
+    for (const project of await this.db.listProjects(workspace.id)) {
       if (project.name === name) {
         return { available: false, url: `${name}.deplogram.app`, suggestion: null };
       }
@@ -159,7 +161,7 @@ export class ProjectsService {
 
   async getEnvVars(id: string, userId: string): Promise<EnvVarRecord[]> {
     await this.requireOwnedProject(id, userId);
-    return this.db.engine.getEnvVars(id);
+    return this.db.getEnvVars(id);
   }
 
   async saveEnvVars(
@@ -168,16 +170,16 @@ export class ProjectsService {
     values: { key: string; value: string | null }[],
   ): Promise<EnvVarRecord[]> {
     await this.requireOwnedProject(id, userId);
-    return this.db.engine.saveEnvVars(id, values);
+    return this.db.saveEnvVars(id, values);
   }
 
   // ── runtime logs ─────────────────────────────────────────────────────────────
 
   async getRuntimeLogs(projectId: string, userId: string, after: number): Promise<RuntimeLogs> {
     await this.requireOwnedProject(projectId, userId);
-    const deployment = await this.db.engine.latestDeployment(projectId);
+    const deployment = await this.db.latestDeployment(projectId);
     if (!deployment) throw new Error('Unknown deployment');
-    const { lines } = await this.db.engine.getRuntimeLog(deployment.id, after);
+    const { lines } = await this.db.getRuntimeLog(deployment.id, after);
     return { lines, live: deployment.live };
   }
 
@@ -191,7 +193,7 @@ export class ProjectsService {
       ? (range as MetricsRange)
       : '24h';
     const start = startOfRange(metricsRange);
-    const periodRequests = (await this.db.engine.getRequests())
+    const periodRequests = (await this.db.getRequests())
       .filter(
         (point) =>
           point.projectId === projectId &&
@@ -222,10 +224,10 @@ export class ProjectsService {
   }
 
   private async summarize(project: Project, withConfig: boolean): Promise<ProjectSummary | Project> {
-    const deployments = await this.db.engine.deploymentsOfProject(project.id);
-    const latest = deployments[0]
+    const deployments = await this.db.deploymentsOfProject(project.id);
+    const latest = deployments[0] && this.nairaCloudDeployments
       ? await this.nairaCloudDeployments.sync(deployments[0])
-      : undefined;
+      : deployments[0];
     const state: DeploymentState = latest ? latest.state : 'QUEUED';
     const url = state === 'RUNNING' && latest ? project.url : null;
     const summary: ProjectSummary = {
