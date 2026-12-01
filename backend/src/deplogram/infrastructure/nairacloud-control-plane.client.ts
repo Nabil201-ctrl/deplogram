@@ -1,4 +1,5 @@
 import { Injectable, BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 
 type ControlPlaneConfig = {
   baseUrl?: string;
@@ -53,6 +54,77 @@ export class NairaCloudControlPlaneClient {
     timeoutMs: Math.min(30_000, Math.max(1_000, Number(process.env.NAIRACLOUD_API_TIMEOUT_MS) || 8000)),
   };
   private readonly fetcher: typeof fetch = fetch;
+  private readonly serviceId = process.env.DEPLOGRAM_SERVICE_ID ?? '';
+  private readonly serviceSecret = process.env.DEPLOGRAM_SERVICE_SECRET ?? '';
+
+  isInternalConfigured(): boolean {
+    if (!this.serviceId || !this.serviceSecret || !this.config.baseUrl) return false;
+    try {
+      const base = new URL(this.config.baseUrl);
+      return base.protocol === 'https:' ||
+        (base.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(base.hostname));
+    } catch {
+      return false;
+    }
+  }
+
+  private organizationIdForWorkspace(workspaceId: string): string {
+    return `dplg_${createHash('sha256').update(workspaceId).digest('hex').slice(0, 40)}`;
+  }
+
+  private async internalRequest<T>(
+    method: 'GET' | 'POST',
+    pathAndQuery: string,
+    payload?: unknown,
+    timeoutMs = this.config.timeoutMs,
+  ): Promise<T> {
+    if (!this.isInternalConfigured()) {
+      throw new ServiceUnavailableException('Deplogram internal infrastructure service credentials are not configured.');
+    }
+    if (!pathAndQuery.startsWith('/internal/v1/') || pathAndQuery.includes('#') || pathAndQuery.includes('\\')) {
+      throw new ServiceUnavailableException('Invalid internal infrastructure API path.');
+    }
+    let target: URL;
+    try {
+      const base = new URL(this.config.baseUrl);
+      target = new URL(pathAndQuery, base);
+      if (target.origin !== base.origin || target.username || target.password || !target.pathname.startsWith('/internal/v1/')) {
+        throw new Error('origin or path mismatch');
+      }
+    } catch {
+      throw new ServiceUnavailableException('Internal infrastructure URL must be a valid HTTPS origin.');
+    }
+    const body = payload === undefined ? '' : JSON.stringify(payload);
+    const timestamp = String(Date.now());
+    const nonce = randomBytes(24).toString('hex');
+    const bodyHash = createHash('sha256').update(body).digest('hex');
+    const canonical = [this.serviceId, timestamp, nonce, method, pathAndQuery, bodyHash].join('\\n');
+    const signature = createHmac('sha256', this.serviceSecret).update(canonical).digest('hex');
+    let response: Response;
+    try {
+      response = await this.fetcher(target, {
+        method,
+        headers: {
+          accept: 'application/json',
+          'x-nairacloud-service-id': this.serviceId,
+          'x-nairacloud-timestamp': timestamp,
+          'x-nairacloud-nonce': nonce,
+          'x-nairacloud-signature': signature,
+          ...(body ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(body ? { body } : {}),
+        signal: AbortSignal.timeout(timeoutMs),
+        redirect: 'error',
+      });
+    } catch {
+      throw new BadGatewayException('Unable to reach the private NairaCloud infrastructure service.');
+    }
+    const responseText = await response.text();
+    if (!response.ok) throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}.`);
+    if (!responseText) return undefined as T;
+    try { return JSON.parse(responseText) as T; }
+    catch { throw new BadGatewayException('Private infrastructure service returned an invalid response.'); }
+  }
 
   isConfigured(): boolean {
     if (!this.config.partnerToken.startsWith('nc_partner_')) return false;
@@ -234,26 +306,23 @@ export class NairaCloudControlPlaneClient {
     startCommand: string;
     port: number;
     healthPath?: string;
-  }): Promise<{ id: string; deploymentId: string; status: string; url?: string | null; artifactSha256?: string | null }> {
-    const response = await this.request<unknown>('POST', '/v1/partner/releases', input, undefined, 60_000);
-    return this.unwrap(response);
+  }, workspaceId: string): Promise<{ id: string; deploymentId: string; status: string; url?: string | null; artifactSha256?: string | null }> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/releases`;
+    return this.internalRequest('POST', path, input, 60_000);
   }
 
   async rollbackRelease(
     releaseId: string,
     deploymentId: string,
+    workspaceId: string,
   ): Promise<{ id: string; deploymentId: string; status: string; artifactSha256?: string | null }> {
-    const response = await this.request<unknown>(
-      'POST',
-      `/v1/partner/releases/${encodeURIComponent(releaseId)}/rollback`,
-      { deploymentId },
-      undefined,
-      30_000,
-    );
-    return this.unwrap(response);
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/releases/${encodeURIComponent(releaseId)}/rollback`;
+    return this.internalRequest('POST', path, { deploymentId }, 30_000);
   }
 
-  async getRelease(releaseId: string): Promise<{
+  async getRelease(releaseId: string, workspaceId: string): Promise<{
     id: string;
     deploymentId: string;
     instanceId: string;
@@ -263,11 +332,9 @@ export class NairaCloudControlPlaneClient {
     isActive: boolean;
     error: string | null;
   }> {
-    const response = await this.request<unknown>(
-      'GET',
-      `/v1/partner/releases/${encodeURIComponent(releaseId)}`,
-    );
-    return this.unwrap(response);
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/releases/${encodeURIComponent(releaseId)}`;
+    return this.internalRequest('GET', path);
   }
 
   async status(): Promise<NairaCloudControlPlaneStatus> {
