@@ -1782,7 +1782,7 @@ export class MongoDatabase implements Database {
   }
 
   async setRepositoryRootDirectory(userId: string, repositoryId: string, directoryPath: string): Promise<{ success: true; directoryPath: string }> {
-    const normalized = directoryPath.replace(/^\\/+|\\/+$/g, '');
+    const normalized = directoryPath.replace(/^\/+|\/+$/g, '');
     if (normalized.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\\\'))) {
       throw new BadRequestException('Invalid project root directory.');
     }
