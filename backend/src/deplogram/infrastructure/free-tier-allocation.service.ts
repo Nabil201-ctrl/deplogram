@@ -110,7 +110,7 @@ export class FreeTierAllocationService {
       );
     }
 
-    const plan = await this.selectFreePlan();
+    const plan = await this.selectFreePlan(workspace.id);
     let instance;
     try {
       instance = await this.controlPlane.createInstance(
@@ -162,8 +162,8 @@ export class FreeTierAllocationService {
     };
   }
 
-  private async selectFreePlan() {
-    const plans = await this.controlPlane.listPlans();
+  private async selectFreePlan(workspaceId: string) {
+    const plans = await this.controlPlane.listPlans(workspaceId);
     const usable = plans.filter(
       (plan) => plan.status !== 'DISABLED' && plan.priceNgn === 0 && plan.cpu && plan.ramMb,
     );
