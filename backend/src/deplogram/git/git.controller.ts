@@ -174,7 +174,7 @@ export class GitController {
     if (!repositories.some((repository) => repository.id === repositoryId)) {
       throw new NotFoundException('That repository is not available to this account.');
     }
-    return this.store.getDirectoryContents(userId, repositoryId, path);
+    return this.store.getDirectoryContents(userId, repositoryId, path ?? '', branch);
   }
 
   @Post('repositories/:repositoryId/directory')
