@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
-import { QUEUES } from '@nairacloud/common';
+import { JOBS, QUEUES } from '@nairacloud/common';
 
 /**
  * Versioned message contract shared by release orchestration and the worker.
@@ -40,7 +40,7 @@ export class BullMqReleaseJobDispatcher implements ReleaseJobDispatcher {
     }
 
     await this.queue.add(
-      'DEPLOY_RELEASE',
+      JOBS.DEPLOY_RELEASE,
       { ...input, schemaVersion: 1, idempotencyKey: jobId },
       {
         jobId,
