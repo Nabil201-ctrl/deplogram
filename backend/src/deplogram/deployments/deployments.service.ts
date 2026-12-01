@@ -178,7 +178,9 @@ export class DeploymentService {
         await this.db.finishDeployment(rollbackDeployment.id, 'DEPLOY_FAILED');
       }
     }
-    const current = (await this.db.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment;
+    const current = this.nairaCloudDeployments
+      ? (await this.db.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment
+      : rollbackDeployment;
     return { deployment: current, previousLiveId };
   }
 
