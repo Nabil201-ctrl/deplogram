@@ -65,7 +65,7 @@ describe('NairaCloudDeploymentService release reconciliation', () => {
     };
     const service = new NairaCloudDeploymentService(database as never, controlPlane as never);
 
-    await service.sync(deployment as never);
+    await service.sync(deployment as never, 'user_1');
 
     expect(unmarkLive).not.toHaveBeenCalled();
   });
