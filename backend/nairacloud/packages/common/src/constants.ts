@@ -71,6 +71,7 @@ export const JOBS = {
   AUTO_ASSIGN_TICKET: 'auto-assign-ticket',
   BUILD_RUN: 'build-run',
   DEPLOY_RELEASE: 'deplogram-release-deploy',
+  RECOVER_PENDING_RELEASES: 'recover-pending-deplogram-releases',
   PAYMENT_RECONCILE: 'payment-reconcile',
   VERIFY_PAYMENT: 'verify-payment',
   CLUSTER_PROVISION: 'cluster-provision',
