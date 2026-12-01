@@ -225,15 +225,6 @@ export class DatabaseService implements OnModuleInit {
     await this.db.deleteCertificate(domain);
   }
 
-  // ── traffic ───────────────────────────────────────────────────────
-
-  recordTraffic(windowStart: string, workspaceId: string, count: number): Promise<void> {
-    return this.db.recordTraffic(windowStart, workspaceId, count);
-  }
-  getTraffic(windowStart: string, workspaceId?: string): Promise<import('../types.js').TrafficPoint[]> {
-    return this.db.getTraffic(windowStart, workspaceId);
-  }
-
   // ── accounts ──────────────────────────────────────────────────────
 
   async signUp(input: import('../types.js').SignUpInput): Promise<import('../types.js').Viewer> {
@@ -328,60 +319,5 @@ export class DatabaseService implements OnModuleInit {
     await this.db.deleteStorageItems(items);
   }
 
-  // ── projects ──────────────────────────────────────────────────────
 
-  async createProject(userId: string, input: import('../types.js').CreateProjectInput): Promise<import('../types.js').Project> {
-    return this.db.createProject(userId, input);
-  }
-  getProject(projectId: string): Promise<import('../types.js').Project | undefined> {
-    return this.db.getProject(projectId);
-  }
-  listProjects(userId: string): Promise<import('../types.js').Project[]> {
-    return this.db.listProjects(userId);
-  }
-  async updateProject(projectId: string, updates: import('../types.js').UpdateProjectInput): Promise<void> {
-    await this.db.updateProject(projectId, updates);
-  }
-  async deleteProject(projectId: string): Promise<void> {
-    await this.db.deleteProject(projectId);
-  }
-
-  // ── deployments ─────────────────────────────────────────────────
-
-  async createDeployment(projectId: string, input: Parameters<Database['createDeployment']>[1]): Promise<import('../types.js').Deployment> {
-    return this.db.createDeployment(projectId, input);
-  }
-  getDeployment(deploymentId: string): Promise<import('../types.js').Deployment | undefined> {
-    return this.db.getDeployment(deploymentId);
-  }
-  listDeployments(projectId: string): Promise<import('../types.js').Deployment[]> {
-    return this.db.listDeployments(projectId);
-  }
-  async updateDeploymentStatus(deploymentId: string, status: import('../types.js').DeploymentState): Promise<void> {
-    await this.db.updateDeploymentStatus(deploymentId, status);
-  }
-
-  // ── activity ──────────────────────────────────────────────────────
-
-  async createActivity(instanceId: string, action: import('../types.js').ActivityType, payload?: Record<string, unknown>): Promise<void> {
-    await this.db.createActivity(userId, input);
-  }
-  async listActivity(instanceId: string): Promise<import('../types.js').ActivityEvent[]> {
-    return this.db.listInfrastructureInstances(workspaceId);
-  }
-
-  // ── workspace & teams ─────────────────────────────────────────────
-
-  async createWorkspace2(userId: string, input: import('../types.js').CreateWorkspaceInput): Promise<import('../types.js').Workspace> {
-    return this.db.createWorkspace(userId, input);
-  }
-  getWorkspaceById(workspaceId: string): Promise<import('../types.js').Workspace | undefined> {
-    return this.db.getWorkspace(workspaceId);
-  }
-  listWorkspaces(userId: string): Promise<import('../types.js').Workspace[]> {
-    return this.db.listWorkspaces(userId);
-  }
-  async deleteWorkspace(workspaceId: string): Promise<void> {
-    await this.db.deleteWorkspace(workspaceId);
-  }
 }
