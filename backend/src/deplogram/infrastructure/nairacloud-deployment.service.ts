@@ -233,6 +233,13 @@ export class NairaCloudDeploymentService {
     await db.setProjectUrl(projectId, url.origin);
   }
 
+  async deploymentEvents(deployment: Deployment, userId: string) {
+    if (!deployment.providerReleaseId) return [];
+    const workspace = await this.database.engine.currentWorkspace(userId);
+    const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspace.id);
+    return release.events ?? [];
+  }
+
   /** Reconcile the dashboard state with the authoritative NairaCloud release. */
   async sync(deployment: Deployment, userId?: string): Promise<Deployment> {
     if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'].includes(deployment.state)) {
