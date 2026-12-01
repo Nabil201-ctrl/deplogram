@@ -41,9 +41,17 @@ export class UsageController {
   async infrastructure(@Req() req: Request) {
     const userId = requireUser(req).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const snapshot = await this.controlPlane.reconcileWorkspaceUsage(workspace.id);
-    // Keep provider wholesale rates and billing-principal identifiers private.
-    // The customer usage surface receives resource telemetry only.
+    const [snapshot, resources] = await Promise.all([
+      this.controlPlane.reconcileWorkspaceUsage(workspace.id),
+      this.db.listInfrastructureResources(workspace.id, 'instance'),
+    ]);
+    // Keep provider wholesale rates, billing-principal identifiers, and raw
+    // provider instance IDs private. Expose only Deplogram resource IDs.
+    const resourceIdByProviderId = new Map(
+      resources
+        .filter((resource) => resource.provider === 'nairacloud' && resource.legacyResourceId)
+        .map((resource) => [resource.legacyResourceId!, resource.id]),
+    );
     return {
       period: snapshot.period,
       totals: {
@@ -51,12 +59,15 @@ export class UsageController {
         running: snapshot.totals.running,
         samples: snapshot.totals.samples,
       },
-      items: snapshot.items.map((item) => ({
-        instanceId: item.instanceId,
-        status: item.status,
-        plan: item.plan,
-        usage: item.usage,
-      })),
+      items: snapshot.items.flatMap((item) => {
+        const instanceId = resourceIdByProviderId.get(item.instanceId);
+        return instanceId ? [{
+          instanceId,
+          status: item.status,
+          plan: item.plan,
+          usage: item.usage,
+        }] : [];
+      }),
     };
   }
 }
