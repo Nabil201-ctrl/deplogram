@@ -353,7 +353,16 @@ export class MongoDatabase implements Database {
 
   async connect(): Promise<void> {
     const uri = process.env.MONGODB_URI;
-    if (!uri) throw new Error('MONGODB_URI not set');
+    if (!uri) {
+      // Unit/API tests deliberately use the in-memory maps. Do not turn a
+      // missing external MongoDB service into an application-startup failure
+      // in that mode; production still requires an explicit Mongo URI.
+      if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
+        this.logger.debug('Using in-memory database adapter for tests');
+        return;
+      }
+      throw new Error('MONGODB_URI not set');
+    }
     const timeout = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('Mongo connection timeout')), 8000)
     );
