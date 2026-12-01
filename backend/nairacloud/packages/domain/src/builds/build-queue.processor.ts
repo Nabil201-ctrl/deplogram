@@ -185,6 +185,7 @@ export class BuildQueueProcessor extends WorkerHost {
     const envFilePath = `/opt/nairacloud/deplogram/env/${releaseKey}.env`;
 
     try {
+      await this.releases.recordEvent(releaseKey, partnerId, { step: 'deploy', state: 'running', message: 'Deployment worker started' });
       await this.releases.update(releaseKey, partnerId, {
         status: 'RUNNING',
         previousReleaseId,
@@ -274,6 +275,7 @@ export class BuildQueueProcessor extends WorkerHost {
           if (recovered) Object.assign(release, recovered);
         }
         const hasBuiltArtifact = Boolean(release.artifactFileId && release.artifactSha256);
+        await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'running', message: hasBuiltArtifact ? 'Restoring previously built immutable artifact' : 'Preparing source artifact for build' });
         const artifact = hasBuiltArtifact
           ? await this.releases.getArtifact(release)
           : await this.releases.getSourceArtifact(release);
@@ -311,6 +313,7 @@ export class BuildQueueProcessor extends WorkerHost {
         );
 
         if (!hasBuiltArtifact && release.buildCommand) {
+          await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'running', message: 'Running configured application build command' });
           const buildDirectory = release.rootDirectory
             ? `${releaseDir}/${release.rootDirectory}`
             : releaseDir;
@@ -335,10 +338,12 @@ export class BuildQueueProcessor extends WorkerHost {
           const builtArchive = await ssh.readFile(builtArchivePath);
           const stored = await this.releases.storeBuiltArtifact(release, partnerId, builtArchive);
           Object.assign(release, stored);
+          await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'succeeded', message: 'Immutable build artifact stored and checksum verified' });
           await ssh.exec(`rm -f ${this.shellQuote(builtArchivePath)}`, 10_000, { enableGroqObserver: false });
         }
       }
 
+      await this.releases.recordEvent(releaseKey, partnerId, { step: 'runtime', state: 'running', message: 'Starting candidate application process' });
       const runDirectory = release.rootDirectory
         ? `${releaseDir}/${release.rootDirectory}`
         : releaseDir;
@@ -367,6 +372,7 @@ export class BuildQueueProcessor extends WorkerHost {
       if (!healthy) {
         throw new Error('Candidate release failed its health check; application output was withheld to protect environment secrets');
       }
+      await this.releases.recordEvent(releaseKey, partnerId, { step: 'runtime', state: 'succeeded', message: 'Candidate passed its configured health check' });
 
       const hmacSecret = aes256GcmDecrypt(
         node.agentHmacSecret,
@@ -400,6 +406,7 @@ export class BuildQueueProcessor extends WorkerHost {
           hosts: hostsForRoute(route, instance.hostname, node.ip, node.ipv6),
         }));
 
+      await this.releases.recordEvent(releaseKey, partnerId, { step: 'deploy', state: 'running', message: 'Switching production traffic to the healthy candidate' });
       activationAttempted = true;
       await edgeAdapter.setInstanceRoutes(edgeRef, edgePayload(nextRoutes));
 
@@ -431,6 +438,7 @@ export class BuildQueueProcessor extends WorkerHost {
         activatedAt: new Date(),
         error: null,
       });
+      await this.releases.recordEvent(releaseKey, partnerId, { step: 'deploy', state: 'succeeded', message: 'Production traffic switched successfully' });
       if (previousReleaseId) {
         await this.releases.update(previousReleaseId, partnerId, {
           status: 'SUPERSEDED',
@@ -488,6 +496,7 @@ export class BuildQueueProcessor extends WorkerHost {
         await ssh.exec(`if [ -f ${this.shellQuote(pidPath)} ]; then kill "$(cat ${this.shellQuote(pidPath)})" 2>/dev/null || true; fi`, 10_000, { enableGroqObserver: false }).catch(() => undefined);
       }
       const message = error instanceof Error ? error.message : String(error);
+      await this.releases.recordEvent(releaseKey, partnerId, { step: 'deploy', state: isFinalAttempt ? 'failed' : 'running', message: recoveryFailed ? 'Activation failed and automatic route recovery needs operator attention' : isFinalAttempt ? 'Deployment failed; the previous production release was preserved' : 'Deployment attempt failed; retry scheduled' }).catch(() => undefined);
       await this.releases.update(releaseKey, partnerId, {
         status: recoveryFailed && isFinalAttempt
           ? 'RECOVERY_REQUIRED'
