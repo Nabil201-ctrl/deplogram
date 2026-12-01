@@ -158,25 +158,19 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       return this.publicRelease({ ...existing, status: 'PENDING' });
     }
 
-    const fileId = new ObjectId();
-    const upload = this.bucket().openUploadStreamWithId(fileId, `${input.deploymentId}.tar.gz`, {
-      metadata: {
-        partnerId,
-        deploymentId: input.deploymentId,
-        sha256: actualSha,
-        artifactKind: 'source',
-        immutable: true,
-      },
-    });
-    Readable.from([buffer]).pipe(upload);
-    await finished(upload);
+    const sourceArtifactFileId = await this.storeSourceArtifact(
+      partnerId,
+      input.deploymentId,
+      buffer,
+      actualSha,
+    );
 
     const doc = {
       partnerId,
       deploymentId: input.deploymentId,
       instanceId: input.instanceId,
       projectId: input.projectId,
-      sourceArtifactFileId: fileId.toHexString(),
+      sourceArtifactFileId,
       sourceArtifactSha256: actualSha,
       artifactFileId: null,
       artifactSha256: null,
@@ -267,6 +261,34 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
   }
 
+  /**
+   * Idempotent queue dispatch. If the API wrote the release document but Redis
+   * was unavailable, a client retry must enqueue the orphaned PENDING release.
+   * A stable BullMQ job ID prevents concurrent retries from creating duplicates.
+   */
+  private async enqueue(releaseId: string, partnerId: string): Promise<void> {
+    const jobId = `deplogram-release-${releaseId}`;
+    const existing = await this.builds.getJob(jobId);
+    if (existing) {
+      const state = await existing.getState();
+      if (['waiting', 'active', 'delayed', 'waiting-children', 'prioritized'].includes(state)) {
+        return;
+      }
+      await existing.remove().catch(() => undefined);
+    }
+    await this.builds.add(
+      JOBS.DEPLOY_RELEASE,
+      { releaseId, partnerId },
+      {
+        jobId,
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 5000 },
+        removeOnComplete: true,
+        removeOnFail: false,
+      },
+    );
+  }
+
   async get(releaseId: string, partnerId: string) {
     const release = await this.db().collection('deplogramReleases').findOne({
       _id: this.objectId(releaseId),
@@ -306,6 +328,45 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const actualSha = createHash('sha256').update(buffer).digest('hex');
     if (actualSha !== expectedSha256) throw new Error('Stored release artifact failed SHA-256 verification');
     return buffer;
+  }
+
+  private async storeSourceArtifact(
+    partnerId: string,
+    deploymentId: string,
+    buffer: Buffer,
+    sha256: string,
+  ): Promise<string> {
+    const files = this.db().collection(`${this.bucketName}.files`);
+    const filter = {
+      'metadata.partnerId': partnerId,
+      'metadata.deploymentId': deploymentId,
+      'metadata.artifactKind': 'source',
+      'metadata.immutable': true,
+    };
+    const existing = await files.findOne(filter);
+    if (existing) {
+      if (existing.metadata?.sha256 !== sha256) {
+        throw new ConflictException('A different immutable source artifact already exists for this deployment');
+      }
+      await this.readVerifiedArtifact(String(existing._id), sha256);
+      return String(existing._id);
+    }
+
+    const fileId = new ObjectId();
+    const upload = this.bucket().openUploadStreamWithId(fileId, `${deploymentId}.tar.gz`, {
+      metadata: { partnerId, deploymentId, sha256, artifactKind: 'source', immutable: true },
+    });
+    try {
+      Readable.from([buffer]).pipe(upload);
+      await finished(upload);
+      return fileId.toHexString();
+    } catch (error) {
+      // A concurrent idempotent request may win the unique metadata index.
+      const raced = await files.findOne(filter);
+      if (!raced || raced.metadata?.sha256 !== sha256) throw error;
+      await this.readVerifiedArtifact(String(raced._id), sha256);
+      return String(raced._id);
+    }
   }
 
   async findStoredBuiltArtifact(release: any, partnerId: string): Promise<{
