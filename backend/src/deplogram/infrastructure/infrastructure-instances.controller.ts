@@ -1,20 +1,19 @@
-import { Injectable,
+import {
   Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { Injectable, randomBytes } from 'node:crypto';
-import { Injectable, Type } from 'class-transformer';
-import { Injectable,
+import { randomBytes } from 'node:crypto';
+import { Type } from 'class-transformer';
+import {
   IsArray, IsInt, IsIn, IsObject, IsOptional, IsString, Matches,
   Max, MaxLength, Min, MinLength,
 } from 'class-validator';
-import { Injectable,
+import {
   ApiCookieAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags,
 } from '@nestjs/swagger';
-import { Injectable, requireUser } from '../auth/require-auth.js';
-import { Injectable, DatabaseService } from '../database/database.service.js';
+import { requireUser } from '../auth/require-auth.js';
+import { DatabaseService } from '../database/database.service.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
-import { Injectable } from '@nestjs/common';
 import type { InfrastructureResource } from '../database/database.js';
 
 class InstanceListQuery {
