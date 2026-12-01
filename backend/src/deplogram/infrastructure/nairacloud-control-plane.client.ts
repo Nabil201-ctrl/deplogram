@@ -156,11 +156,15 @@ export class NairaCloudControlPlaneClient {
       managedServices?: string[];
     },
     workspaceId: string,
-  ): Promise<NairaCloudInstance> {
+  ): Promise<{ instance: NairaCloudInstance; credentials?: { username: string; password: string }; billing?: { principal: string; mode: string } }> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
     const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances`;
     const data = await this.internalRequest<any>('POST', path, input, 30_000);
-    return (data?.instance ?? data) as NairaCloudInstance;
+    return {
+      instance: (data?.instance ?? data) as NairaCloudInstance,
+      credentials: data?.credentials,
+      billing: data?.billing,
+    };
   }
 
   async getInstance(id: string, workspaceId: string): Promise<NairaCloudInstance> {
