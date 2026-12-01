@@ -122,9 +122,15 @@ export class InfrastructureInstancesController {
     let response: UpstreamCreateResult;
     try {
       response = await this.controlPlane.createInstance({
-        ...body,
+        planId: body.planId,
+        image: body.image,
+        imageType: body.imageType,
+        hostname: body.hostname,
+        region: body.region,
+        env: body.env,
+        managedServices: body.managedServices,
         authMethod: 'password',
-        rootPassword: body.rootPassword ?? generatedPassword,
+        rootPassword: body.rootPassword ?? generatedPassword ?? undefined,
       }, workspace.id);
     } catch (err: any) {
       console.error('Create managed instance failed:', err);
