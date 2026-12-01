@@ -60,7 +60,23 @@ payloads and unsupported versions, while temporarily accepting unversioned
 legacy jobs already in Redis so a rolling deployment does not strand queued
 releases. Unit tests cover valid version 1 messages, legacy compatibility,
 wrong queue identities, unsupported versions, mismatched idempotency keys, and
-malformed payloads. Resource lookups remain scoped by the partner service
+malformed payloads.
+
+### Pending release recovery
+
+Release records are persisted before their BullMQ jobs are published. A process
+crash or Redis outage between those operations can therefore leave a durable
+release in `PENDING` without a queue message. The worker now schedules a
+recovery sweep every 30 seconds on the existing builds queue. It scans at most
+100 oldest pending records per run, ignores records younger than a 30-second
+grace period, and republishes them through the same deterministic, idempotent
+dispatcher. A compound `status/createdAt/_id` index supports the scan. The
+dispatcher treats waiting or active jobs as already delivered and replaces
+terminal queue records so pending releases can run again. This is deliberately
+limited to `PENDING` records; it does not blindly replay `RUNNING` deployments
+whose activation state must first be reconciled against the instance pointer
+and edge routes. The sweep logs its scanned/dispatched counts and leaves records
+in MongoDB as the source of truth. Resource lookups remain scoped by the partner service
 principal, which is derived from the Deplogram workspace at the private API
 boundary.
 
