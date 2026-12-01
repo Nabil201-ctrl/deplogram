@@ -7,7 +7,7 @@
  * MongoDB connection errors are fatal; the API never falls back to a
  * process-local store that would lose sessions on a cold start.
  */
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { MongoClient, type Db } from 'mongodb';
 import * as bcrypt from 'bcryptjs';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
@@ -1729,7 +1729,7 @@ export class MongoDatabase implements Database {
    * Get the contents of a directory in a GitHub repository.
    * Returns files and subdirectories at the given path.
    */
-  async getDirectoryContents(userId: string, repositoryId: string, path: string = ''): Promise<{ name: string; type: 'file' | 'directory'; path: string; size: number }[]> {
+  async getDirectoryContents(userId: string, repositoryId: string, path: string = '', branch?: string): Promise<{ name: string; type: 'file' | 'directory'; path: string; size: number }[]> {
     const db = this.db;
     if (!db) throw new NotFoundException('Database not connected.');
     const coll = db.collection('repositories');
@@ -1746,8 +1746,15 @@ export class MongoDatabase implements Database {
     const accessToken = connDoc.accessToken;
     if (!accessToken) throw new NotFoundException('GitHub access token not found.');
 
+    const safePath = path.replace(/^\\/+|\\/+$/g, '');
+    if (safePath.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\\\'))) {
+      throw new BadRequestException('Invalid repository directory path.');
+    }
+    const encodedPath = safePath.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+    const selectedBranch = branch || repoDoc.defaultBranch || 'main';
     try {
-      const res = await fetch(`https://api.github.com/repos/${ownerName}/${repoName}/contents/${path}`, {
+      const endpoint = `https://api.github.com/repos/${encodeURIComponent(ownerName)}/${encodeURIComponent(repoName)}/contents/${encodedPath}?ref=${encodeURIComponent(selectedBranch)}`;
+      const res = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
         signal: AbortSignal.timeout(15000),
       });
