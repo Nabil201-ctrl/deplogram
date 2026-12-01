@@ -31,6 +31,10 @@ export class DatabaseService implements OnModuleInit {
     return this.db.getRepositories(userId, q);
   }
 
+  async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
+    return this.db.getRepositoryArchive(userId, repositoryId, ref);
+  }
+
   async getBranches(repositoryId: string): Promise<import('../types.js').GitBranch[]> {
     return this.db.getBranches(repositoryId);
   }
