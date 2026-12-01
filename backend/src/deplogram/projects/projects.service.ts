@@ -223,7 +223,9 @@ export class ProjectsService {
 
   private async summarize(project: Project, withConfig: boolean): Promise<ProjectSummary | Project> {
     const deployments = await this.db.deploymentsOfProject(project.id);
-    const latest = deployments[0];
+    const latest = deployments[0]
+      ? await this.nairaCloudDeployments.sync(deployments[0])
+      : undefined;
     const state: DeploymentState = latest ? latest.state : 'QUEUED';
     const url = state === 'RUNNING' && latest ? project.url : null;
     const summary: ProjectSummary = {
