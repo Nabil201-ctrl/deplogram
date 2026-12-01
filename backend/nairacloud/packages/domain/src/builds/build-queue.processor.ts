@@ -186,7 +186,6 @@ export class BuildQueueProcessor extends WorkerHost {
     const envFilePath = `/opt/nairacloud/deplogram/env/${releaseKey}.env`;
 
     try {
-      await this.releases.recordEvent(releaseKey, partnerId, { step: 'deploy', state: 'running', message: 'Deployment worker started' });
       await this.releases.update(releaseKey, partnerId, {
         status: 'RUNNING',
         previousReleaseId,
