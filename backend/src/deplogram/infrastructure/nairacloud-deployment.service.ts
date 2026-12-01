@@ -126,7 +126,7 @@ export class NairaCloudDeploymentService {
   /** Reconcile the dashboard state with the authoritative NairaCloud release. */
   async sync(deployment: Deployment): Promise<Deployment> {
     if (!deployment.providerReleaseId) return deployment;
-    if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'].includes(deployment.state) || (deployment.state === 'RUNNING' && deployment.live)) {
+    if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'].includes(deployment.state)) {
       return deployment;
     }
 
@@ -139,8 +139,11 @@ export class NairaCloudDeploymentService {
       } else if (release.status === 'ACTIVE' || release.status === 'SUPERSEDED') {
         // This artifact was activated in the past but is no longer the
         // instance's current production pointer. Keep its deployment history
-        // successful without marking it live again.
+        // successful without leaving a stale live flag behind.
         await db.finishDeployment(deployment.id, 'RUNNING');
+        if (deployment.live) {
+          await db.unmarkLive(deployment.projectId, deployment.id);
+        }
       } else if (release.status === 'FAILED' || release.status === 'RECOVERY_REQUIRED') {
         await db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
         this.logger.error(
