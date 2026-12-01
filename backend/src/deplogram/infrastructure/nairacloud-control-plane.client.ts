@@ -73,7 +73,7 @@ export class NairaCloudControlPlaneClient {
   }
 
   private async internalRequest<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'DELETE',
     pathAndQuery: string,
     payload?: unknown,
     timeoutMs = this.config.timeoutMs,
@@ -127,14 +127,7 @@ export class NairaCloudControlPlaneClient {
   }
 
   isConfigured(): boolean {
-    if (!this.config.partnerToken.startsWith('nc_partner_')) return false;
-    try {
-      const base = new URL(this.config.baseUrl);
-      return base.protocol === 'https:' ||
-        (base.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(base.hostname));
-    } catch {
-      return false;
-    }
+    return this.isInternalConfigured();
   }
 
   /**
@@ -253,17 +246,19 @@ export class NairaCloudControlPlaneClient {
       : response) as T;
   }
 
-  /** Public/partner catalog; used to pick the free-tier plan at allocation time. */
-  async listPlans(): Promise<NairaCloudPlan[]> {
-    const response = await this.request<unknown>('GET', '/v1/plans');
-    const data = this.unwrap<any>(response);
-    if (Array.isArray(data)) return data as NairaCloudPlan[];
-    if (Array.isArray(data?.items)) return data.items as NairaCloudPlan[];
-    if (Array.isArray(data?.plans)) return data.plans as NairaCloudPlan[];
-    return [];
+  /** Read the compute catalog through the private workspace-authenticated API. */
+  async listPlans(workspaceId: string): Promise<NairaCloudPlan[]> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/plans`;
+    const data = await this.internalRequest<any>('GET', path);
+    const plans = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+    return plans.map((plan: any) => ({
+      ...plan,
+      id: String(plan.id ?? plan._id ?? ''),
+    })).filter((plan: NairaCloudPlan) => Boolean(plan.id));
   }
 
-  /** Provision an instance under the partner billing principal (no per-instance checkout). */
+  /** Provision compute under the workspace's isolated service principal. */
   async createInstance(
     input: {
       planId: string;
@@ -274,23 +269,33 @@ export class NairaCloudControlPlaneClient {
       authMethod?: 'ssh-key' | 'password';
       rootPassword?: string;
       env?: Record<string, string>;
+      managedServices?: string[];
     },
     workspaceId: string,
   ): Promise<NairaCloudInstance> {
-    const response = await this.request<unknown>('POST', '/v1/instances', input, workspaceId, 30_000);
-    const data = this.unwrap<any>(response);
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances`;
+    const data = await this.internalRequest<any>('POST', path, input, 30_000);
     return (data?.instance ?? data) as NairaCloudInstance;
   }
 
   async getInstance(id: string, workspaceId: string): Promise<NairaCloudInstance> {
-    const response = await this.request<unknown>(
-      'GET',
-      `/v1/instances/${encodeURIComponent(id)}`,
-      undefined,
-      workspaceId,
-    );
-    const data = this.unwrap<any>(response);
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances/${encodeURIComponent(id)}`;
+    const data = await this.internalRequest<any>('GET', path);
     return (data?.instance ?? data) as NairaCloudInstance;
+  }
+
+  async actionInstance(id: string, action: 'start' | 'stop' | 'restart', workspaceId: string): Promise<unknown> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances/${encodeURIComponent(id)}/actions`;
+    return this.internalRequest('POST', path, { action });
+  }
+
+  async deleteInstance(id: string, workspaceId: string): Promise<unknown> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances/${encodeURIComponent(id)}`;
+    return this.internalRequest('DELETE', path);
   }
 
   async submitRelease(input: {
@@ -339,23 +344,28 @@ export class NairaCloudControlPlaneClient {
 
   async status(): Promise<NairaCloudControlPlaneStatus> {
     const checkedAt = new Date().toISOString();
-    if (!this.isConfigured()) {
+    if (!this.isInternalConfigured()) {
       return {
         configured: false,
         reachable: false,
         provisioningEnabled: false,
         checkedAt,
-        message: 'The internal NairaCloud control-plane URL and partner credential have not been configured.',
+        message: 'The private NairaCloud API URL and Deplogram HMAC service credentials have not been configured.',
       };
     }
     try {
-      await this.request<unknown>('GET', '/v1/plans');
+      const health = await this.internalRequest<{ ok: boolean; provisioningEnabled: boolean }>(
+        'GET',
+        '/internal/v1/platform/health',
+      );
       return {
         configured: true,
-        reachable: true,
-        provisioningEnabled: true,
+        reachable: health?.ok === true,
+        provisioningEnabled: health?.provisioningEnabled === true,
         checkedAt,
-        message: 'NairaCloud partner API is reachable.',
+        message: health?.ok === true
+          ? 'Private NairaCloud infrastructure API is reachable.'
+          : 'Private NairaCloud infrastructure API returned an unhealthy status.',
       };
     } catch {
       return {
@@ -363,7 +373,7 @@ export class NairaCloudControlPlaneClient {
         reachable: false,
         provisioningEnabled: false,
         checkedAt,
-        message: 'NairaCloud partner API is unreachable or rejected the partner credential.',
+        message: 'Private NairaCloud infrastructure API is unreachable or rejected the HMAC service identity.',
       };
     }
   }
