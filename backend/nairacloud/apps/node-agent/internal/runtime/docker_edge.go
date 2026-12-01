@@ -166,6 +166,8 @@ func (d *DockerRuntime) SetDomains(instanceID string, domains []string, originPo
 }
 
 func (d *DockerRuntime) SetRoutes(instanceID string, routes []EdgeRoute) error {
+	d.edgeMu.Lock()
+	defer d.edgeMu.Unlock()
 	instanceID = normalizeInstanceID(instanceID)
 	if _, err := exec.LookPath("caddy"); err != nil {
 		return fmt.Errorf("caddy edge proxy is not installed: %w", err)
@@ -209,6 +211,8 @@ func (d *DockerRuntime) SetRoutes(instanceID string, routes []EdgeRoute) error {
 }
 
 func (d *DockerRuntime) dropInstanceDomains(id string) {
+	d.edgeMu.Lock()
+	defer d.edgeMu.Unlock()
 	all := d.loadEdge()
 	if _, ok := all[id]; !ok {
 		return
