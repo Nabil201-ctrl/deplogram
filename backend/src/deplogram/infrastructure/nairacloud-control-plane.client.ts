@@ -63,7 +63,7 @@ export class NairaCloudControlPlaneClient {
       response = await this.fetcher(target, {
         method: 'GET',
         headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(this.config.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs ?? this.config.timeoutMs),
         redirect: 'error',
       });
     } catch {
@@ -86,6 +86,7 @@ export class NairaCloudControlPlaneClient {
     pathAndQuery: string,
     payload?: unknown,
     workspaceId?: string,
+    timeoutMs?: number,
   ): Promise<T> {
     if (!this.isConfigured()) {
       throw new ServiceUnavailableException('NairaCloud partner integration is not configured.');
@@ -138,6 +139,58 @@ export class NairaCloudControlPlaneClient {
     } catch {
       throw new BadGatewayException('NairaCloud API returned an invalid response.');
     }
+  }
+
+  private unwrap<T>(response: any): T {
+    return (response && typeof response === 'object' && 'data' in response
+      ? response.data
+      : response) as T;
+  }
+
+  async submitRelease(input: {
+    deploymentId: string;
+    instanceId: string;
+    artifactBase64: string;
+    sha256: string;
+    buildCommand?: string | null;
+    rootDirectory?: string | null;
+    stripTopLevel?: boolean;
+    env?: Record<string, string>;
+    startCommand: string;
+    port: number;
+    healthPath?: string;
+  }): Promise<{ id: string; deploymentId: string; status: string; artifactSha256?: string | null }> {
+    const response = await this.request<unknown>('POST', '/v1/partner/releases', input, undefined, 60_000);
+    return this.unwrap(response);
+  }
+
+  async rollbackRelease(
+    releaseId: string,
+    deploymentId: string,
+  ): Promise<{ id: string; deploymentId: string; status: string; artifactSha256?: string | null }> {
+    const response = await this.request<unknown>(
+      'POST',
+      `/v1/partner/releases/${encodeURIComponent(releaseId)}/rollback`,
+      { deploymentId },
+      undefined,
+      30_000,
+    );
+    return this.unwrap(response);
+  }
+
+  async getRelease(releaseId: string): Promise<{
+    id: string;
+    deploymentId: string;
+    instanceId: string;
+    artifactSha256: string | null;
+    status: string;
+    error: string | null;
+  }> {
+    const response = await this.request<unknown>(
+      'GET',
+      `/v1/partner/releases/${encodeURIComponent(releaseId)}`,
+    );
+    return this.unwrap(response);
   }
 
   async status(): Promise<NairaCloudControlPlaneStatus> {
