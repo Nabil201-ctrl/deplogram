@@ -1781,6 +1781,19 @@ export class MongoDatabase implements Database {
     }
   }
 
+  async setRepositoryRootDirectory(userId: string, repositoryId: string, directoryPath: string): Promise<{ success: true; directoryPath: string }> {
+    const normalized = directoryPath.replace(/^\\/+|\\/+$/g, '');
+    if (normalized.split('/').some((segment) => segment === '.' || segment === '..' || segment.includes('\\\\'))) {
+      throw new BadRequestException('Invalid project root directory.');
+    }
+    const result = await this.db.collection('repositories').updateOne(
+      { id: repositoryId, userId },
+      { $set: { rootDirectory: normalized } },
+    );
+    if (!result.matchedCount) throw new NotFoundException('Repository not found.');
+    return { success: true, directoryPath: normalized };
+  }
+
   private parseGitHubRepo(fullName: string): { owner: string; repo: string } {
     const parts = fullName.split('/');
     return { owner: parts[0], repo: parts[1] };
