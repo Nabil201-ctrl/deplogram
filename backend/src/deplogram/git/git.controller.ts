@@ -145,13 +145,14 @@ export class GitController {
     @Req() req: Request,
     @Param('repositoryId') repositoryId: string,
     @Query('branch') branch: string,
+    @Query('rootDirectory') rootDirectory = '',
   ): Promise<GitDetection> {
     const userId = requireUser(req).id;
     const repositories = await this.store.getRepositories(userId);
     if (!repositories.some((repository) => repository.id === repositoryId)) {
       throw new NotFoundException('That repository is not available to this account.');
     }
-    return this.store.detect(repositoryId, branch);
+    return this.store.detect(repositoryId, branch, rootDirectory);
   }
 
   @Get('repositories/:repositoryId/directory')
