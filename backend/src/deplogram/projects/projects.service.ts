@@ -1,6 +1,7 @@
 import { Inject, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
+import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
   Deployment,
   DeploymentState,
@@ -19,7 +20,10 @@ const METRICS_RANGES: readonly MetricsRange[] = ['1h', '24h', '7d'];
 
 @Injectable()
 export class ProjectsService {
-  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly db: DatabaseService,
+    private readonly nairaCloudDeployments: NairaCloudDeploymentService,
+  ) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
 
@@ -111,7 +115,15 @@ export class ProjectsService {
       commitMessage: selectedBranch.commit.message,
       author: { name: 'GitHub', avatarUrl: null },
     });
-    return { project: await this.summarize(project, false), deployment };
+    try {
+      await this.nairaCloudDeployments.deploy(userId, project, deployment);
+    } catch {
+      // Keep the project and deployment visible so the user can correct the
+      // configuration and redeploy; never mark a failed provider submission live.
+      await this.db.engine.finishDeployment(deployment.id, 'DEPLOY_FAILED');
+    }
+    const currentDeployment = (await this.db.engine.getDeployment(deployment.id)) ?? deployment;
+    return { project: await this.summarize(project, false), deployment: currentDeployment };
   }
 
   async updateProject(id: string, userId: string, update: ProjectUpdate): Promise<Project | undefined> {
