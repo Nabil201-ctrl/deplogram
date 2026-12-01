@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Query, Req,
+  Body, Controller, Delete, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { randomBytes } from 'node:crypto';
