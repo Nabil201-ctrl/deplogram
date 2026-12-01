@@ -861,6 +861,15 @@ export class InMemoryDatabase implements Database {
     project.updatedAt = isoNow();
   }
 
+  async unmarkLive(projectId: string, deploymentId: string): Promise<void> {
+    const deployment = this.deployments.get(deploymentId);
+    const project = this.projects.get(projectId);
+    if (deployment && deployment.projectId === projectId) deployment.live = false;
+    if (project && project.liveDeploymentId === deploymentId) {
+      project.liveDeploymentId = null;
+    }
+  }
+
   async rollbackTo(projectId: string, deploymentId: string): Promise<Deployment | undefined> {
     const deployment = this.deployments.get(deploymentId);
     const project = this.projects.get(projectId);
