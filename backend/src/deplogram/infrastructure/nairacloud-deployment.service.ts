@@ -53,8 +53,8 @@ export class NairaCloudDeploymentService {
     if (project.target?.provider !== 'nairacloud') {
       throw new UnprocessableEntityException('This project is not connected to a NairaCloud instance.');
     }
-    if (!this.controlPlane.isConfigured()) {
-      throw new ServiceUnavailableException('NairaCloud deployment credentials are not configured on Deplogram.');
+    if (!this.controlPlane.isInternalConfigured()) {
+      throw new ServiceUnavailableException('Deplogram internal infrastructure service credentials are not configured.');
     }
 
     const config = deployment.config;
@@ -111,7 +111,7 @@ export class NairaCloudDeploymentService {
       env,
       startCommand: config.startCommand,
       port: config.port,
-    });
+    }, workspaceId);
 
     if (!response?.id) {
       throw new Error('NairaCloud accepted the request without returning a release identifier.');
@@ -183,15 +183,18 @@ export class NairaCloudDeploymentService {
   async rollback(
     target: Deployment,
     rollbackDeployment: Deployment,
+    userId: string,
   ): Promise<{ releaseId: string; status: string }> {
     if (!target.providerReleaseId) {
       throw new UnprocessableEntityException(
         'This deployment has no stored NairaCloud artifact, so it cannot be rolled back without rebuilding.',
       );
     }
+    const workspace = await this.database.engine.currentWorkspace(userId);
     const response = await this.controlPlane.rollbackRelease(
       target.providerReleaseId,
       rollbackDeployment.id,
+      workspace.id,
     );
     if (!response?.id) {
       throw new Error('NairaCloud did not return the rollback release identifier.');
@@ -261,9 +264,11 @@ export class NairaCloudDeploymentService {
     }
 
     if (!deployment.providerReleaseId) return deployment;
+    if (!userId) return deployment;
 
     try {
-      const release = await this.controlPlane.getRelease(deployment.providerReleaseId);
+      const workspace = await this.database.engine.currentWorkspace(userId);
+      const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspace.id);
       const db = this.database.engine;
       if ((release.status === 'ACTIVE' || release.status === 'SUPERSEDED') && release.url) {
         await this.persistProductionUrl(deployment.projectId, deployment.id, release.url);
