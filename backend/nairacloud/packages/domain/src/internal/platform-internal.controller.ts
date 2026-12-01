@@ -269,6 +269,23 @@ export class PlatformInternalController {
     if (organizationId !== expectedOrganizationId) {
       throw new NotFoundException('Workspace organization mapping does not match this workspace.');
     }
+    // Bootstrap the deterministic organization on first authenticated use.
+    // This keeps Deplogram workspaces self-provisioning without requiring a
+    // second customer-facing account-linking flow or a prior manual setup call.
+    try {
+      await OrganizationModel.updateOne(
+        { _id: expectedOrganizationId },
+        {
+          $setOnInsert: {
+            name: 'Deplogram Workspace',
+            ownerId: principal.userId,
+          },
+        },
+        { upsert: true },
+      );
+    } catch (error) {
+      if ((error as { code?: number }).code !== 11000) throw error;
+    }
     const organization = await OrganizationModel.findOne({
       _id: organizationId,
       ownerId: principal.userId,
