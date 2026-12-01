@@ -98,7 +98,7 @@ export class NairaCloudControlPlaneClient {
     const timestamp = String(Date.now());
     const nonce = randomBytes(24).toString('hex');
     const bodyHash = createHash('sha256').update(body).digest('hex');
-    const canonical = [this.serviceId, timestamp, nonce, method, pathAndQuery, bodyHash].join('\\n');
+    const canonical = [this.serviceId, timestamp, nonce, method, pathAndQuery, bodyHash].join('\n');
     const signature = createHmac('sha256', this.serviceSecret).update(canonical).digest('hex');
     let response: Response;
     try {
@@ -122,7 +122,7 @@ export class NairaCloudControlPlaneClient {
     const responseText = await response.text();
     if (!response.ok) throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}.`);
     if (!responseText) return undefined as T;
-    try { return JSON.parse(responseText) as T; }
+    try { return this.unwrap<T>(JSON.parse(responseText)); }
     catch { throw new BadGatewayException('Private infrastructure service returned an invalid response.'); }
   }
 
