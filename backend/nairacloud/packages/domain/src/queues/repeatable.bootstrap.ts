@@ -95,6 +95,11 @@ export class RepeatableJobsBootstrap implements OnModuleInit {
       {},
       { repeat: { every: 30_000 }, jobId: 'deplogram-release-recovery' },
     );
+    await this.builds.add(
+      JOBS.RECONCILE_RUNNING_RELEASES,
+      {},
+      { repeat: { every: 60_000 }, jobId: 'deplogram-running-release-reconciliation' },
+    );
     this.logger.log('Repeatable jobs registered');
   }
 }
