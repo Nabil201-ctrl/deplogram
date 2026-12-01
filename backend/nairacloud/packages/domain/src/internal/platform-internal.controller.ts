@@ -29,6 +29,7 @@ import { CreateInstanceDto } from '../instances/dto/instance.dto';
 import { InstancesService } from '../instances/instances.service';
 import { UsageService } from '../usage/usage.service';
 import { PlatformServiceHmacGuard } from './platform-service-hmac.guard';
+import { ReleaseDeploymentsService, type SubmitReleaseInput } from '../builds/release-deployments.service';
 
 export function platformOrganizationIdForWorkspace(workspaceId: string): string {
   return `dplg_${createHash('sha256').update(workspaceId).digest('hex').slice(0, 40)}`;
@@ -77,6 +78,7 @@ export class PlatformInternalController {
     private readonly config: ConfigService,
     private readonly instances: InstancesService,
     private readonly usage: UsageService,
+    private readonly releases: ReleaseDeploymentsService,
   ) {}
 
 
@@ -190,6 +192,38 @@ export class PlatformInternalController {
     });
   }
 
+
+
+  @Post('workspaces/:workspaceId/organizations/:organizationId/releases')
+  async submitRelease(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Body() input: SubmitReleaseInput,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.releases.submit(context.partnerId, input);
+  }
+
+  @Get('workspaces/:workspaceId/organizations/:organizationId/releases/:id')
+  async getRelease(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('id') id: string,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.releases.get(id, context.partnerId);
+  }
+
+  @Post('workspaces/:workspaceId/organizations/:organizationId/releases/:id/rollback')
+  async rollbackRelease(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('id') id: string,
+    @Body() body: { deploymentId: string },
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.releases.rollback(context.partnerId, id, body.deploymentId);
+  }
 
   @Post('workspaces/:workspaceId/organization')
   async ensureWorkspaceOrganization(@Param('workspaceId') workspaceId: string) {
