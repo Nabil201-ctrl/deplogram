@@ -26,6 +26,27 @@ The NairaCloud internal API resolves a deterministic service principal and organ
 
 This remains a transitional service boundary, not yet a native in-process module integration. The two backend applications have materially different dependency stacks (Deplogram uses NestJS 12 and the MongoDB driver; the embedded NairaCloud service uses NestJS 11 and Mongoose). Blindly importing the NairaCloud Nest modules into Deplogram's Nest application would create dependency and lifecycle conflicts.
 
+## Deplogram-owned release execution contract
+
+The first application-port extraction is now in place at
+`backend/src/deplogram/infrastructure/infrastructure-execution.port.ts`.
+It defines the release operations Deplogram needs independently of the
+transport: submit a release, restore a prior immutable release, and retrieve
+the authoritative release snapshot and lifecycle events.
+
+`NairaCloudControlPlaneClient` currently implements this contract over the
+existing private HMAC API. This is intentional: the product service can now
+depend on a Deplogram-owned capability boundary while the transport remains
+unchanged. A later native dispatcher can implement the same contract and
+enqueue work directly without changing the deployment orchestration API.
+
+The contract does not move worker execution or persistence into the Deplogram
+Nest process yet. The worker still owns durable queue processing, artifact
+storage and verification, candidate health checks, and atomic route activation.
+The HMAC adapter must remain enabled until a native implementation has durable
+queue semantics, workspace authorization, idempotency, and end-to-end recovery
+coverage.
+
 ## Required consolidation sequence
 
 ### 1. Preserve the infrastructure execution plane
