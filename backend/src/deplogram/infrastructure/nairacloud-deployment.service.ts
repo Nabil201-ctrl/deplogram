@@ -127,7 +127,7 @@ export class NairaCloudDeploymentService {
   /** Reconcile the dashboard state with the authoritative NairaCloud release. */
   async sync(deployment: Deployment): Promise<Deployment> {
     if (!deployment.providerReleaseId) return deployment;
-    if (['RUNNING', 'BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'].includes(deployment.state)) {
+    if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'].includes(deployment.state) || (deployment.state === 'RUNNING' && deployment.live)) {
       return deployment;
     }
 
