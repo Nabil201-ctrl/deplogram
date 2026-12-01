@@ -2536,7 +2536,7 @@ export class MongoDatabase implements Database {
   // ── current workspace ────────────────────────────────────────────────────
 
   async currentWorkspace(userId: string): Promise<import('../types.js').Workspace> {
-    return { id: 'ws_' + userId, userId, name: 'Default Workspace', createdAt: new Date().toISOString() };
+    return { id: 'ws_' + userId, name: 'Default Workspace', kind: 'personal', plan: 'free' };
   }
   async updateWorkspace(workspaceId: string, updates: import('../types.js').UpdateWorkspaceInput): Promise<void> {
     // No-op
@@ -2636,7 +2636,7 @@ export class MongoDatabase implements Database {
   }
 
   async currentWorkspace(userId: string): Promise<import('../types.js').Workspace> {
-    return { id: 'ws_' + userId, userId, name: 'Default Workspace', createdAt: new Date().toISOString() };
+    return { id: 'ws_' + userId, name: 'Default Workspace', kind: 'personal', plan: 'free' };
   }
   async updateWorkspace(workspaceId: string, updates: import('../types.js').UpdateWorkspaceInput): Promise<void> {
     // No-op
