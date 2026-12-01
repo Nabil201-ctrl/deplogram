@@ -1086,6 +1086,8 @@ export class MongoDatabase implements Database {
       commitMessage: string;
       author: { name: string; avatarUrl: string | null };
       createdAt?: string;
+      config?: DeploymentConfigSnapshot;
+      previousLiveId?: string | null;
     },
     id?: string,
   ): Promise<Deployment> {
@@ -1106,8 +1108,8 @@ export class MongoDatabase implements Database {
       createdAt: now,
       durationSeconds: null,
       url: null,
-      config: project.config,
-      previousLiveId: null,
+      config: options.config ?? project.config,
+      previousLiveId: options.previousLiveId ?? null,
     };
     if (this.useMongo()) {
       await this.collection('deployments').insertOne(deployment);
