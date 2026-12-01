@@ -293,6 +293,10 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       ...(ownerUserId ? { userId: ownerUserId } : {}),
       deletedAt: null,
     }).select({ deplogramActiveReleaseId: 1, hostname: 1 }).lean() as any;
+    // Partner IDs are shared across Deplogram workspaces for wholesale
+    // billing. A release lookup must therefore fail closed when its instance
+    // does not belong to the resolved workspace service principal.
+    if (ownerUserId && !instance) throw new NotFoundException('Release not found');
     return this.publicRelease({
       ...release,
       isActive: instance?.deplogramActiveReleaseId === String(release._id),
