@@ -152,7 +152,7 @@ export class DeploymentService {
     // NairaCloud restores the stored artifact, checks candidate health, and
     // changes the edge route. Deplogram marks it live only after ACTIVE.
     try {
-      await this.nairaCloudDeployments.rollback(target, rollbackDeployment);
+      await this.nairaCloudDeployments.rollback(target, rollbackDeployment, userId);
     } catch {
       await this.db.finishDeployment(rollbackDeployment.id, 'DEPLOY_FAILED');
     }
