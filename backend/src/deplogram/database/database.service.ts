@@ -23,6 +23,10 @@ export class DatabaseService implements OnModuleInit {
     return this.db.getDirectoryContents(userId, repositoryId, path, branch);
   }
 
+  async setRepositoryRootDirectory(userId: string, repositoryId: string, directoryPath: string): Promise<{ success: true; directoryPath: string }> {
+    return this.db.setRepositoryRootDirectory(userId, repositoryId, directoryPath);
+  }
+
   async getRepositories(userId: string, q?: string): Promise<import('../types.js').GitRepository[]> {
     return this.db.getRepositories(userId, q);
   }
