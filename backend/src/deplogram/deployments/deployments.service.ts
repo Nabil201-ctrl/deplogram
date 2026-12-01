@@ -22,14 +22,6 @@ const STATUS_GROUPS: Record<string, readonly DeploymentState[]> = {
   failed: ['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'],
 };
 
-const STEP_LABELS: Record<BuildStepId, string> = {
-  clone: 'Clone the repository',
-  install: 'Install dependencies',
-  build: 'Build the project',
-  deploy: 'Deploy',
-  runtime: 'Start the runtime',
-};
-
 @Injectable()
 export class DeploymentService {
   constructor(
