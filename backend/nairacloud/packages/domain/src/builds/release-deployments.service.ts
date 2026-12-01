@@ -188,6 +188,8 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       port: input.port,
       healthPath: input.healthPath ?? '/',
       status: 'PENDING',
+      eventSequence: 0,
+      events: [],
       previousRoutes: null,
       previousReleaseId: null,
       previousReleasePort: null,
@@ -504,6 +506,38 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return `https://${hostname}.nairacloud.xyz`;
   }
 
+  async recordEvent(
+    releaseId: string,
+    partnerId: string,
+    event: { step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime'; state: 'running' | 'succeeded' | 'failed' | 'skipped'; message: string },
+  ): Promise<void> {
+    const collection = this.db().collection('deplogramReleases');
+    const updated = await collection.findOneAndUpdate(
+      { _id: this.objectId(releaseId), partnerId },
+      { $inc: { eventSequence: 1 } },
+      { returnDocument: 'after', projection: { eventSequence: 1 } },
+    );
+    const sequence = Number(updated?.eventSequence ?? 0);
+    if (!sequence) throw new NotFoundException('Release not found');
+    await collection.updateOne(
+      { _id: this.objectId(releaseId), partnerId },
+      {
+        $push: {
+          events: {
+            $each: [{
+              sequence,
+              step: event.step,
+              state: event.state,
+              message: event.message.slice(0, 500),
+              at: new Date(),
+            }],
+            $slice: -250,
+          },
+        },
+      },
+    );
+  }
+
   private publicRelease(release: any, url: string | null = null) {
     return {
       id: String(release._id),
@@ -515,6 +549,13 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       status: release.status,
       isActive: release.isActive === true,
       error: release.error ?? null,
+      events: Array.isArray(release.events) ? [...release.events].sort((a: any, b: any) => a.sequence - b.sequence).map((event: any) => ({
+        sequence: Number(event.sequence),
+        step: event.step,
+        state: event.state,
+        message: String(event.message ?? ''),
+        at: event.at instanceof Date ? event.at.toISOString() : new Date(event.at).toISOString(),
+      })) : [],
       createdAt: release.createdAt,
       updatedAt: release.updatedAt,
     };
