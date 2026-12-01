@@ -80,7 +80,6 @@ export class NairaCloudDeploymentService {
     const response = await this.controlPlane.submitRelease({
       deploymentId: deployment.id,
       instanceId: resource.legacyResourceId,
-      projectId: project.id,
       artifactBase64: sourceArchive.toString('base64'),
       sha256: createHash('sha256').update(sourceArchive).digest('hex'),
       buildCommand: config.buildCommand,
