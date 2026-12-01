@@ -335,6 +335,10 @@ export abstract class Database {
       commitMessage: string;
       author: { name: string; avatarUrl: string | null };
       createdAt?: string;
+      /** Immutable settings captured by a rollback from the selected release. */
+      config?: DeploymentConfigSnapshot;
+      /** Release that was live when the rollback was requested. */
+      previousLiveId?: string | null;
     },
     id?: string,
   ): Promise<Deployment>;
