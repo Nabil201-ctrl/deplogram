@@ -147,9 +147,11 @@ export class DeploymentService {
       commitSha: target.commit.sha,
       commitMessage: target.commit.message,
       author: target.commit.author,
+      config: target.config,
+      previousLiveId,
     });
-    await this.db.markLive(target.projectId, rollbackDeployment.id);
 
+    // Production must not switch until the executor restores the release and health checks pass.
     return { deployment: rollbackDeployment, previousLiveId };
   }
 
