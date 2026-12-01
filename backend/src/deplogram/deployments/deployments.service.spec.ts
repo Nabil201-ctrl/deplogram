@@ -83,4 +83,45 @@ describe('DeploymentService workspace access', () => {
     await expect(service.rollback('deployment_old', 'user_a')).rejects.toBeInstanceOf(ConflictException);
   });
 
+
+  it('returns persisted provider build events and derives deployment step states', async () => {
+    const deployment = {
+      id: 'deployment_1',
+      projectId: 'project_1',
+      providerReleaseId: 'release_1',
+      state: 'DEPLOYING',
+      live: false,
+    };
+    const events = [
+      { sequence: 1, step: 'clone', state: 'succeeded', message: 'Source archive verified', at: '2026-12-01T10:00:00.000Z' },
+      { sequence: 2, step: 'build', state: 'running', message: 'Running build command', at: '2026-12-01T10:00:01.000Z' },
+      { sequence: 3, step: 'build', state: 'succeeded', message: 'Immutable artifact stored', at: '2026-12-01T10:00:05.000Z' },
+      { sequence: 4, step: 'runtime', state: 'running', message: 'Starting candidate', at: '2026-12-01T10:00:06.000Z' },
+    ];
+    const db = {
+      getDeployment: vi.fn().mockResolvedValue(deployment),
+      getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_a' }),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getBuildLog: vi.fn().mockResolvedValue({ lines: [], end: 0 }),
+    };
+    const provider = {
+      sync: vi.fn().mockResolvedValue(deployment),
+      deploymentEvents: vi.fn().mockResolvedValue(events),
+    };
+    const service = new DeploymentService(db as never, provider as never);
+
+    const result = await service.getLogs('deployment_1', 0, 'user_a');
+
+    expect(result.lines).toHaveLength(4);
+    expect(result.lines[2]).toMatchObject({ n: 1_000_003, step: 'build', text: 'Immutable artifact stored' });
+    expect(result.steps.find((step) => step.id === 'build')).toMatchObject({
+      state: 'succeeded',
+      startedAt: '2026-12-01T10:00:01.000Z',
+      endedAt: '2026-12-01T10:00:05.000Z',
+    });
+    expect(result.steps.find((step) => step.id === 'runtime')?.state).toBe('running');
+    expect(result.done).toBe(false);
+  });
+
+
 });
