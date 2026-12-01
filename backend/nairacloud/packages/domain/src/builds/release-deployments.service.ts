@@ -520,30 +520,33 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     event: { step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime'; state: 'running' | 'succeeded' | 'failed' | 'skipped'; message: string },
   ): Promise<void> {
     const collection = this.db().collection('deplogramReleases');
-    const updated = await collection.findOneAndUpdate(
+    const sequence = { $add: [{ $ifNull: ['$eventSequence', 0] }, 1] };
+    const result = await collection.updateOne(
       { _id: this.objectId(releaseId), partnerId },
-      { $inc: { eventSequence: 1 } },
-      { returnDocument: 'after', projection: { eventSequence: 1 } },
-    );
-    const sequence = Number(updated?.eventSequence ?? 0);
-    if (!sequence) throw new NotFoundException('Release not found');
-    await collection.updateOne(
-      { _id: this.objectId(releaseId), partnerId },
-      {
-        $push: {
+      [{
+        $set: {
+          eventSequence: sequence,
           events: {
-            $each: [{
-              sequence,
-              step: event.step,
-              state: event.state,
-              message: event.message.slice(0, 500),
-              at: new Date(),
-            }],
-            $slice: -250,
+            $slice: [
+              {
+                $concatArrays: [
+                  { $ifNull: ['$events', []] },
+                  [{
+                    sequence,
+                    step: { $literal: event.step },
+                    state: { $literal: event.state },
+                    message: { $literal: event.message.slice(0, 500) },
+                    at: '$NOW',
+                  }],
+                ],
+              },
+              -250,
+            ],
           },
         },
-      } as any,
+      }],
     );
+    if (result.matchedCount === 0) throw new NotFoundException('Release not found');
   }
 
   private publicRelease(release: any, url: string | null = null) {
