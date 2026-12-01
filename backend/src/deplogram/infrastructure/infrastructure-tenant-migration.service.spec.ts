@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,7 @@ describe('InfrastructureTenantMigrationService', () => {
   let userId: string;
 
   beforeEach(async () => {
+    process.env.MONGODB_URI = `mongodb://127.0.0.1:27017/deplogram_test_${randomUUID()}`;
     db = new DatabaseService();
     await db.connect();
     service = new InfrastructureTenantMigrationService(db);
