@@ -1,15 +1,14 @@
-import { ConflictException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bullmq';
+import { ConflictException, Inject, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { GridFSBucket, ObjectId } from 'mongodb';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
-import type { Queue } from 'bullmq';
 import { InstanceModel, PartnerProgramModel } from '@nairacloud/mongoose';
-import { JOBS, QUEUES } from '@nairacloud/common';
 import { MongooseService } from '@nairacloud/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { aes256GcmEncrypt } from '@nairacloud/common';
+import { RELEASE_JOB_DISPATCHER } from './release-job-dispatcher';
+import type { ReleaseJobDispatcher } from './release-job-dispatcher';
 
 const MAX_ARTIFACT_BYTES = 25 * 1024 * 1024;
 const RELEASE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -36,7 +35,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
 
   constructor(
     private readonly mongoose: MongooseService,
-    @InjectQueue(QUEUES.BUILDS) private readonly builds: Queue,
+    @Inject(RELEASE_JOB_DISPATCHER) private readonly releaseJobs: ReleaseJobDispatcher,
     private readonly config: ConfigService,
   ) {}
 
@@ -68,27 +67,10 @@ export class ReleaseDeploymentsService implements OnModuleInit {
   }
 
 
-  /** Enqueue idempotently so an HTTP retry can recover a PENDING release if
-   * Redis was unavailable after its MongoDB record was created. */
+  /** Dispatch through the durable queue port; the workspace principal is
+   * carried as partnerId and revalidated by the worker before touching compute. */
   private async enqueueRelease(releaseId: string, partnerId: string): Promise<void> {
-    const jobId = `deplogram-release-${releaseId}`;
-    const existingJob = await this.builds.getJob(jobId);
-    if (existingJob) {
-      const state = await existingJob.getState();
-      if (['waiting', 'active', 'delayed', 'waiting-children', 'prioritized'].includes(state)) return;
-      await existingJob.remove();
-    }
-    await this.builds.add(
-      JOBS.DEPLOY_RELEASE,
-      { releaseId, partnerId },
-      {
-        jobId,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: true,
-        removeOnFail: false,
-      },
-    );
+    await this.releaseJobs.dispatchRelease({ releaseId, partnerId });
   }
 
   async submit(partnerId: string, input: SubmitReleaseInput, ownerUserId?: string) {
