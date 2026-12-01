@@ -63,7 +63,7 @@ export class FreeTierAllocationService {
     tier: 'free';
     message: string;
   }> {
-    if (!this.controlPlane.isConfigured()) {
+    if (!this.controlPlane.isInternalConfigured()) {
       throw new ServiceUnavailableException(
         'Free-tier compute is not configured on this environment yet.',
       );
