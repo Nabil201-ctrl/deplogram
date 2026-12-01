@@ -33,7 +33,7 @@ export class ProjectsService {
     const workspace = await this.db.currentWorkspace(userId);
     const summaries: ProjectSummary[] = [];
     for (const project of await this.db.listProjects(workspace.id)) {
-      summaries.push(await this.summarize(project, false));
+      summaries.push(await this.summarize(project, false, userId));
     }
     return summaries;
   }
@@ -147,7 +147,7 @@ export class ProjectsService {
     }
     const currentDeployment = (await this.db.getDeployment(deployment.id)) ?? deployment;
     return {
-      project: await this.summarize(project, false),
+      project: await this.summarize(project, false, userId),
       deployment: currentDeployment,
       ...(deploymentTarget?.tier === 'free'
         ? { allocation: { tier: 'free' as const, message: allocationMessage ?? 'You are on the free tier.' } }
@@ -251,10 +251,10 @@ export class ProjectsService {
     return project;
   }
 
-  private async summarize(project: Project, withConfig: boolean): Promise<ProjectSummary | Project> {
+  private async summarize(project: Project, withConfig: boolean, userId: string): Promise<ProjectSummary | Project> {
     const deployments = await this.db.deploymentsOfProject(project.id);
     const latest = deployments[0]
-      ? await this.nairaCloudDeployments.sync(deployments[0])
+      ? await this.nairaCloudDeployments.sync(deployments[0], userId)
       : undefined;
     const state: DeploymentState = latest ? latest.state : 'QUEUED';
     const url = state === 'RUNNING' && latest ? project.url : null;
