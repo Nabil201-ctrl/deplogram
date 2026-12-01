@@ -86,7 +86,7 @@ export class InfrastructureInstancesController {
   async list(@Req() request: Request, @Query() query: InstanceListQuery) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const resources = (await this.db.listInfrastructureInstances(workspace.id, 'instance')).filter((resource) => resource.provider === 'nairacloud' && resource.legacyResourceId);
+    const resources = (await this.db.listInfrastructureResources(workspace.id, 'instance')).filter((resource) => resource.provider === 'nairacloud' && resource.legacyResourceId);
     const start = (Math.max(1, Number(query.page) || 1) - 1) * (Number(query.limit) || 20);
     const page = resources.slice(start, start + (Number(query.limit) || 20));
     const items = await Promise.all(page.map(async (resource) => {
@@ -126,7 +126,7 @@ export class InfrastructureInstancesController {
   async get(@Req() request: Request, @Param('id') id: string) {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const resource = await this.db.getInfrastructureInstance(workspace.id, id);
+    const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
     return this.controlPlane.request(
       'GET', `/v1/instances/${encodeURIComponent(resource.legacyResourceId)}`,
@@ -158,12 +158,12 @@ export class InfrastructureInstancesController {
     if (!upstreamId) {
       throw new Error('NairaCloud create response did not contain an instance identifier.');
     }
-    const resource = await this.db.createInfrastructureInstance({
+    const resource = await this.db.createInfrastructureResource({
       workspaceId: workspace.id,
       kind: 'instance',
-      hostname: instance?.hostname || body.hostname || upstreamId,
-      image: instance?.image ?? body.image,
+      name: instance?.hostname || body.hostname || upstreamId,
       status: normalizeStatus(instance?.status),
+      provider: 'nairacloud',
       region: instance?.region ?? body.region ?? null,
       legacyResourceId: upstreamId,
       cpu: instance?.plan?.cpu ?? instance?.allocatedCpu ?? instance?.cpu ?? null,
@@ -202,7 +202,7 @@ export class InfrastructureInstancesController {
       undefined,
       workspace.id,
     );
-    const updated = await this.db.updateInfrastructureInstanceStatus(workspace.id, id, 'deleting');
+    const updated = await this.db.updateInfrastructureResourceStatus(workspace.id, id, 'deleting');
     if (!updated) throw new NotFoundException('Managed instance not found.');
     return { result, resource: updated };
   }
