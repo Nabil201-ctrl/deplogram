@@ -143,6 +143,7 @@ export class SshSession {
       let handledPrompts = 0;
       let pending = '';
       let flushTimer: NodeJS.Timeout | null = null;
+      let exitGraceTimer: NodeJS.Timeout | null = null;
       let lastHoldKey = '';
       let streamRef: { close?: () => void; destroy?: () => void } | null = null;
 
@@ -172,6 +173,7 @@ export class SshSession {
       const stopTimers = () => {
         if (promptTimer) clearTimeout(promptTimer);
         if (flushTimer) clearTimeout(flushTimer);
+        if (exitGraceTimer) clearTimeout(exitGraceTimer);
         flush();
       };
 
@@ -282,7 +284,17 @@ export class SshSession {
         // With a PTY, ssh2 often emits `exit` and never `close` until the
         // whole connection drops. Waiting only on `close` makes `nproc` hit
         // the 20s timeout even though the command already finished.
-        stream.on('exit', (exitCode: number | null) => finish(exitCode));
+        //
+        // But `exit` may arrive a tick before the last stdout chunks, which
+        // truncated probe output: MemTotal read as "" made the probe sell a
+        // 8GB host as 512MB. So treat `exit` as a fallback and give pending
+        // data a moment to drain; `close` and the __NC_DONE__ marker still
+        // finish immediately.
+        stream.on('exit', (exitCode: number | null) => {
+          if (settled) return;
+          if (exitGraceTimer) clearTimeout(exitGraceTimer);
+          exitGraceTimer = setTimeout(() => finish(exitCode), 500);
+        });
         stream.on('close', (exitCode: number | null) => finish(exitCode));
         stream.on('error', (serr: Error) => {
           if (settled) return;
@@ -322,6 +334,30 @@ export class SshSession {
             else resolve();
           };
           sftp.writeFile(remotePath, data, (werr) => finish(werr));
+        });
+      });
+
+    return attempt().catch(async (err) => {
+      if (!isChannelOpenFailure(err) || !this.connectOpts) throw err;
+      await this.reconnect();
+      return attempt();
+    });
+  }
+
+  readFile(remotePath: string): Promise<Buffer> {
+    const attempt = (): Promise<Buffer> =>
+      new Promise((resolve, reject) => {
+        this.conn.sftp((err, sftp: SFTPWrapper) => {
+          if (err) return reject(err);
+          sftp.readFile(remotePath, (readError, data) => {
+            try {
+              sftp.end();
+            } catch {
+              /* ignore */
+            }
+            if (readError) reject(readError);
+            else resolve(Buffer.from(data));
+          });
         });
       });
 
