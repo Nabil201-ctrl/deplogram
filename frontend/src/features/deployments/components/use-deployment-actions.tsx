@@ -72,7 +72,7 @@ export function useDeploymentActions() {
       },
     })
     if (!confirmed) return
-    notify.success("Rollback deployment queued", { description: `${d.projectName} · ${d.commit.sha}. Production remains on its current release until activation succeeds.` })
+    notify.success("Rollback request recorded", { description: `${d.projectName} · ${d.commit.sha}. No traffic switch was performed; rollback execution is not enabled yet.` })
   }
 
   const rowActions = (deployment: Deployment): RowAction[] => [
