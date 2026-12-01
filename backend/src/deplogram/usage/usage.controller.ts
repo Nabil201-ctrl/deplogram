@@ -52,22 +52,23 @@ export class UsageController {
         .filter((resource) => resource.provider === 'nairacloud' && resource.legacyResourceId)
         .map((resource) => [resource.legacyResourceId!, resource.id]),
     );
+    const items = snapshot.items.flatMap((item) => {
+      const instanceId = resourceIdByProviderId.get(item.instanceId);
+      return instanceId ? [{
+        instanceId,
+        status: item.status,
+        plan: item.plan,
+        usage: item.usage,
+      }] : [];
+    });
     return {
       period: snapshot.period,
       totals: {
-        instances: snapshot.totals.instances,
-        running: snapshot.totals.running,
-        samples: snapshot.totals.samples,
+        instances: items.length,
+        running: items.filter((item) => item.status === 'RUNNING').length,
+        samples: items.reduce((total, item) => total + item.usage.samples, 0),
       },
-      items: snapshot.items.flatMap((item) => {
-        const instanceId = resourceIdByProviderId.get(item.instanceId);
-        return instanceId ? [{
-          instanceId,
-          status: item.status,
-          plan: item.plan,
-          usage: item.usage,
-        }] : [];
-      }),
+      items,
     };
   }
 }
