@@ -21,7 +21,7 @@ export class DatabaseService extends MongoDatabase implements OnModuleInit {
     DatabaseService.instance = this;
 
     const mongoUri = process.env.MONGODB_URI?.trim() || process.env.DATABASE_URL?.trim();
-    if (!mongoUri || !/^mongodb(\\+srv)?:\\/\\//i.test(mongoUri)) {
+    if (!mongoUri || !/^mongodb(\+srv)?:\/\//i.test(mongoUri)) {
       if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
         return;
       }
