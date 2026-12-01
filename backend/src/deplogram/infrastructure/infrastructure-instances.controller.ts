@@ -64,12 +64,6 @@ type UpstreamInstance = {
   allocatedStorageGb?: number;
 }
 
-type UpstreamCreateResult = {
-  instance?: UpstreamInstance;
-  id?: string;
-  _id?: string;
-}
-
 @Injectable()
 @Controller('v1/infrastructure/instances')
 export class InfrastructureInstancesController {
@@ -134,7 +128,7 @@ export class InfrastructureInstancesController {
     const userId = requireUser(request).id;
     const workspace = await this.db.currentWorkspace(userId);
     const generatedPassword = body.rootPassword ? null : `${randomBytes(24).toString('base64url')}Aa1!`;
-    let response: UpstreamCreateResult;
+    let response: UpstreamInstance;
     try {
       response = await this.controlPlane.createInstance({
         ...body,
