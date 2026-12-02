@@ -168,7 +168,7 @@ export function RepoList({ selectedId, onSelect, className }: { selectedId?: str
                     {connection.data.account}
                   </span>
                   <Button variant="ghost" size="sm" loading={sync.isPending} onClick={refreshRepositories} aria-label="Refresh repositories">
-                    <Icon name="refresh-cw" size="xs" /> Refresh
+                    <Icon name="refresh" size="xs" /> Refresh
                   </Button>
                 </div>
               )}
