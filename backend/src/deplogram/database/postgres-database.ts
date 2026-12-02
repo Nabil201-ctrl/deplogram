@@ -879,7 +879,7 @@ export class PostgresDatabase {
 
   async updateProject(
     id: string,
-    update: { name?: string; branch?: string; config?: { buildCommand?: string | null; startCommand?: string | null; port?: number | null; rootDirectory?: string | null } },
+    update: { name?: string; branch?: string; config?: { installCommand?: string | null; buildCommand?: string | null; outputDirectory?: string | null; startCommand?: string | null; port?: number | null; rootDirectory?: string | null } },
   ): Promise<Project | undefined> {
     const project = await this.getProject(id);
     if (!project) return undefined;
