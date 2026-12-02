@@ -1400,7 +1400,12 @@ export class MongoDatabase implements Database {
         fs.writeFileSync(filePath, file.content);
       }
       const archivePath = path.join(dir, 'archive.tar.gz');
-      execSync(`tar -czf "${archivePath}" -C "${dir}" .`, { stdio: 'pipe' });
+      try {
+        execSync(`tar -czf "${archivePath}" -C "${dir}" .`, { stdio: 'pipe' });
+      } catch (tarError: any) {
+        const stderr = tarError.stderr?.toString() || 'unknown tar error';
+        throw new Error(`Failed to create archive: ${stderr}`);
+      }
       return fs.readFileSync(archivePath);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

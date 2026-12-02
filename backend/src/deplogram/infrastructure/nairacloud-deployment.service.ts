@@ -64,7 +64,7 @@ export class NairaCloudDeploymentService {
     }
   }
 
-  private   async deployInternal(
+  private async deployInternal(
     userId: string,
     project: Project,
     deployment: Deployment,
@@ -117,7 +117,6 @@ export class NairaCloudDeploymentService {
       return { releaseId: null, status: 'PROVISIONING' };
     }
     const resource = readiness;
-
     const isCodepadRepo = project.repository.startsWith('codepad_');
     let repository;
     if (!isCodepadRepo) {
