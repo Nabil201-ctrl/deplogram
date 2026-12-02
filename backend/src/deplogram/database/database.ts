@@ -293,7 +293,9 @@ export abstract class Database {
       branch: string;
       runtime: string;
       config: {
+        installCommand?: string | null;
         buildCommand: string | null;
+        outputDirectory?: string | null;
         startCommand: string | null;
         port: number | null;
         rootDirectory?: string | null;
@@ -311,7 +313,9 @@ export abstract class Database {
       name?: string;
       branch?: string;
       config?: {
+        installCommand?: string | null;
         buildCommand?: string | null;
+        outputDirectory?: string | null;
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
