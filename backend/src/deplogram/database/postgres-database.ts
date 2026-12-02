@@ -776,7 +776,7 @@ export class PostgresDatabase {
       repositoryId: string;
       branch: string;
       runtime: string;
-      config: { buildCommand: string | null; startCommand: string | null; port: number | null; rootDirectory: string | null };
+      config: { installCommand?: string | null; buildCommand: string | null; outputDirectory?: string | null; startCommand: string | null; port: number | null; rootDirectory: string | null };
       env: { key: string; value: string }[],
       target?: import('../types.js').ProjectDeploymentTarget | null;
     },
@@ -789,7 +789,9 @@ export class PostgresDatabase {
     const now = isoNow();
     const config = {
       runtimeVersion: this.defaultRuntimeVersion(input.runtime),
+      installCommand: input.config.installCommand ?? null,
       buildCommand: input.config.buildCommand,
+      outputDirectory: input.config.outputDirectory ?? null,
       startCommand: input.config.startCommand,
       port: input.config.port,
       rootDirectory: input.config.rootDirectory,
@@ -963,7 +965,9 @@ export class PostgresDatabase {
       url: null,
       config: {
         runtimeVersion: project.config.runtimeVersion,
+        installCommand: project.config.installCommand ?? null,
         buildCommand: project.config.buildCommand,
+        outputDirectory: project.config.outputDirectory ?? null,
         startCommand: project.config.startCommand,
         port: project.config.port,
         rootDirectory: project.config.rootDirectory,
