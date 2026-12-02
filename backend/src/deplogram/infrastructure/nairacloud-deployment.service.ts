@@ -56,6 +56,19 @@ export class NairaCloudDeploymentService {
     project: Project,
     deployment: Deployment,
   ): Promise<{ releaseId: string | null; status: string }> {
+    try {
+      return await this.deployInternal(userId, project, deployment);
+    } catch (error) {
+      this.logger.error(`Deploy failed for ${deployment.id}: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
+  }
+
+  private async deployInternal(
+    userId: string,
+    project: Project,
+    deployment: Deployment,
+  ): Promise<{ releaseId: string | null; status: string }> {
     if (project.target?.provider !== 'nairacloud') {
       throw new UnprocessableEntityException('This project is not connected to a NairaCloud instance.');
     }

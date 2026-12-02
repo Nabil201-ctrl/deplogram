@@ -199,12 +199,15 @@ export class DeploymentService {
       config: target.config,
       previousLiveId,
     });
+    const rollbackProject = await this.db.getProject(target.projectId);
+    if (!rollbackProject) throw new NotFoundException('Project not found.');
 
     // NairaCloud restores the stored artifact, checks candidate health, and
     // changes the edge route. Deplogram marks it live only after ACTIVE.
     try {
-      await this.nairaCloudDeployments.rollback(target, rollbackDeployment, userId);
-    } catch {
+      await this.nairaCloudDeployments.deploy(userId, rollbackProject, rollbackDeployment);
+    } catch (error) {
+      this.logger.error(`Rollback deploy failed for ${rollbackDeployment.id}: ${error instanceof Error ? error.message : String(error)}`);
       await this.db.finishDeployment(rollbackDeployment.id, 'DEPLOY_FAILED');
     }
     const current = (await this.db.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment;
