@@ -4,18 +4,20 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 import { useGitConnection, useRepositories, type Repository } from "@/features/deploy/deploy"
-import { useConnectGitHub } from "@/features/account/git"
+import { useConnectGitHub, useSyncRepositories } from "@/features/account/git"
 import { Icon } from "@/components/shared/icon"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/app-shell/error-state"
 import { notify } from "@/components/feedback"
 
-type Tab = "all" | "new" | "deployed"
+type Tab = "all" | "recent" | "new" | "deployed"
 
 /** "3h", "2d", "5w" — compact, for a dense list. */
 function shortAgo(iso: string) {
-  const minutes = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60_000))
+  const timestamp = new Date(iso).getTime()
+  if (!Number.isFinite(timestamp)) return "—"
+  const minutes = Math.max(1, Math.round((Date.now() - timestamp) / 60_000))
   if (minutes < 60) return `${minutes}m`
   if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h`
   if (minutes < 60 * 24 * 14) return `${Math.round(minutes / 60 / 24)}d`
@@ -46,7 +48,7 @@ function Row({ repo, selected, onSelect }: { repo: Repository; selected: boolean
           <span className="text-muted-foreground">{owner}/</span>
           <span className={cn(selected && "font-medium")}>{name}</span>
         </span>
-        <span className="ml-auto shrink-0 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">{shortAgo(repo.updatedAt)}</span>
+        <span className="ml-auto shrink-0 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">{shortAgo(repo.pushedAt ?? repo.updatedAt)}</span>
       </span>
       <span className="flex flex-wrap gap-1 pl-5">
         <Tag>{repo.defaultBranch}</Tag>
@@ -72,10 +74,51 @@ export function RepoList({ selectedId, onSelect, className }: { selectedId?: str
 
   const connection = useGitConnection()
   const connect = useConnectGitHub()
+  const sync = useSyncRepositories()
   const repos = useRepositories(q)
+  const syncStarted = React.useRef(false)
+  const refreshRepositories = React.useCallback(() => {
+    if (!connection.data?.connected || sync.isPending) return
+    sync.mutate(undefined, {
+      onError: (error) => notify.error(error, { title: "Couldn't refresh GitHub repositories" }),
+    })
+  }, [connection.data?.connected, sync.isPending, sync.mutate])
+
+  React.useEffect(() => {
+    if (connection.data?.connected && !syncStarted.current) {
+      syncStarted.current = true
+      refreshRepositories()
+    }
+  }, [connection.data?.connected, refreshRepositories])
+
+  React.useEffect(() => {
+    // Re-sync on every return to the picker: the user may have created a repo
+    // in another tab only moments after the initial load.
+    const onFocus = () => refreshRepositories()
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [refreshRepositories])
+
   const all = repos.data ?? []
-  const counts = { all: all.length, new: all.filter((r) => !r.projectId).length, deployed: all.filter((r) => r.projectId).length }
-  const shown = all.filter((r) => (tab === "all" ? true : tab === "new" ? !r.projectId : Boolean(r.projectId)))
+  const recentCutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+  const createdRecently = (repo: Repository) => Boolean(repo.createdAt && new Date(repo.createdAt).getTime() >= recentCutoff)
+  const activityTime = (repo: Repository) => Math.max(
+    new Date(repo.pushedAt ?? "").getTime() || 0,
+    new Date(repo.updatedAt).getTime() || 0,
+  )
+  const sorted = [...all].sort((a, b) => activityTime(b) - activityTime(a))
+  const counts = {
+    all: all.length,
+    recent: all.filter((repo) => activityTime(repo) >= recentCutoff).length,
+    new: all.filter((repo) => createdRecently(repo) && !repo.projectId).length,
+    deployed: all.filter((repo) => Boolean(repo.projectId)).length,
+  }
+  const shown = sorted.filter((repo) => {
+    if (tab === "recent") return activityTime(repo) >= recentCutoff
+    if (tab === "new") return createdRecently(repo) && !repo.projectId
+    if (tab === "deployed") return Boolean(repo.projectId)
+    return true
+  })
   const listRef = React.useRef<HTMLDivElement>(null)
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -119,18 +162,24 @@ export function RepoList({ selectedId, onSelect, className }: { selectedId?: str
                 Repositories
               </span>
               {connection.data?.connected && (
-                <span className="flex items-center gap-1.5 font-mono text-[0.6875rem] text-muted-foreground">
-                  <span className="size-1.5 rounded-full bg-success" />
-                  {connection.data.account}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="flex items-center gap-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                    <span className="size-1.5 rounded-full bg-success" />
+                    {connection.data.account}
+                  </span>
+                  <Button variant="ghost" size="sm" loading={sync.isPending} onClick={refreshRepositories} aria-label="Refresh repositories">
+                    <Icon name="refresh" size="xs" /> Refresh
+                  </Button>
+                </div>
               )}
             </div>
 
             {/* Segmented filter with counts. */}
-            <div role="tablist" aria-label="Filter repositories" className="surface-sunken grid grid-cols-3 gap-0.5 rounded-lg p-0.5 text-xs">
+            <div role="tablist" aria-label="Filter repositories" className="surface-sunken grid grid-cols-4 gap-0.5 rounded-lg p-0.5 text-xs">
               {(
                 [
                   ["all", "All"],
+                  ["recent", "Recent"],
                   ["new", "New"],
                   ["deployed", "Deployed"],
                 ] as const

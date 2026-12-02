@@ -40,6 +40,8 @@ export const repositorySchema = z.object({
   private: z.boolean(),
   defaultBranch: z.string(),
   updatedAt: z.string(),
+  pushedAt: z.string().optional(),
+  createdAt: z.string().optional(),
   /** Already imported as a project — importing again creates a second project. */
   projectId: z.string().nullable(),
 })
@@ -93,6 +95,8 @@ export function useRepositories(q: string) {
     queryKey: gitKeys.repositories(q),
     queryFn: () => apiFetch(`/v1/git/repositories?q=${encodeURIComponent(q)}`, { schema: z.array(repositorySchema) }),
     placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   })
 }
 

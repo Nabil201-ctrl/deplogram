@@ -6,7 +6,7 @@
  * (revocable, listed per user). MongoDB connection errors are fatal; the API
  * never falls back to a process-local store that would lose sessions on a cold start.
  */
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { MongoClient, type Db } from 'mongodb';
 import * as bcrypt from 'bcryptjs';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
@@ -174,6 +174,9 @@ interface GitRepositoryDoc {
   private: boolean;
   defaultBranch: string;
   updatedAt: string;
+  pushedAt?: string;
+  createdAt?: string;
+  activityAt?: string;
   projectId: string | null;
 }
 
@@ -1284,8 +1287,20 @@ export class MongoDatabase implements Database {
   async getRepositories(userId: string, q?: string): Promise<GitRepository[]> {
     const filter: Record<string, unknown> = { userId };
     if (q) filter.fullName = { $regex: q, $options: 'i' };
-    const docs = await this.collection('repositories').find(filter).toArray();
-    return docs.map((d: any) => ({ id: d.id, fullName: d.fullName, private: d.private, defaultBranch: d.defaultBranch, updatedAt: d.updatedAt, projectId: d.projectId }));
+    const docs = await this.collection('repositories')
+      .find(filter)
+      .sort({ activityAt: -1, pushedAt: -1, updatedAt: -1, createdAt: -1, fullName: 1 })
+      .toArray();
+    return docs.map((d: any) => ({
+      id: d.id,
+      fullName: d.fullName,
+      private: d.private,
+      defaultBranch: d.defaultBranch,
+      updatedAt: d.updatedAt,
+      pushedAt: d.pushedAt ?? d.updatedAt,
+      createdAt: d.createdAt ?? d.updatedAt,
+      projectId: d.projectId ?? null,
+    }));
   }
 
   async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
@@ -1591,40 +1606,89 @@ export class MongoDatabase implements Database {
   }
 
   async syncRepositories(userId: string, accessToken: string): Promise<void> {
-    let repos: Array<{ id: number; full_name: string; private: boolean; default_branch: string; updated_at: string }> = [];
+    type GitHubRepository = {
+      id: number;
+      full_name: string;
+      private: boolean;
+      default_branch: string;
+      created_at: string;
+      updated_at: string;
+      pushed_at: string | null;
+    };
+
+    // Fetch the complete list before mutating the cache. A failed or partial
+    // GitHub response must never wipe the user's previously synced repositories.
+    const repos: GitHubRepository[] = [];
     try {
       let page = 1;
       while (true) {
-        const res = await fetch(`https://api.github.com/user/repos?per_page=100&page=${page}&sort=updated`, {
-          headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
-        });
-        if (!res.ok) break;
-        const pageRepos = await res.json();
-        if (!Array.isArray(pageRepos) || pageRepos.length === 0) break;
-        repos = repos.concat(pageRepos);
+        const res = await fetch(
+          `https://api.github.com/user/repos?per_page=100&page=${page}&sort=updated&direction=desc`,
+          {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'User-Agent': 'deplogram-backend',
+              Accept: 'application/vnd.github+json',
+            },
+            signal: AbortSignal.timeout(20_000),
+          },
+        );
+        if (!res.ok) {
+          throw new ServiceUnavailableException(
+            `GitHub repository sync failed (HTTP ${res.status}). Please retry.`,
+          );
+        }
+        const pageRepos: unknown = await res.json();
+        if (!Array.isArray(pageRepos)) {
+          throw new ServiceUnavailableException('GitHub returned an invalid repository list.');
+        }
+        repos.push(...(pageRepos as GitHubRepository[]));
+        if ((pageRepos as GitHubRepository[]).length < 100) break;
         page += 1;
-        if (pageRepos.length < 100) break;
       }
-    } catch {
-      return;
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) throw error;
+      this.logger.error('GitHub repository sync failed', error instanceof Error ? error.stack : String(error));
+      throw new ServiceUnavailableException('Could not refresh repositories from GitHub. Your previous repository list was kept.');
     }
 
+    const repoIds = repos.map((repo) => `repo_${userId}_${repo.id}`);
     const existing = await this.collection('repositories').find({ userId }).toArray();
-    const existingIds = existing.map((d: any) => d.id);
-    await this.collection('branches').deleteMany({ repositoryId: { $in: existingIds } });
-    await this.collection('repositories').deleteMany({ userId });
+    const staleIds = existing.map((doc: any) => doc.id).filter((id: string) => !repoIds.includes(id));
 
     for (const repo of repos) {
       const repoId = `repo_${userId}_${repo.id}`;
       await this.collection('repositories').updateOne(
         { _id: repoId },
-        { $set: { id: repoId, userId, fullName: repo.full_name, private: Boolean(repo.private), defaultBranch: repo.default_branch, updatedAt: repo.updated_at, projectId: null } },
+        {
+          $set: {
+            id: repoId,
+            userId,
+            fullName: repo.full_name,
+            private: Boolean(repo.private),
+            defaultBranch: repo.default_branch,
+            updatedAt: repo.updated_at,
+            pushedAt: repo.pushed_at ?? repo.updated_at,
+            createdAt: repo.created_at ?? repo.updated_at,
+            activityAt: new Date(Math.max(
+              Date.parse(repo.pushed_at ?? repo.updated_at),
+              Date.parse(repo.updated_at),
+            )).toISOString(),
+          },
+          $setOnInsert: { projectId: null },
+        },
         { upsert: true },
       );
       await this.syncGitHubBranches(repoId, accessToken, repo.full_name);
     }
 
-    // Record when this user's repositories were last synced from GitHub.
+    // Remove only repositories GitHub no longer returns (deleted or access revoked).
+    // Existing projectId values are intentionally preserved for repositories that remain.
+    if (staleIds.length) {
+      await this.collection('branches').deleteMany({ repositoryId: { $in: staleIds } });
+      await this.collection('repositories').deleteMany({ userId, id: { $in: staleIds } });
+    }
+
     await this.collection('gitConnections').updateOne(
       { userId },
       { $set: { lastSyncedAt: new Date().toISOString() } },

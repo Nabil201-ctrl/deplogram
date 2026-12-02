@@ -342,7 +342,12 @@ export interface GitRepository {
   fullName: string;
   private: boolean;
   defaultBranch: string;
+  /** GitHub metadata update time. */
   updatedAt: string;
+  /** Last source push time from GitHub; used for recent-activity ordering. */
+  pushedAt?: string;
+  /** Repository creation time from GitHub; used by the New filter. */
+  createdAt?: string;
   /** Already imported as a project — importing again creates a second project. */
   projectId: string | null;
   /** Root directory path within the repository (relative path from repo root). */
