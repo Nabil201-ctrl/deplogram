@@ -19,7 +19,9 @@ export type SubmitInfrastructureRelease = {
   projectId: string;
   artifactBase64: string;
   sha256: string;
+  installCommand?: string | null;
   buildCommand?: string | null;
+  outputDirectory?: string | null;
   rootDirectory?: string | null;
   stripTopLevel?: boolean;
   env?: Record<string, string>;
