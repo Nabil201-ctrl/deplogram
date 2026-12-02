@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { z } from "zod"
 
 import { apiFetch } from "@/lib/api-client"
-import { gitKeys } from "@/features/deploy/deploy"
+import { gitKeys, repositorySchema } from "@/features/deploy/deploy"
 
 /**
  * Settings › Git connections: the GitHub account behind deploys, and where the NairaCloud GitHub
@@ -60,6 +60,26 @@ export function useDisconnectGitHub() {
     onSuccess: () => {
       queryClient.setQueryData(installationsKey, { items: [] })
       return queryClient.invalidateQueries({ queryKey: gitKeys.connection() })
+    },
+  })
+}
+
+
+/** Refreshes the server-side GitHub repository cache without dropping project links. */
+export function useSyncRepositories() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiFetch("/v1/git/repositories/sync", {
+      method: "POST",
+      schema: z.object({
+        synced: z.boolean(),
+        lastSyncedAt: z.string(),
+        repositories: z.array(repositorySchema),
+      }),
+    }),
+    onSuccess: async ({ repositories }) => {
+      queryClient.setQueryData(gitKeys.repositories(""), repositories)
+      await queryClient.invalidateQueries({ queryKey: [...gitKeys.all, "repositories"] })
     },
   })
 }
