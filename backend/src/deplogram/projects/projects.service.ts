@@ -291,7 +291,9 @@ export class ProjectsService {
       liveDeploymentId: project.liveDeploymentId,
       envCount: project.env.length,
       config: project.config,
-      env: project.env,
+      // Never expose persisted secret values through GET /projects/:id.
+      // The deployment service reads the full values directly from the database.
+      env: project.env.map(({ key, updatedAt }) => ({ key, updatedAt, value: null })),
     };
   }
 
