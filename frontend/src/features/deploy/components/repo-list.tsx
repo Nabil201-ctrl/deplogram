@@ -77,10 +77,8 @@ export function RepoList({ selectedId, onSelect, className }: { selectedId?: str
   const sync = useSyncRepositories()
   const repos = useRepositories(q)
   const syncStarted = React.useRef(false)
-  const lastSyncAt = React.useRef(0)
   const refreshRepositories = React.useCallback(() => {
     if (!connection.data?.connected || sync.isPending) return
-    lastSyncAt.current = Date.now()
     sync.mutate(undefined, {
       onError: (error) => notify.error(error, { title: "Couldn't refresh GitHub repositories" }),
     })
@@ -94,9 +92,9 @@ export function RepoList({ selectedId, onSelect, className }: { selectedId?: str
   }, [connection.data?.connected, refreshRepositories])
 
   React.useEffect(() => {
-    const onFocus = () => {
-      if (Date.now() - lastSyncAt.current >= 30_000) refreshRepositories()
-    }
+    // Re-sync on every return to the picker: the user may have created a repo
+    // in another tab only moments after the initial load.
+    const onFocus = () => refreshRepositories()
     window.addEventListener("focus", onFocus)
     return () => window.removeEventListener("focus", onFocus)
   }, [refreshRepositories])
