@@ -710,7 +710,9 @@ export class MongoDatabase implements Database {
       branch: string;
       runtime: string;
       config: {
+        installCommand?: string | null;
         buildCommand: string | null;
+        outputDirectory?: string | null;
         startCommand: string | null;
         port: number | null;
         rootDirectory?: string | null;
@@ -739,7 +741,9 @@ export class MongoDatabase implements Database {
       envCount: input.env.length,
       config: {
         runtimeVersion: input.runtime,
+        installCommand: input.config.installCommand ?? null,
         buildCommand: input.config.buildCommand,
+        outputDirectory: input.config.outputDirectory ?? null,
         startCommand: input.config.startCommand,
         port: input.config.port,
         rootDirectory: input.config.rootDirectory ?? null,
@@ -809,7 +813,9 @@ export class MongoDatabase implements Database {
       name?: string;
       branch?: string;
       config?: {
+        installCommand?: string | null;
         buildCommand?: string | null;
+        outputDirectory?: string | null;
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
@@ -820,7 +826,9 @@ export class MongoDatabase implements Database {
     if (update.name !== undefined) set.name = update.name;
     if (update.branch !== undefined) set.branch = update.branch;
     if (update.config) {
+      if (update.config.installCommand !== undefined) set['config.installCommand'] = update.config.installCommand;
       if (update.config.buildCommand !== undefined) set['config.buildCommand'] = update.config.buildCommand;
+      if (update.config.outputDirectory !== undefined) set['config.outputDirectory'] = update.config.outputDirectory;
       if (update.config.startCommand !== undefined) set['config.startCommand'] = update.config.startCommand;
       if (update.config.port !== undefined) set['config.port'] = update.config.port;
       if (update.config.rootDirectory !== undefined) set['config.rootDirectory'] = update.config.rootDirectory;
