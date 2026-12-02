@@ -176,6 +176,7 @@ interface GitRepositoryDoc {
   updatedAt: string;
   pushedAt?: string;
   createdAt?: string;
+  activityAt?: string;
   projectId: string | null;
 }
 
@@ -1288,7 +1289,7 @@ export class MongoDatabase implements Database {
     if (q) filter.fullName = { $regex: q, $options: 'i' };
     const docs = await this.collection('repositories')
       .find(filter)
-      .sort({ pushedAt: -1, updatedAt: -1, createdAt: -1, fullName: 1 })
+      .sort({ activityAt: -1, pushedAt: -1, updatedAt: -1, createdAt: -1, fullName: 1 })
       .toArray();
     return docs.map((d: any) => ({
       id: d.id,
@@ -1669,6 +1670,10 @@ export class MongoDatabase implements Database {
             updatedAt: repo.updated_at,
             pushedAt: repo.pushed_at ?? repo.updated_at,
             createdAt: repo.created_at ?? repo.updated_at,
+            activityAt: new Date(Math.max(
+              Date.parse(repo.pushed_at ?? repo.updated_at),
+              Date.parse(repo.updated_at),
+            )).toISOString(),
           },
           $setOnInsert: { projectId: null },
         },
