@@ -345,6 +345,23 @@ export class BuildQueueProcessor extends WorkerHost {
           await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'succeeded', message: 'Restored immutable build artifact without rebuilding' });
         }
 
+        if (!hasBuiltArtifact && release.installCommand) {
+          await this.releases.recordEvent(releaseKey, partnerId, { step: 'install', state: 'running', message: 'Running configured dependency installation command' });
+          const installDirectory = release.rootDirectory
+            ? `${releaseDir}/${release.rootDirectory}`
+            : releaseDir;
+          const install = await ssh.exec(
+            `cd ${this.shellQuote(installDirectory)} && set -a && . ${this.shellQuote(envFilePath)} && set +a && ${release.installCommand}`,
+            BUILD_TIMEOUT_MS,
+            { enableGroqObserver: false },
+          );
+          if (install.code !== 0) {
+            await this.releases.recordEvent(releaseKey, partnerId, { step: 'install', state: 'failed', message: `Dependency installation failed with exit code ${install.code}; command output was withheld to protect environment secrets` });
+            throw new Error(`Dependency installation failed with exit code ${install.code}; application output was withheld to protect environment secrets`);
+          }
+          await this.releases.recordEvent(releaseKey, partnerId, { step: 'install', state: 'succeeded', message: 'Dependencies installed successfully' });
+        }
+
         if (!hasBuiltArtifact && release.buildCommand) {
           await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'running', message: 'Running configured application build command' });
           const buildDirectory = release.rootDirectory
@@ -357,6 +374,21 @@ export class BuildQueueProcessor extends WorkerHost {
           );
           if (build.code !== 0) {
             throw new Error(`Release build failed with exit code ${build.code}; application output was withheld to protect environment secrets`);
+          }
+        }
+
+        if (!hasBuiltArtifact && release.outputDirectory) {
+          const outputBase = release.rootDirectory
+            ? `${releaseDir}/${release.rootDirectory}`
+            : releaseDir;
+          const outputPath = `${outputBase}/${release.outputDirectory}`;
+          const outputCheck = await ssh.exec(
+            `test -d ${this.shellQuote(outputPath)} && test -n "$(find ${this.shellQuote(outputPath)} -mindepth 1 -maxdepth 1 -print -quit)"`,
+            10_000,
+            { enableGroqObserver: false },
+          );
+          if (outputCheck.code !== 0) {
+            throw new Error(`Configured output directory '${release.outputDirectory}' does not exist or is empty after the build`);
           }
         }
 
