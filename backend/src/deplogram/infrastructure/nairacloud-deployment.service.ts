@@ -64,7 +64,7 @@ export class NairaCloudDeploymentService {
     }
   }
 
-  private async deployInternal(
+  private   async deployInternal(
     userId: string,
     project: Project,
     deployment: Deployment,
@@ -118,18 +118,22 @@ export class NairaCloudDeploymentService {
     }
     const resource = readiness;
 
-    const repository = (await db.getRepositories(userId)).find(
-      (candidate) => candidate.id === project.repository,
-    );
-    if (!repository) {
-      throw new UnprocessableEntityException(
-        'The connected GitHub repository is no longer available. Reconnect GitHub and try again.',
+    const isCodepadRepo = project.repository.startsWith('codepad_');
+    let repository;
+    if (!isCodepadRepo) {
+      repository = (await db.getRepositories(userId)).find(
+        (candidate) => candidate.id === project.repository,
       );
+      if (!repository) {
+        throw new UnprocessableEntityException(
+          'The connected GitHub repository is no longer available. Reconnect GitHub and try again.',
+        );
+      }
     }
 
     const sourceArchive = await db.getRepositoryArchive(
       userId,
-      repository.id,
+      project.repository,
       deployment.commit.sha,
     );
     const env = Object.fromEntries(
