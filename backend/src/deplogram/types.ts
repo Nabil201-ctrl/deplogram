@@ -115,6 +115,7 @@ export interface ProjectConfig {
   startCommand: string | null;
   port: number | null;
   rootDirectory?: string | null;
+  healthPath?: string | null;
 }
 
 export interface ProjectEnvVar {
@@ -233,6 +234,7 @@ export interface DeploymentConfigSnapshot {
   /** null for static sites (served from storage, no container). */
   port: number | null;
   rootDirectory?: string | null;
+  healthPath?: string | null;
 }
 
 export interface Deployment {

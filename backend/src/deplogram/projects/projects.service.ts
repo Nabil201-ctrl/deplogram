@@ -49,6 +49,13 @@ export class ProjectsService {
     return project;
   }
 
+  /** Project detail with reconciled deployment state and history. */
+  async getProjectDetail(id: string, userId: string): Promise<Project | ProjectSummary | undefined> {
+    const project = await this.getProject(id, userId);
+    if (!project) return undefined;
+    return this.summarize(project, true, userId);
+  }
+
   async createProject(userId: string, input: {
     name: string;
     repositoryId: string;
@@ -61,6 +68,7 @@ export class ProjectsService {
       startCommand: string | null;
       port: number | null;
       rootDirectory?: string | null;
+      healthPath?: string | null;
     };
     env: { key: string; value: string }[];
     target?: ProjectDeploymentTargetInput | null;
@@ -132,6 +140,7 @@ export class ProjectsService {
         startCommand: input.config?.startCommand ?? null,
         port: input.config?.port ?? null,
         rootDirectory: input.config?.rootDirectory ?? null,
+        healthPath: input.config?.healthPath ?? null,
       },
       env: input.env ?? [],
       target: deploymentTarget,

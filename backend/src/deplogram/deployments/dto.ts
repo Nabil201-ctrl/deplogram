@@ -26,6 +26,9 @@ export class DeploymentConfigSnapshotDto {
 
   @ApiPropertyOptional({ example: 3000 })
   port: number | null;
+
+  @ApiPropertyOptional({ example: '/health' })
+  healthPath: string | null;
 }
 
 export class DeploymentDto {

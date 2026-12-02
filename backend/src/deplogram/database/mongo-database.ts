@@ -716,6 +716,7 @@ export class MongoDatabase implements Database {
         startCommand: string | null;
         port: number | null;
         rootDirectory?: string | null;
+        healthPath?: string | null;
       };
       env: { key: string; value: string }[];
       target?: import('../types.js').ProjectDeploymentTarget | null;
@@ -747,6 +748,7 @@ export class MongoDatabase implements Database {
         startCommand: input.config.startCommand,
         port: input.config.port,
         rootDirectory: input.config.rootDirectory ?? null,
+        healthPath: input.config.healthPath ?? null,
       },
       env: input.env.map((e: { key: string; value: string }) => ({ key: e.key, value: e.value, updatedAt: now })),
       target: input.target ?? null,
@@ -1317,6 +1319,20 @@ export class MongoDatabase implements Database {
     if (!ref || ref.length > 128 || /[\\r\\n]/.test(ref)) {
       throw new BadRequestException('Invalid repository ref.');
     }
+
+    // CodePad repositories ship their inline files directly instead of GitHub.
+    if (repositoryId.startsWith('codepad_')) {
+      const padName = repositoryId.slice('codepad_'.length);
+      const padDoc = await db.collection('pads').findOne({ userId, name: padName });
+      if (!padDoc) throw new NotFoundException('CodePad not found.');
+      return this.buildCodepadArchive({
+        id: padDoc.id,
+        name: padDoc.name,
+        entry: padDoc.entry,
+        files: padDoc.files,
+      });
+    }
+
     const repoDoc = await db.collection('repositories').findOne({ id: repositoryId, userId });
     if (!repoDoc?.fullName) throw new NotFoundException('Repository not found.');
     const connection = await db.collection('gitConnections').findOne({ userId });
@@ -1361,6 +1377,28 @@ export class MongoDatabase implements Database {
     }
     if (!totalBytes) throw new BadRequestException('GitHub returned an empty source archive.');
     return Buffer.concat(chunks, totalBytes);
+  }
+
+  private async buildCodepadArchive(padDoc: { id: string; name: string; entry: string; files: { path: string; content: string; updatedAt: string }[] }): Promise<Buffer> {
+    const { execSync } = await import('node:child_process');
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { tmpdir } = await import('node:os');
+
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'codepad-'));
+    try {
+      for (const file of padDoc.files) {
+        const filePath = path.join(dir, file.path);
+        const parentDir = path.dirname(filePath);
+        fs.mkdirSync(parentDir, { recursive: true });
+        fs.writeFileSync(filePath, file.content);
+      }
+      const archivePath = path.join(dir, 'archive.tar.gz');
+      execSync(`tar -czf "${archivePath}" -C "${dir}" .`, { stdio: 'pipe' });
+      return fs.readFileSync(archivePath);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
@@ -1509,18 +1547,51 @@ export class MongoDatabase implements Database {
     let startCommand: string | null = null;
     let port: number | null = null;
 
+    // ── Node.js ecosystem ──────────────────────────────────────────────
     if (has('package.json')) {
       const nextConfig = rootFile(/^next\.config\.(js|mjs|cjs|ts)$/);
-      const viteConfig = rootFile(/^vite\.config\.(js|mjs|cjs|ts)$/);
       const nuxtConfig = rootFile(/^nuxt\.config\.(js|mjs|cjs|ts)$/);
+      const viteConfig = rootFile(/^vite\.config\.(js|mjs|cjs|ts)$/);
+      const nestConfig = rootFile(/^nest-cli\.json$/);
+      const serverTs = rootFile(/^server\.ts$/);
+      const serverJs = rootFile(/^server\.js$/);
+      const appTs = rootFile(/^app\.ts$/);
+      const mainTs = rootFile(/^main\.ts$/);
+
       if (nextConfig) {
-        runtime = 'nextjs'; evidence = nextConfig; buildCommand = 'npm run build'; startCommand = 'npm start'; port = 3000;
+        runtime = 'nextjs';
+        evidence = nextConfig;
+        buildCommand = 'npm run build';
+        startCommand = 'npm start';
+        port = 3000;
       } else if (nuxtConfig) {
-        runtime = 'node'; evidence = nuxtConfig; buildCommand = 'npm run build'; startCommand = 'npm start'; port = 3000;
+        runtime = 'nuxt';
+        evidence = nuxtConfig;
+        buildCommand = 'npm run build';
+        startCommand = 'npm start';
+        port = 3000;
+      } else if (nestConfig || mainTs) {
+        runtime = 'nestjs';
+        evidence = nestConfig ?? mainTs;
+        buildCommand = 'npm run build';
+        startCommand = 'npm run start:prod';
+        port = 3000;
+      } else if (serverTs || serverJs || appTs) {
+        runtime = 'node';
+        evidence = serverTs ?? serverJs ?? appTs;
+        buildCommand = 'npm run build';
+        startCommand = 'npm start';
+        port = 3000;
       } else if (viteConfig) {
-        runtime = 'vite'; evidence = viteConfig; buildCommand = 'npm run build';
+        runtime = 'vite';
+        evidence = viteConfig;
+        buildCommand = 'npm run build';
       } else {
-        runtime = 'node'; evidence = 'package.json'; buildCommand = 'npm run build'; startCommand = 'node server.js'; port = 8080;
+        runtime = 'node';
+        evidence = 'package.json';
+        buildCommand = 'npm run build';
+        startCommand = 'npm start';
+        port = 3000;
       }
     } else {
       const goMod = first('go.mod');
@@ -1528,15 +1599,30 @@ export class MongoDatabase implements Database {
       const composer = first('composer.json');
       const dockerfile = first('Dockerfile');
       if (goMod) {
-        runtime = 'go'; evidence = goMod; buildCommand = 'go build -o app'; startCommand = './app'; port = 8080;
+        runtime = 'go';
+        evidence = goMod;
+        buildCommand = 'go build -o app';
+        startCommand = './app';
+        port = 8080;
       } else if (pyFile) {
-        runtime = 'python'; evidence = pyFile; buildCommand = 'pip install -r requirements.txt'; startCommand = 'uvicorn main:app'; port = 8000;
+        runtime = 'python';
+        evidence = pyFile;
+        buildCommand = 'pip install -r requirements.txt';
+        startCommand = 'uvicorn main:app';
+        port = 8000;
       } else if (composer) {
-        runtime = 'php'; evidence = composer; buildCommand = 'composer install'; startCommand = 'php artisan serve'; port = 8000;
+        runtime = 'php';
+        evidence = composer;
+        buildCommand = 'composer install';
+        startCommand = 'php artisan serve';
+        port = 8000;
       } else if (dockerfile) {
-        runtime = 'docker'; evidence = dockerfile; buildCommand = 'docker build .';
+        runtime = 'docker';
+        evidence = dockerfile;
+        buildCommand = 'docker build .';
       } else if (has('index.html')) {
-        runtime = 'static'; evidence = 'index.html';
+        runtime = 'static';
+        evidence = 'index.html';
       }
     }
 
@@ -1813,7 +1899,97 @@ export class MongoDatabase implements Database {
   async deployPad(
     id: string,
   ): Promise<{ project: ProjectSummary; deployment: Deployment } | undefined> {
-    return undefined;
+    const padDoc = await this.collection('pads').findOne({ id });
+    if (!padDoc) return undefined;
+
+    // Pad already deployed to a project — create a new deployment for it.
+    if (padDoc.projectId) {
+      const project = await this.getProject(padDoc.projectId);
+      if (!project) return undefined;
+      const latest = await this.latestDeployment(padDoc.projectId);
+      if (!latest) return undefined;
+      const deployment = await this.createDeployment(padDoc.projectId, {
+        trigger: 'manual',
+        commitSha: Math.random().toString(16).slice(2, 9),
+        commitMessage: 'Deployed from CodePad',
+        author: { name: 'You', avatarUrl: null },
+      });
+      return { project: this.summarizePadProject(project, deployment), deployment };
+    }
+
+    // First deploy — create a project backed by a synthetic codepad repository.
+    const repoId = `codepad_${padDoc.name}`;
+    await this.collection('repositories').updateOne(
+      { id: repoId, userId: padDoc.userId },
+      { $setOnInsert: {
+        _id: repoId,
+        id: repoId,
+        userId: padDoc.userId,
+        fullName: `codepad/${padDoc.name}`,
+        private: true,
+        defaultBranch: 'codepad',
+        updatedAt: isoNow(),
+        pushedAt: isoNow(),
+        createdAt: isoNow(),
+        projectId: null,
+      }},
+      { upsert: true }
+    );
+    const config = {
+      installCommand: null,
+      buildCommand: null,
+      outputDirectory: null,
+      startCommand: padDoc.runtime === 'static' ? null : padDoc.runtime === 'node' ? `node ${padDoc.entry}` : `python ${padDoc.entry}`,
+      port: padDoc.runtime === 'static' ? null : padDoc.runtime === 'node' ? 3000 : 8000,
+      rootDirectory: null,
+    };
+    const project = await this.createProject(
+      padDoc.userId,
+      {
+        name: padDoc.name,
+        repositoryId: repoId,
+        branch: 'codepad',
+        runtime: padDoc.runtime,
+        config,
+        env: [],
+      },
+      newId('proj'),
+    );
+    const deployment = await this.createDeployment(project.id, {
+      trigger: 'manual',
+      commitSha: Math.random().toString(16).slice(2, 9),
+      commitMessage: 'Deployed from CodePad',
+      author: { name: 'You', avatarUrl: null },
+    });
+    await this.collection('pads').updateOne({ id }, { $set: { projectId: project.id } });
+    return {
+      project: this.summarizePadProject(project, deployment),
+      deployment,
+    };
+  }
+
+  private summarizePadProject(project: Project, latest: Deployment): ProjectSummary {
+    const state: DeploymentState = latest.state;
+    return {
+      id: project.id,
+      name: project.name,
+      runtime: project.runtime,
+      state,
+      url: state === 'RUNNING' ? project.url : null,
+      repository: project.repository,
+      branch: project.branch,
+      target: project.target ?? null,
+      updatedAt: project.updatedAt,
+      latest: {
+        id: latest.id,
+        state: latest.state,
+        live: latest.live,
+        sha: latest.commit.sha,
+        message: latest.commit.message,
+        createdAt: latest.createdAt,
+      },
+      recent: [latest.state],
+    };
   }
 
   // ── storage ──────────────────────────────────────────────────────────────────

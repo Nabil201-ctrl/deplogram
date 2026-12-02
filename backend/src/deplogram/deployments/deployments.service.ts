@@ -1,4 +1,4 @@
-import { Inject, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
@@ -24,6 +24,8 @@ const STATUS_GROUPS: Record<string, readonly DeploymentState[]> = {
 
 @Injectable()
 export class DeploymentService {
+  private readonly logger = new Logger(DeploymentService.name);
+
   constructor(
     @Inject(DatabaseService) private readonly db: DatabaseService,
     private readonly nairaCloudDeployments: NairaCloudDeploymentService,
@@ -165,7 +167,8 @@ export class DeploymentService {
     if (!project) throw new NotFoundException('Project not found.');
     try {
       await this.nairaCloudDeployments.deploy(userId, project, fresh);
-    } catch {
+    } catch (error) {
+      this.logger.error(`Redeploy failed for ${fresh.id}: ${error instanceof Error ? error.message : String(error)}`);
       await this.db.finishDeployment(fresh.id, 'DEPLOY_FAILED');
     }
     return (await this.db.getDeployment(fresh.id)) ?? fresh;

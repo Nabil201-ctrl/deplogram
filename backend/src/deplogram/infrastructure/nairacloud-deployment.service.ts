@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureResource, InfrastructureResourceStatus } from '../database/database.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
+import { PlatformDnsService } from './platform-dns.service.js';
 import { INFRASTRUCTURE_EXECUTION_PORT } from './infrastructure-execution.port.js';
 import type { InfrastructureExecutionPort } from './infrastructure-execution.port.js';
 import type { Deployment, Project } from '../types.js';
@@ -45,6 +46,7 @@ export class NairaCloudDeploymentService {
   constructor(
     private readonly database: DatabaseService,
     private readonly controlPlane: NairaCloudControlPlaneClient,
+    private readonly platformDns: PlatformDnsService,
     @Inject(INFRASTRUCTURE_EXECUTION_PORT)
     private readonly execution: InfrastructureExecutionPort,
   ) {}
@@ -64,21 +66,33 @@ export class NairaCloudDeploymentService {
     const config = deployment.config;
     const isStatic = project.runtime === 'static' || project.runtime === 'vite';
     const outputDirectory = (config.outputDirectory ?? (isStatic ? 'dist' : null))?.trim() || null;
+
+    // Runtime defaults so backend projects don't need manual config.
+    const defaultStartCommand = project.runtime === 'node' ? 'npm start'
+      : project.runtime === 'python' ? 'python3 -m http.server "$PORT"'
+      : project.runtime === 'go' ? './app'
+      : project.runtime === 'php' ? 'php artisan serve'
+      : null;
+    const defaultPort = project.runtime === 'node' ? 3000
+      : project.runtime === 'python' ? 8000
+      : project.runtime === 'go' ? 8080
+      : project.runtime === 'php' ? 8000
+      : null;
+
     const startCommand = isStatic
       ? `python3 -m http.server "$PORT" --directory ${outputDirectory ?? 'dist'}`
-      : config.startCommand?.trim();
-    const port = isStatic ? 3000 : config.port;
+      : (config.startCommand?.trim() ?? defaultStartCommand);
+    const port = config.port ?? defaultPort ?? (isStatic ? 3000 : null);
     if (!startCommand || !port || port < 1 || port > 65535) {
       throw new UnprocessableEntityException(
         'This project needs a valid start command and application port before it can be deployed.',
       );
     }
-    if (project.runtime === 'docker') {
-      throw new UnprocessableEntityException('Dockerfile deployments are not supported by the current NairaCloud release worker yet.');
-    }
     if (isStatic && !outputDirectory) {
       throw new UnprocessableEntityException('Set the build output directory (for example dist) before deploying a static site.');
     }
+
+    const healthPath = (config.healthPath ?? '/').trim() || '/';
 
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
@@ -92,7 +106,7 @@ export class NairaCloudDeploymentService {
     const resource = readiness;
 
     const repository = (await db.getRepositories(userId)).find(
-      (candidate) => candidate.fullName === project.repository,
+      (candidate) => candidate.id === project.repository,
     );
     if (!repository) {
       throw new UnprocessableEntityException(
@@ -124,6 +138,7 @@ export class NairaCloudDeploymentService {
       env,
       startCommand,
       port,
+      healthPath,
     }, workspace.id);
 
     if (!response?.id) {
@@ -290,18 +305,51 @@ export class NairaCloudDeploymentService {
       const workspace = await this.database.engine.currentWorkspace(userId);
       const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspace.id);
       const db = this.database.engine;
+
+      // Resolve instance hostname + IP for automatic platform DNS (A/AAAA records).
+      let instanceHostname: string | null = null;
+      let instanceIp: string | null = null;
+      const project = await db.getProject(deployment.projectId);
+      if (project?.target?.provider === 'nairacloud' && project.target.resourceId) {
+        try {
+          const resource = await db.getInfrastructureResource(workspace.id, project.target.resourceId);
+          if (resource?.legacyResourceId) {
+            const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
+            instanceHostname = instance.hostname ?? null;
+            instanceIp = instance.ip ?? null;
+          }
+        } catch {
+          // instance lookup is best-effort
+        }
+      }
+
       if ((release.status === 'ACTIVE' || release.status === 'SUPERSEDED') && release.url) {
         await this.persistProductionUrl(deployment.projectId, deployment.id, release.url);
       }
       if (release.status === 'ACTIVE' && release.isActive) {
         await db.finishDeployment(deployment.id, 'RUNNING');
-        // NairaCloud is the production source of truth. Reassert the pointer
-        // even when this deployment's local live flag is already true.
         await db.markLive(deployment.projectId, deployment.id);
+        // Auto-create platform DNS A/AAAA records for the live hostname.
+        if (instanceHostname && instanceIp && project) {
+          const routes: { label: string; originPort: number; customDomains?: string[] }[] = [
+            {
+              label: 'web',
+              originPort: project.config?.port ?? 3000,
+              customDomains: [],
+            },
+          ];
+          try {
+            await this.platformDns.syncInstance(
+              { id: deployment.id, hostname: instanceHostname },
+              routes,
+              instanceIp,
+              null,
+            );
+          } catch {
+            // DNS is best-effort; deployment is already live.
+          }
+        }
       } else if (release.status === 'ACTIVE' || release.status === 'SUPERSEDED') {
-        // This artifact was activated in the past but is no longer the
-        // instance's current production pointer. Keep its deployment history
-        // successful without leaving a stale live flag behind.
         await db.finishDeployment(deployment.id, 'RUNNING');
         if (deployment.live) {
           await db.unmarkLive(deployment.projectId, deployment.id);

@@ -42,6 +42,11 @@ class ProjectConfigDto {
   @IsOptional()
   @IsString()
   rootDirectory?: string | null;
+
+  @ApiPropertyOptional({ example: '/health' })
+  @IsOptional()
+  @IsString()
+  healthPath?: string | null;
 }
 
 export class EnvVarValueDto {
@@ -231,6 +236,7 @@ export class ProjectDto extends ProjectSummaryDto {
     startCommand: string | null;
     port: number | null;
     rootDirectory: string | null;
+    healthPath: string | null;
   };
 
   @ApiProperty({ type: [ProjectEnvVarDto] })

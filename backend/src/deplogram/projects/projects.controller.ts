@@ -91,7 +91,7 @@ export class ProjectsController {
   @ApiResponse({ status: 404, description: 'Project not found' })
   async getProject(@Req() req: Request, @Param('id') id: string) {
     const userId = requireUser(req).id;
-    const project = await this.projects.getProject(id, userId);
+    const project = await this.projects.getProjectDetail(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
     return project;
   }

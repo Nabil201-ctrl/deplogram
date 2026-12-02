@@ -33,6 +33,7 @@ export type NairaCloudInstance = {
   hostname?: string;
   status?: string;
   region?: string;
+  ip?: string;
   plan?: { cpu?: number; ramMb?: number; storageGb?: number };
   allocatedCpu?: number;
   allocatedRamMb?: number;
@@ -94,7 +95,9 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
       throw new ServiceUnavailableException('Internal infrastructure URL must be a valid HTTPS origin.');
     }
     const body = payload === undefined ? '' : JSON.stringify(payload);
-    const timestamp = String(Date.now());
+    // The NairaCloud guard (shared with the node-agent protocol) expects a Unix
+    // timestamp in seconds; milliseconds are rejected as stale.
+    const timestamp = String(Math.floor(Date.now() / 1000));
     const nonce = randomBytes(24).toString('hex');
     const bodyHash = createHash('sha256').update(body).digest('hex');
     const canonical = [this.serviceId, timestamp, nonce, method, pathAndQuery, bodyHash].join('\n');
