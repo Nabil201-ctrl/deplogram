@@ -128,7 +128,7 @@ export type CreateProjectInput = {
   repositoryId: string
   branch: string
   runtime: string
-  config: { buildCommand: string | null; startCommand: string | null; port: number | null; rootDirectory: string | null }
+  config: { installCommand?: string | null; buildCommand: string | null; outputDirectory?: string | null; startCommand: string | null; port: number | null; rootDirectory: string | null }
   env: { key: string; value: string }[]
   /** Omit to let Deplogram allocate a free-tier instance automatically. */
   target?: { provider: 'nairacloud'; resourceId: string }

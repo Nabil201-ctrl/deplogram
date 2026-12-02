@@ -109,7 +109,9 @@ export interface AccountSettings {
 
 export interface ProjectConfig {
   runtimeVersion: string;
+  installCommand?: string | null;
   buildCommand: string | null;
+  outputDirectory?: string | null;
   startCommand: string | null;
   port: number | null;
   rootDirectory?: string | null;
@@ -181,7 +183,9 @@ export interface CreateProjectInput {
   branch: string;
   runtime: string;
   config: {
+    installCommand?: string | null;
     buildCommand: string | null;
+    outputDirectory?: string | null;
     startCommand: string | null;
     port: number | null;
     rootDirectory?: string | null;
@@ -195,7 +199,9 @@ export interface ProjectUpdate {
   name?: string;
   branch?: string;
   config?: {
+    installCommand?: string | null;
     buildCommand?: string | null;
+    outputDirectory?: string | null;
     startCommand?: string | null;
     port?: number | null;
     rootDirectory?: string | null;
@@ -220,7 +226,9 @@ export interface DeploymentCommit {
 
 export interface DeploymentConfigSnapshot {
   runtimeVersion: string;
+  installCommand?: string | null;
   buildCommand: string | null;
+  outputDirectory?: string | null;
   startCommand: string | null;
   /** null for static sites (served from storage, no container). */
   port: number | null;
@@ -363,7 +371,9 @@ export interface GitDetection {
   runtime: string | null;
   /** What gave it away: "package.json (next)", "go.mod", … */
   evidence: string | null;
+  installCommand?: string | null;
   buildCommand: string | null;
+  outputDirectory?: string | null;
   startCommand: string | null;
   port: number | null;
   /** Variable names from .env.example, if the repo has one. Values are never read. */

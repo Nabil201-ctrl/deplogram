@@ -13,10 +13,20 @@ import {
 import { Type } from 'class-transformer';
 
 class ProjectConfigDto {
+  @ApiPropertyOptional({ example: 'npm ci' })
+  @IsOptional()
+  @IsString()
+  installCommand?: string | null;
+
   @ApiPropertyOptional({ example: 'npm run build' })
   @IsOptional()
   @IsString()
   buildCommand?: string | null;
+
+  @ApiPropertyOptional({ example: 'dist' })
+  @IsOptional()
+  @IsString()
+  outputDirectory?: string | null;
 
   @ApiPropertyOptional({ example: 'npm start' })
   @IsOptional()
@@ -87,7 +97,9 @@ export class CreateProjectDto {
 
   @ApiProperty({ type: ProjectConfigDto })
   config: {
+    installCommand?: string | null;
     buildCommand: string | null;
+    outputDirectory?: string | null;
     startCommand: string | null;
     port: number | null;
     rootDirectory: string | null;
@@ -117,7 +129,9 @@ export class ProjectUpdateDto {
   @ApiPropertyOptional({ type: ProjectConfigDto })
   @IsOptional()
   config?: {
+    installCommand?: string | null;
     buildCommand?: string | null;
+    outputDirectory?: string | null;
     startCommand?: string | null;
     port?: number | null;
     rootDirectory?: string | null;
@@ -211,7 +225,9 @@ export class ProjectDto extends ProjectSummaryDto {
   @ApiProperty({ type: ProjectConfigDto })
   config: {
     runtimeVersion: string;
+    installCommand?: string | null;
     buildCommand: string | null;
+    outputDirectory?: string | null;
     startCommand: string | null;
     port: number | null;
     rootDirectory: string | null;

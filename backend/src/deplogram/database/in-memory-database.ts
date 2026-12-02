@@ -126,7 +126,9 @@ const MAX_REQUEST_LOG = 5000;
 const MAX_ACTIVITY_LOG = 500;
 
 interface ProjectConfigInput {
+  installCommand?: string | null;
   buildCommand: string | null;
+  outputDirectory?: string | null;
   startCommand: string | null;
   port: number | null;
   rootDirectory: string | null;
@@ -601,7 +603,9 @@ export class InMemoryDatabase implements Database {
       envCount: 0,
       config: {
         runtimeVersion: this.defaultRuntimeVersion(input.runtime),
+        installCommand: input.config.installCommand ?? null,
         buildCommand: input.config.buildCommand,
+        outputDirectory: input.config.outputDirectory ?? null,
         startCommand: input.config.startCommand,
         port: input.config.port,
         rootDirectory: input.config.rootDirectory,
@@ -648,7 +652,9 @@ export class InMemoryDatabase implements Database {
       name?: string;
       branch?: string;
       config?: {
+        installCommand?: string | null;
         buildCommand?: string | null;
+        outputDirectory?: string | null;
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
@@ -661,8 +667,12 @@ export class InMemoryDatabase implements Database {
     if (update.branch !== undefined) project.branch = update.branch;
     const config = project.config;
     if (update.config) {
+      if (update.config.installCommand !== undefined)
+        config.installCommand = update.config.installCommand;
       if (update.config.buildCommand !== undefined)
         config.buildCommand = update.config.buildCommand;
+      if (update.config.outputDirectory !== undefined)
+        config.outputDirectory = update.config.outputDirectory;
       if (update.config.startCommand !== undefined)
         config.startCommand = update.config.startCommand;
       if (update.config.port !== undefined) config.port = update.config.port;
@@ -798,7 +808,9 @@ export class InMemoryDatabase implements Database {
       url: null,
       config: {
         runtimeVersion: project.config.runtimeVersion,
+        installCommand: project.config.installCommand ?? null,
         buildCommand: project.config.buildCommand,
+        outputDirectory: project.config.outputDirectory ?? null,
         startCommand: project.config.startCommand,
         port: project.config.port,
         rootDirectory: project.config.rootDirectory,
@@ -1597,7 +1609,9 @@ export class InMemoryDatabase implements Database {
       });
     }
     const config: ProjectConfigInput = {
+      installCommand: null,
       buildCommand: null,
+      outputDirectory: null,
       startCommand: pad.runtime === 'static' ? null : pad.runtime === 'node' ? `node ${pad.entry}` : `python ${pad.entry}`,
       port: pad.runtime === 'static' ? null : pad.runtime === 'node' ? 3000 : 8000,
       rootDirectory: null,

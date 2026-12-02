@@ -55,7 +55,9 @@ export class ProjectsService {
     branch: string;
     runtime: string;
     config: {
+      installCommand?: string | null;
       buildCommand: string | null;
+      outputDirectory?: string | null;
       startCommand: string | null;
       port: number | null;
       rootDirectory?: string | null;
@@ -124,7 +126,9 @@ export class ProjectsService {
     const project = await this.db.createProject(userId, {
       ...input,
       config: {
+        installCommand: input.config?.installCommand ?? null,
         buildCommand: input.config?.buildCommand ?? null,
+        outputDirectory: input.config?.outputDirectory ?? null,
         startCommand: input.config?.startCommand ?? null,
         port: input.config?.port ?? null,
         rootDirectory: input.config?.rootDirectory ?? null,
@@ -287,7 +291,9 @@ export class ProjectsService {
       liveDeploymentId: project.liveDeploymentId,
       envCount: project.env.length,
       config: project.config,
-      env: project.env,
+      // Never expose persisted secret values through GET /projects/:id.
+      // The deployment service reads the full values directly from the database.
+      env: project.env.map(({ key, updatedAt }) => ({ key, updatedAt, value: null })),
     };
   }
 

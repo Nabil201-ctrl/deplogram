@@ -133,7 +133,9 @@ export function NewDeployment() {
       ...(autoTarget ? {} : { target: { provider: "nairacloud" as const, resourceId: v.targetInstanceId } }),
       runtime: v.runtime,
       config: {
+        installCommand: v.installCommand || null,
         buildCommand: v.buildCommand || null,
+        outputDirectory: v.outputDirectory || null,
         startCommand: isStatic ? null : v.startCommand || null,
         port: isStatic ? null : Number(v.port),
         rootDirectory: v.rootDirectory || null,
