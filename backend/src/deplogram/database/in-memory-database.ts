@@ -141,7 +141,7 @@ export class InMemoryDatabase implements Database {
   /** workspaceId -> owning userId */
   readonly workspaceOwner = new Map<string, string>();
   /** userId -> GitHub OAuth connection */
-  readonly gitConnections = new Map<string, { connected: boolean; account: string | null; accessToken: string | null }>();
+  readonly gitConnections = new Map<string, { connected: boolean; account: string | null; accessToken: string | null; lastSyncedAt: string | null }>();
   readonly infrastructureTenantMappings = new Map<string, import('./database.js').InfrastructureTenantMapping>();
   readonly infrastructureOrganizationMappings = new Map<string, import('./database.js').InfrastructureOrganizationMapping>();
   readonly infrastructureSshKeys = new Map<string, import('./database.js').InfrastructureSshKey>();
@@ -1189,6 +1189,8 @@ export class InMemoryDatabase implements Database {
       provider: 'github',
       connected,
       account: connected ? connection?.account ?? null : null,
+      accessToken: connected ? (connection?.accessToken ?? undefined) : undefined,
+      lastSyncedAt: connected ? (connection?.lastSyncedAt ?? undefined) : undefined,
     };
   }
 
@@ -1329,13 +1331,13 @@ export class InMemoryDatabase implements Database {
     const userId = state;
     if (!userId) throw new Error('GitHub OAuth callback is missing the state (user id)');
     const account = await this.fetchGitHubAccount(accessToken);
-    this.gitConnections.set(userId, { connected: true, account, accessToken });
-    await this.syncGitHubRepositories(userId, accessToken);
+    this.gitConnections.set(userId, { connected: true, account, accessToken, lastSyncedAt: null });
+    await this.syncRepositories(userId, accessToken);
     return { userId, account };
   }
 
   /** Pull the connected account's repositories from GitHub and seed them locally. */
-  private async syncGitHubRepositories(userId: string, accessToken: string): Promise<void> {
+  async syncRepositories(userId: string, accessToken: string): Promise<void> {
     let repos: Array<{ id: number; full_name: string; private: boolean; default_branch: string; updated_at: string }> = [];
     try {
       let page = 1;
@@ -1375,6 +1377,12 @@ export class InMemoryDatabase implements Database {
         userId,
       });
       await this.syncGitHubBranches(repoId, accessToken, repo.full_name);
+    }
+
+    // Record when this user's repositories were last synced from GitHub.
+    const existing = this.gitConnections.get(userId);
+    if (existing) {
+      this.gitConnections.set(userId, { ...existing, lastSyncedAt: new Date().toISOString() });
     }
   }
 

@@ -85,3 +85,14 @@ export class SetRootDirectoryDto {
   @ApiProperty({ example: 'src' })
   directoryPath: string;
 }
+
+export class GitRepositorySyncDto {
+  @ApiProperty({ example: true })
+  synced: boolean;
+
+  @ApiProperty({ example: '2026-12-02T06:30:00.000Z' })
+  lastSyncedAt: string;
+
+  @ApiProperty({ type: [GitRepositoryDto] })
+  repositories: GitRepositoryDto[];
+}

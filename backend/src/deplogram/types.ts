@@ -332,6 +332,8 @@ export interface GitConnection {
   provider: 'github';
   connected: boolean;
   account: string | null;
+  accessToken?: string;
+  lastSyncedAt?: string;
 }
 
 export interface GitRepository {

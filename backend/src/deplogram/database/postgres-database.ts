@@ -202,7 +202,8 @@ CREATE TABLE IF NOT EXISTS git_connections (
   provider TEXT NOT NULL DEFAULT 'github',
   connected BOOLEAN NOT NULL DEFAULT FALSE,
   account TEXT,
-  access_token TEXT
+  access_token TEXT,
+  last_synced_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS nairacloud_connections (
@@ -1395,9 +1396,15 @@ export class PostgresDatabase {
   }
 
   async getConnection(userId: string): Promise<GitConnection> {
-    const { rows } = await this.pool.query('SELECT connected, account FROM git_connections WHERE user_id = $1 LIMIT 1', [userId]);
+    const { rows } = await this.pool.query('SELECT connected, account, access_token, last_synced_at FROM git_connections WHERE user_id = $1 LIMIT 1', [userId]);
     const connected = Boolean(rows[0]?.connected);
-    return { provider: 'github', connected, account: connected ? (rows[0].account ?? null) : null };
+    return {
+      provider: 'github',
+      connected,
+      account: connected ? (rows[0].account ?? null) : null,
+      accessToken: connected ? (rows[0].access_token ?? undefined) : undefined,
+      lastSyncedAt: connected ? (rows[0].last_synced_at ?? undefined) : undefined,
+    };
   }
 
   async getRepositories(userId: string, q?: string): Promise<GitRepository[]> {
@@ -1489,12 +1496,12 @@ export class PostgresDatabase {
       'INSERT INTO git_connections (user_id, provider, connected, account, access_token) VALUES ($1,$2,TRUE,$3,$4) ON CONFLICT (user_id) DO UPDATE SET connected = TRUE, account = $3, access_token = $4',
       [userId, 'github', account, accessToken],
     );
-    await this.syncGitHubRepositories(userId, accessToken);
+    await this.syncRepositories(userId, accessToken);
     return { userId, account };
   }
 
   /** Pull the connected account's repositories from GitHub and seed them locally. */
-  private async syncGitHubRepositories(userId: string, accessToken: string): Promise<void> {
+  async syncRepositories(userId: string, accessToken: string): Promise<void> {
     let repos: Array<{ id: number; full_name: string; private: boolean; default_branch: string; updated_at: string }> = [];
     try {
       let page = 1;
@@ -1525,6 +1532,12 @@ export class PostgresDatabase {
       );
       await this.syncGitHubBranches(repoId, accessToken, repo.full_name);
     }
+
+    // Record when this user's repositories were last synced from GitHub.
+    await this.pool.query(
+      'UPDATE git_connections SET last_synced_at = $1 WHERE user_id = $2',
+      [new Date().toISOString(), userId],
+    );
   }
 
   /** Pull branches for one repository from GitHub. */

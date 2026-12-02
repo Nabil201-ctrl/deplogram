@@ -1273,7 +1273,12 @@ export class MongoDatabase implements Database {
   async getConnection(userId: string): Promise<GitConnection> {
     const doc = await this.collection('gitConnections').findOne({ userId });
     if (!doc) return { provider: 'github', connected: false, account: null };
-    return { provider: 'github', connected: doc.connected, account: doc.account };
+    return {
+      provider: 'github',
+      connected: doc.connected,
+      account: doc.account,
+      accessToken: doc.accessToken ?? undefined,
+    };
   }
 
   async getRepositories(userId: string, q?: string): Promise<GitRepository[]> {
@@ -1571,7 +1576,7 @@ export class MongoDatabase implements Database {
       { $set: { connected: true, account, accessToken }, $setOnInsert: { _id: newId('gitconn'), userId } },
       { upsert: true },
     );
-    await this.syncGitHubRepositories(userId, accessToken);
+    await this.syncRepositories(userId, accessToken);
     return { userId, account };
   }
 
@@ -1585,7 +1590,7 @@ export class MongoDatabase implements Database {
     throw new Error('GitHub account login not found');
   }
 
-  private async syncGitHubRepositories(userId: string, accessToken: string): Promise<void> {
+  async syncRepositories(userId: string, accessToken: string): Promise<void> {
     let repos: Array<{ id: number; full_name: string; private: boolean; default_branch: string; updated_at: string }> = [];
     try {
       let page = 1;
@@ -1618,6 +1623,12 @@ export class MongoDatabase implements Database {
       );
       await this.syncGitHubBranches(repoId, accessToken, repo.full_name);
     }
+
+    // Record when this user's repositories were last synced from GitHub.
+    await this.collection('gitConnections').updateOne(
+      { userId },
+      { $set: { lastSyncedAt: new Date().toISOString() } },
+    );
   }
 
   private async syncGitHubBranches(repoId: string, accessToken: string, fullName: string): Promise<void> {

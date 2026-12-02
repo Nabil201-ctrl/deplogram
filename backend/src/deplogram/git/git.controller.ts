@@ -33,6 +33,7 @@ import {
   DirectoryItemDto,
   DirectoryContentsDto,
   SetRootDirectoryDto,
+  GitRepositorySyncDto,
 } from './dto.js';
 import { GitInstallationDto, GitConnectionResultDto } from '../account/dto.js';
 import { requireUser } from '../auth/require-auth.js';
@@ -116,6 +117,28 @@ export class GitController {
   async repositories(@Req() req: Request, @Query('q') q?: string) {
     const userId = requireUser(req).id;
     return this.store.getRepositories(userId, q);
+  }
+
+  @Post('repositories/sync')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Re-sync repositories from GitHub (refreshes the repo list)' })
+  @ApiResponse({ status: 200, description: 'Synced repositories', type: GitRepositorySyncDto })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'GitHub account not connected' })
+  async syncRepositories(@Req() req: Request) {
+    const userId = requireUser(req).id;
+    const connection = await this.store.getConnection(userId);
+    if (!connection.connected || !connection.accessToken) {
+      throw new NotFoundException('GitHub account not connected. Connect your GitHub account first.');
+    }
+    await this.store.syncRepositories(userId, connection.accessToken);
+    const repositories = await this.store.getRepositories(userId);
+    const updated = await this.store.getConnection(userId);
+    return {
+      synced: true,
+      lastSyncedAt: updated.lastSyncedAt ?? new Date().toISOString(),
+      repositories,
+    };
   }
 
   @Get('repositories/:repositoryId/branches')
