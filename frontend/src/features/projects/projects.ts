@@ -57,7 +57,9 @@ export const projectSchema = projectSummarySchema.extend({
   envCount: z.number(),
   config: z.object({
     runtimeVersion: z.string(),
+    installCommand: z.string().nullable().optional(),
     buildCommand: z.string().nullable(),
+    outputDirectory: z.string().nullable().optional(),
     startCommand: z.string().nullable(),
     port: z.number().nullable(),
     rootDirectory: z.string().nullable(),
