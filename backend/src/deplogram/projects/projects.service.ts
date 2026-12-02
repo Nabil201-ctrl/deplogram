@@ -228,6 +228,44 @@ export class ProjectsService {
     return this.db.getProject(id);
   }
 
+  /** Add or replace custom domains for a project. */
+  async setCustomDomains(
+    id: string,
+    userId: string,
+    domains: string[],
+  ): Promise<Project | undefined> {
+    await this.requireOwnedProject(id, userId);
+    const normalized = domains
+      .map((d) => String(d).trim().toLowerCase())
+      .filter((d, i, arr) => d && arr.indexOf(d) === i);
+    await this.db.updateProject(id, {
+      name: undefined,
+      branch: undefined,
+      config: { customDomains: normalized.length ? normalized : null },
+    });
+    return this.db.getProject(id);
+  }
+
+  /** Remove a single custom domain from a project. */
+  async removeCustomDomain(
+    id: string,
+    userId: string,
+    domain: string,
+  ): Promise<Project | undefined> {
+    await this.requireOwnedProject(id, userId);
+    const project = await this.db.getProject(id);
+    if (!project) return undefined;
+    const current = (project.config?.customDomains ?? []).map((d) => String(d).trim().toLowerCase());
+    const target = String(domain).trim().toLowerCase();
+    const next = current.filter((d) => d !== target);
+    await this.db.updateProject(id, {
+      name: undefined,
+      branch: undefined,
+      config: { customDomains: next.length ? next : null },
+    });
+    return this.db.getProject(id);
+  }
+
   async deleteProject(id: string, userId: string): Promise<void> {
     await this.requireOwnedProject(id, userId);
     await this.db.deleteProject(id);

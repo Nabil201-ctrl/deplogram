@@ -231,6 +231,7 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     startCommand: string;
     port: number;
     healthPath?: string;
+    customDomains?: string[] | null;
   }, workspaceId: string): Promise<{ id: string; deploymentId: string; status: string; url?: string | null; artifactSha256?: string | null }> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
     const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/releases`;

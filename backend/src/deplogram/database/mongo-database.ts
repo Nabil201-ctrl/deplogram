@@ -717,6 +717,7 @@ export class MongoDatabase implements Database {
         port: number | null;
         rootDirectory?: string | null;
         healthPath?: string | null;
+        customDomains?: string[] | null;
       };
       env: { key: string; value: string }[];
       target?: import('../types.js').ProjectDeploymentTarget | null;
@@ -749,6 +750,7 @@ export class MongoDatabase implements Database {
         port: input.config.port,
         rootDirectory: input.config.rootDirectory ?? null,
         healthPath: input.config.healthPath ?? null,
+        customDomains: input.config.customDomains ?? null,
       },
       env: input.env.map((e: { key: string; value: string }) => ({ key: e.key, value: e.value, updatedAt: now })),
       target: input.target ?? null,
@@ -821,6 +823,8 @@ export class MongoDatabase implements Database {
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
+        healthPath?: string | null;
+        customDomains?: string[] | null;
       };
     },
   ): Promise<Project | undefined> {
@@ -834,6 +838,8 @@ export class MongoDatabase implements Database {
       if (update.config.startCommand !== undefined) set['config.startCommand'] = update.config.startCommand;
       if (update.config.port !== undefined) set['config.port'] = update.config.port;
       if (update.config.rootDirectory !== undefined) set['config.rootDirectory'] = update.config.rootDirectory;
+      if (update.config.healthPath !== undefined) set['config.healthPath'] = update.config.healthPath;
+      if (update.config.customDomains !== undefined) set['config.customDomains'] = update.config.customDomains;
     }
     await this.collection('projects').updateOne({ id }, { $set: set });
     const doc = await this.collection('projects').findOne({ id });

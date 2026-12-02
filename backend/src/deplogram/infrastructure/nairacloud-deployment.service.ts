@@ -124,6 +124,7 @@ export class NairaCloudDeploymentService {
         .filter((item) => item.value !== null)
         .map((item) => [item.key, item.value as string]),
     );
+    const customDomains = config.customDomains ?? null;
     const response = await this.execution.submitRelease({
       deploymentId: deployment.id,
       instanceId: resource.legacyResourceId!,
@@ -139,6 +140,7 @@ export class NairaCloudDeploymentService {
       startCommand,
       port,
       healthPath,
+      customDomains,
     }, workspace.id);
 
     if (!response?.id) {
@@ -331,11 +333,12 @@ export class NairaCloudDeploymentService {
         await db.markLive(deployment.projectId, deployment.id);
         // Auto-create platform DNS A/AAAA records for the live hostname.
         if (instanceHostname && instanceIp && project) {
+          const customDomains = project.config?.customDomains ?? [];
           const routes: { label: string; originPort: number; customDomains?: string[] }[] = [
             {
               label: 'web',
               originPort: project.config?.port ?? 3000,
-              customDomains: [],
+              customDomains,
             },
           ];
           try {

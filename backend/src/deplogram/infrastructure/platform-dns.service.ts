@@ -95,52 +95,51 @@ export class PlatformDnsService {
         byName.set(name, list);
       }
 
+      // Sync platform hostnames (A/AAAA records pointing to node IP)
       for (const host of desired) {
-        const name = this.relativeName(host);
-        if (name === null) continue;
-        const existing = byName.get(name) ?? [];
+        await this.syncHostRecords(byName, host, hasIpv4 ? ip : null, hasIpv6 ? ipv6 : null);
+      }
 
-        if (hasIpv4) {
-          const goodA = existing.find((r) => r.type === 'A' && r.value === ip);
-          const conflictsA = existing.filter(
-            (r) => PLATFORM_MANAGED_TYPES.has(r.type) && r !== goodA && r.type !== 'AAAA',
+      // Sync custom domains (CNAME pointing to platform hostname, or A to node IP for root domains)
+      for (const route of routes) {
+        for (const customDomain of route.customDomains ?? []) {
+          const h = String(customDomain).trim().toLowerCase();
+          if (!h) continue;
+          // Custom domain CNAME points to the platform hostname
+          const cnameTarget = platformHostsForRoute([route], instance.hostname).values().next().value ?? h;
+          const existing = byName.get(this.relativeName(h) ?? h) ?? [];
+          const goodCname = existing.find((r) => r.type === 'CNAME' && r.value === cnameTarget);
+          const conflicts = existing.filter(
+            (r) => PLATFORM_MANAGED_TYPES.has(r.type) && r !== goodCname,
           );
-          if (goodA && conflictsA.length === 0) {
-          } else {
-            for (const record of conflictsA) {
-              await this.deleteRecord(record.id);
-            }
-            if (!goodA) {
-              await this.createRecord(name, ip, 'A');
-              byName.set(name, [
-                ...(byName.get(name) ?? []),
-                { id: '', name, type: 'A', value: ip },
-              ]);
-            }
+          if (goodCname && conflicts.length === 0) continue;
+          for (const record of conflicts) {
+            await this.deleteRecord(record.id);
+          }
+          if (!goodCname) {
+            await this.createRecord(this.relativeName(h) ?? h, cnameTarget, 'CNAME');
           }
         }
+      }
 
-        if (hasIpv6) {
-          const goodAaaa = existing.find((r) => r.type === 'AAAA' && r.value === ipv6);
-          const conflictsAaaa = existing.filter(
-            (r) => PLATFORM_MANAGED_TYPES.has(r.type) && r !== goodAaaa && r.type !== 'A',
-          );
-          if (goodAaaa && conflictsAaaa.length === 0) {
-          } else {
-            for (const record of conflictsAaaa) {
+      // Remove stale custom domains that are no longer configured
+      for (const route of previousRoutes) {
+        for (const customDomain of route.customDomains ?? []) {
+          const h = String(customDomain).trim().toLowerCase();
+          if (!h) continue;
+          if (routes.some((r) => (r.customDomains ?? []).includes(customDomain))) continue;
+          const name = this.relativeName(h);
+          if (name === null) continue;
+          const existing = byName.get(name) ?? [];
+          for (const record of existing) {
+            if (PLATFORM_MANAGED_TYPES.has(record.type)) {
               await this.deleteRecord(record.id);
-            }
-            if (!goodAaaa) {
-              await this.createRecord(name, ipv6, 'AAAA');
-              byName.set(name, [
-                ...(byName.get(name) ?? []),
-                { id: '', name, type: 'AAAA', value: ipv6 },
-              ]);
             }
           }
         }
       }
 
+      // Remove stale platform hostnames
       for (const host of previous) {
         if (desired.has(host)) continue;
         const name = this.relativeName(host);
@@ -161,6 +160,57 @@ export class PlatformDnsService {
     }
   }
 
+  private async syncHostRecords(
+    byName: Map<string, DnsRecord[]>,
+    host: string,
+    ipv4?: string | null,
+    ipv6?: string | null,
+  ): Promise<void> {
+    const name = this.relativeName(host);
+    if (name === null) return;
+    const existing = byName.get(name) ?? [];
+
+    if (ipv4) {
+      const goodA = existing.find((r) => r.type === 'A' && r.value === ipv4);
+      const conflictsA = existing.filter(
+        (r) => PLATFORM_MANAGED_TYPES.has(r.type) && r !== goodA && r.type !== 'AAAA',
+      );
+      if (goodA && conflictsA.length === 0) {
+      } else {
+        for (const record of conflictsA) {
+          await this.deleteRecord(record.id);
+        }
+        if (!goodA) {
+          await this.createRecord(name, ipv4, 'A');
+          byName.set(name, [
+            ...(byName.get(name) ?? []),
+            { id: '', name, type: 'A', value: ipv4 },
+          ]);
+        }
+      }
+    }
+
+    if (ipv6) {
+      const goodAaaa = existing.find((r) => r.type === 'AAAA' && r.value === ipv6);
+      const conflictsAaaa = existing.filter(
+        (r) => PLATFORM_MANAGED_TYPES.has(r.type) && r !== goodAaaa && r.type !== 'A',
+      );
+      if (goodAaaa && conflictsAaaa.length === 0) {
+      } else {
+        for (const record of conflictsAaaa) {
+          await this.deleteRecord(record.id);
+        }
+        if (!goodAaaa) {
+          await this.createRecord(name, ipv6, 'AAAA');
+          byName.set(name, [
+            ...(byName.get(name) ?? []),
+            { id: '', name, type: 'AAAA', value: ipv6 },
+          ]);
+        }
+      }
+    }
+  }
+
   private async listRecords(): Promise<DnsRecord[]> {
     const data = await this.request<{ records?: DnsRecord[] }>(
       'GET',
@@ -169,7 +219,7 @@ export class PlatformDnsService {
     return data.records ?? [];
   }
 
-  private async createRecord(name: string, value: string, type: 'A' | 'AAAA'): Promise<void> {
+  private async createRecord(name: string, value: string, type: 'A' | 'AAAA' | 'CNAME'): Promise<void> {
     await this.request('POST', `/v2/domains/${encodeURIComponent(this.zone)}/records`, {
       name,
       type,

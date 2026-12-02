@@ -116,6 +116,7 @@ export interface ProjectConfig {
   port: number | null;
   rootDirectory?: string | null;
   healthPath?: string | null;
+  customDomains?: string[] | null;
 }
 
 export interface ProjectEnvVar {
@@ -235,6 +236,7 @@ export interface DeploymentConfigSnapshot {
   port: number | null;
   rootDirectory?: string | null;
   healthPath?: string | null;
+  customDomains?: string[] | null;
 }
 
 export interface Deployment {

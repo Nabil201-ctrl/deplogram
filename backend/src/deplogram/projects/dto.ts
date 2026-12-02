@@ -7,6 +7,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsNumber,
+  IsArray,
   IsIn,
   ValidateNested,
 } from 'class-validator';
@@ -47,6 +48,12 @@ class ProjectConfigDto {
   @IsOptional()
   @IsString()
   healthPath?: string | null;
+
+  @ApiPropertyOptional({ type: [String], example: ['example.com', 'www.example.com'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  customDomains?: string[] | null;
 }
 
 export class EnvVarValueDto {
@@ -108,6 +115,8 @@ export class CreateProjectDto {
     startCommand: string | null;
     port: number | null;
     rootDirectory: string | null;
+    healthPath: string | null;
+    customDomains: string[] | null;
   };
 
   @ApiProperty({ type: [EnvVarValueDto], example: [{ key: 'SECRET', value: 'value' }] })
@@ -140,6 +149,8 @@ export class ProjectUpdateDto {
     startCommand?: string | null;
     port?: number | null;
     rootDirectory?: string | null;
+    healthPath?: string | null;
+    customDomains?: string[] | null;
   };
 }
 
@@ -213,6 +224,9 @@ export class ProjectSummaryDto {
   @ApiPropertyOptional({ type: ProjectDeploymentRefDto })
   latest: ProjectDeploymentRefDto | null;
 
+  @ApiProperty({ type: [String], example: ['example.com', 'www.example.com'] })
+  customDomains: string[];
+
   @ApiProperty({ type: [String], example: ['RUNNING', 'RUNNING', 'RUNNING'] })
   recent: string[];
 }
@@ -237,6 +251,7 @@ export class ProjectDto extends ProjectSummaryDto {
     port: number | null;
     rootDirectory: string | null;
     healthPath: string | null;
+    customDomains: string[] | null;
   };
 
   @ApiProperty({ type: [ProjectEnvVarDto] })

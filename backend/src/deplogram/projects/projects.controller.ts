@@ -120,6 +120,52 @@ export class ProjectsController {
     return this.projects.deployFromRepository(userId, repositoryId, body);
   }
 
+  @Put(':id/custom-domains')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Set custom domains for a project' })
+  @ApiParam({ name: 'id', type: String, example: 'proj_storefront' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        domains: { type: 'array', items: { type: 'string' }, example: ['example.com', 'www.example.com'] },
+      },
+      required: ['domains'],
+    },
+  })
+  @ApiResponse({ status: 200, description: 'Custom domains updated', type: ProjectDto })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Project not found' })
+  async setCustomDomains(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Body() body: { domains: string[] },
+  ) {
+    const userId = requireUser(req).id;
+    const project = await this.projects.setCustomDomains(id, userId, body.domains ?? []);
+    if (!project) throw new NotFoundException('Project not found.');
+    return project;
+  }
+
+  @Delete(':id/custom-domains/:domain')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Remove a custom domain from a project' })
+  @ApiParam({ name: 'id', type: String, example: 'proj_storefront' })
+  @ApiParam({ name: 'domain', type: String, example: 'example.com' })
+  @ApiResponse({ status: 200, description: 'Custom domain removed', type: ProjectDto })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Project not found' })
+  async removeCustomDomain(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Param('domain') domain: string,
+  ) {
+    const userId = requireUser(req).id;
+    const project = await this.projects.removeCustomDomain(id, userId, domain);
+    if (!project) throw new NotFoundException('Project not found.');
+    return project;
+  }
+
   @Get(':id')
   @HttpCode(200)
   @ApiOperation({ summary: 'Get one project with its configuration and variables' })

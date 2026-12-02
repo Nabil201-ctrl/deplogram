@@ -28,6 +28,7 @@ export type SubmitInfrastructureRelease = {
   startCommand: string;
   port: number;
   healthPath?: string;
+  customDomains?: string[] | null;
 };
 
 export type InfrastructureReleaseResult = {
