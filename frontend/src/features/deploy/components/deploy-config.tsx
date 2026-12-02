@@ -241,6 +241,9 @@ function ConfigSettings({ repositoryId, branch }: { repositoryId: string; branch
           <span className="surface-band flex h-8 items-center rounded-r-md px-2 font-mono text-[0.8125rem] text-muted-foreground">.{siteConfig.deployDomain}</span>
         </span>
       </SettingRow>
+      <SettingRow label="Install" htmlFor="cfg-install">
+        <input id="cfg-install" {...register("installCommand")} spellCheck={false} placeholder="npm ci" className={inlineInput} />
+      </SettingRow>
       <SettingRow label="Build" htmlFor="cfg-build" error={errors.buildCommand?.message}>
         <input id="cfg-build" {...register("buildCommand")} spellCheck={false} placeholder="nothing to build" className={inlineInput} />
       </SettingRow>
@@ -266,6 +269,9 @@ function ConfigSettings({ repositoryId, branch }: { repositoryId: string; branch
           </SettingRow>
         </>
       )}
+      <SettingRow label="Output directory" htmlFor="cfg-output">
+        <input id="cfg-output" {...register("outputDirectory")} spellCheck={false} placeholder="dist" className={inlineInput} />
+      </SettingRow>
       <SettingRow label="Root directory" error={errors.rootDirectory?.message}>
         <RootDirectoryPicker repositoryId={repositoryId} branch={branch} />
       </SettingRow>
