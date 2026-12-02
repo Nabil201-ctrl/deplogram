@@ -168,6 +168,56 @@ export class ProjectsService {
     };
   }
 
+  /** Create a project from an existing GitHub repository (auto-detects runtime) and start its first deployment. */
+  async deployFromRepository(
+    userId: string,
+    repositoryId: string,
+    input: {
+      name: string;
+      branch?: string;
+      target?: ProjectDeploymentTargetInput;
+    },
+  ): Promise<{
+    project: ProjectSummary;
+    deployment: Deployment;
+    allocation?: { tier: 'free'; message: string };
+  }> {
+    const repositories = await this.db.getRepositories(userId);
+    const repository = repositories.find((item) => item.id === repositoryId);
+    if (!repository) {
+      throw new NotFoundException('That repository is not available to this account.');
+    }
+
+    const branch = input.branch ?? repository.defaultBranch;
+
+    // Auto-detect runtime from the repository.
+    const detection = await this.db.detect(repositoryId, branch, '');
+
+    if (!detection.runtime) {
+      throw new UnprocessableEntityException(
+        'Could not detect a supported runtime from this repository. Add a package.json, requirements.txt, go.mod, composer.json, Dockerfile, or index.html.',
+      );
+    }
+
+    return this.createProject(userId, {
+      name: input.name,
+      repositoryId,
+      branch,
+      runtime: detection.runtime,
+      config: {
+        installCommand: null,
+        buildCommand: detection.buildCommand ?? null,
+        outputDirectory: null,
+        startCommand: detection.startCommand ?? null,
+        port: detection.port ?? null,
+        rootDirectory: '',
+        healthPath: '/',
+      },
+      env: [],
+      target: input.target,
+    });
+  }
+
   async updateProject(id: string, userId: string, update: ProjectUpdate): Promise<Project | undefined> {
     await this.requireOwnedProject(id, userId);
     await this.db.updateProject(id, {

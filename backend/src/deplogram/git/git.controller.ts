@@ -11,6 +11,7 @@ import {
   Req,
   Res,
   ServiceUnavailableException,
+  UnprocessableEntityException,
   Body,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -24,6 +25,7 @@ import {
   ApiQuery,
   ApiResponse,
   ApiCookieAuth,
+  ApiBody,
 } from '@nestjs/swagger';
 import {
   GitConnectionDto,

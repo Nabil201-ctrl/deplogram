@@ -17,6 +17,7 @@ import type { Request } from 'express';
 
 import { ProjectsService } from './projects.service.js';
 import type { CreateProjectInput, ProjectEnvValues, ProjectUpdate } from '../types.js';
+import type { ProjectDeploymentTargetInputDto } from './dto.js';
 import {
   ApiTags,
   ApiOperation,
@@ -80,6 +81,43 @@ export class ProjectsController {
   async checkNameAvailability(@Req() req: Request, @Query('name') name: string) {
     const userId = requireUser(req).id;
     return this.projects.checkNameAvailability(userId, name);
+  }
+
+  @Post('repositories/:repositoryId/deploy')
+  @HttpCode(201)
+  @ApiOperation({ summary: 'Create and deploy a project from a repository (auto-detects runtime)' })
+  @ApiParam({ name: 'repositoryId', type: String, example: 'repo_storefront' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', example: 'storefront' },
+        branch: { type: 'string', example: 'main' },
+        target: {
+          type: 'object',
+          properties: {
+            resourceId: { type: 'string', example: 'auto' },
+          },
+        },
+      },
+      required: ['name', 'branch'],
+    },
+  })
+  @ApiResponse({ status: 201, description: 'Project created and deployment started', type: Object })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Repository not found' })
+  @ApiResponse({ status: 422, description: 'Unable to detect runtime or create deployment' })
+  async deployFromRepository(
+    @Req() req: Request,
+    @Param('repositoryId') repositoryId: string,
+    @Body() body: {
+      name: string;
+      branch?: string;
+      target?: ProjectDeploymentTargetInputDto;
+    },
+  ) {
+    const userId = requireUser(req).id;
+    return this.projects.deployFromRepository(userId, repositoryId, body);
   }
 
   @Get(':id')
