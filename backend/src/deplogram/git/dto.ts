@@ -35,6 +35,12 @@ export class GitRepositoryDto {
   @ApiProperty({ example: '2026-10-20T03:11:53.675Z' })
   updatedAt: string;
 
+  @ApiPropertyOptional({ example: '2026-12-01T18:22:10.000Z' })
+  pushedAt?: string;
+
+  @ApiPropertyOptional({ example: '2026-11-20T10:00:00.000Z' })
+  createdAt?: string;
+
   @ApiPropertyOptional({ example: 'proj_storefront' })
   projectId: string | null;
 }
