@@ -20,7 +20,9 @@ export interface SubmitReleaseInput {
   projectId: string;
   artifactBase64: string;
   sha256: string;
+  installCommand?: string;
   buildCommand?: string;
+  outputDirectory?: string;
   rootDirectory?: string;
   stripTopLevel?: boolean;
   env?: Record<string, string>;
@@ -170,7 +172,9 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       artifactFileId: null,
       artifactSha256: null,
       artifactBytes: null,
+      installCommand: input.installCommand?.trim() || null,
       buildCommand: input.buildCommand?.trim() || null,
+      outputDirectory: input.outputDirectory?.trim() || null,
       rootDirectory: input.rootDirectory?.trim() || '',
       stripTopLevel: input.stripTopLevel === true,
       envEnc: aes256GcmEncrypt(JSON.stringify(input.env ?? {}), this.config.getOrThrow<string>('ONBOARD_ENC_KEY')),
@@ -608,7 +612,12 @@ export class ReleaseDeploymentsService implements OnModuleInit {
         throw new ConflictException(`Invalid environment variable: ${key}`);
       }
     }
+    if (input.installCommand && input.installCommand.length > 2000) throw new ConflictException('Install command is too long');
     if (input.buildCommand && input.buildCommand.length > 2000) throw new ConflictException('Build command is too long');
+    if (input.outputDirectory && (
+      input.outputDirectory.length > 256 || input.outputDirectory.startsWith('/') ||
+      input.outputDirectory.split(/[\\/]/).some((part) => part === '..' || part === '.' || !/^[A-Za-z0-9._-]+$/.test(part))
+    )) throw new ConflictException('Output directory must be a safe relative path');
     if (input.rootDirectory && (
       input.rootDirectory.length > 256 ||
       input.rootDirectory.startsWith('/') ||
