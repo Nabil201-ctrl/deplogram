@@ -62,15 +62,22 @@ export class NairaCloudDeploymentService {
     }
 
     const config = deployment.config;
-    if (!config.startCommand?.trim() || !config.port || config.port < 1 || config.port > 65535) {
+    const isStatic = project.runtime === 'static' || project.runtime === 'vite';
+    const outputDirectory = (config.outputDirectory ?? (isStatic ? 'dist' : null))?.trim() || null;
+    const startCommand = isStatic
+      ? `python3 -m http.server "$PORT" --directory ${outputDirectory ?? 'dist'}`
+      : config.startCommand?.trim();
+    const port = isStatic ? 3000 : config.port;
+    if (!startCommand || !port || port < 1 || port > 65535) {
       throw new UnprocessableEntityException(
         'This project needs a valid start command and application port before it can be deployed.',
       );
     }
-    if (project.runtime === 'static' || project.runtime === 'docker') {
-      throw new UnprocessableEntityException(
-        'This runtime is not supported by the current NairaCloud release worker yet.',
-      );
+    if (project.runtime === 'docker') {
+      throw new UnprocessableEntityException('Dockerfile deployments are not supported by the current NairaCloud release worker yet.');
+    }
+    if (isStatic && !outputDirectory) {
+      throw new UnprocessableEntityException('Set the build output directory (for example dist) before deploying a static site.');
     }
 
     const db = this.database.engine;
@@ -109,12 +116,14 @@ export class NairaCloudDeploymentService {
       projectId: project.id,
       artifactBase64: sourceArchive.toString('base64'),
       sha256: createHash('sha256').update(sourceArchive).digest('hex'),
+      installCommand: config.installCommand ?? undefined,
       buildCommand: config.buildCommand ?? undefined,
+      outputDirectory: outputDirectory ?? undefined,
       rootDirectory: config.rootDirectory ?? '',
       stripTopLevel: true,
       env,
-      startCommand: config.startCommand,
-      port: config.port,
+      startCommand,
+      port,
     }, workspace.id);
 
     if (!response?.id) {
