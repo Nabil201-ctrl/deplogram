@@ -27,7 +27,9 @@ const settingsSchema = z
   .object({
     name: projectNameSchema,
     branch: z.string().min(1, "Choose a branch"),
+    installCommand: z.string().trim(),
     buildCommand: z.string().trim(),
+    outputDirectory: z.string().trim(),
     startCommand: z.string().trim(),
     port: z.string().trim(),
     rootDirectory: z.string().trim(),
@@ -43,7 +45,9 @@ type SettingsValues = z.input<typeof settingsSchema>
 const valuesFrom = (p: Project): SettingsValues => ({
   name: p.name,
   branch: p.branch,
+  installCommand: p.config.installCommand ?? "",
   buildCommand: p.config.buildCommand ?? "",
+  outputDirectory: p.config.outputDirectory ?? "",
   startCommand: p.config.startCommand ?? "",
   port: p.config.port ? String(p.config.port) : "",
   rootDirectory: p.config.rootDirectory ?? "",
@@ -129,7 +133,9 @@ function SettingsForm({ project }: { project: Project }) {
     if (v.name !== project.name) changes.name = v.name.trim()
     if (v.branch !== project.branch) changes.branch = v.branch
     const config: NonNullable<ProjectUpdate["config"]> = {}
+    if (v.installCommand !== (project.config.installCommand ?? "")) config.installCommand = v.installCommand || null
     if (v.buildCommand !== (project.config.buildCommand ?? "")) config.buildCommand = v.buildCommand || null
+    if (v.outputDirectory !== (project.config.outputDirectory ?? "")) config.outputDirectory = v.outputDirectory || null
     if (!isStatic && v.startCommand !== (project.config.startCommand ?? "")) config.startCommand = v.startCommand || null
     if (!isStatic && v.port !== String(project.config.port ?? "")) config.port = Number(v.port)
     if (v.rootDirectory !== (project.config.rootDirectory ?? "")) config.rootDirectory = v.rootDirectory || null
@@ -189,6 +195,9 @@ function SettingsForm({ project }: { project: Project }) {
           <SettingRow label="Runtime">
             <span className="px-2 font-mono text-[0.8125rem] text-muted-foreground">{project.config.runtimeVersion}</span>
           </SettingRow>
+          <SettingRow label="Install" htmlFor="set-install">
+            <input id="set-install" {...register("installCommand")} spellCheck={false} placeholder="npm ci" className={settingInputClass} />
+          </SettingRow>
           <SettingRow label="Build" htmlFor="set-build" error={formState.errors.buildCommand?.message}>
             <input id="set-build" {...register("buildCommand")} spellCheck={false} placeholder="nothing to build" className={settingInputClass} />
           </SettingRow>
@@ -206,6 +215,9 @@ function SettingsForm({ project }: { project: Project }) {
               </SettingRow>
             </>
           )}
+          <SettingRow label="Output directory" htmlFor="set-output">
+            <input id="set-output" {...register("outputDirectory")} spellCheck={false} placeholder="dist" className={settingInputClass} />
+          </SettingRow>
           <SettingRow label="Root directory" htmlFor="set-root">
             <input id="set-root" {...register("rootDirectory")} spellCheck={false} placeholder="./" className={settingInputClass} />
           </SettingRow>
