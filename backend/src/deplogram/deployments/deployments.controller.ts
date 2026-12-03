@@ -139,7 +139,12 @@ export class DeploymentController {
     if (!deployment) throw new NotFoundException('Deployment not found.');
     const project = await this.db.getProject(deployment.projectId);
     if (!project?.workspaceId) throw new NotFoundException('Deployment not found.');
-    return this.deployments.syncDeploymentDns(id, project.workspaceId);
+    try {
+      return await this.deployments.syncDeploymentDns(id, project.workspaceId);
+    } catch (error) {
+      console.error(`DNS sync error for ${id}:`, error);
+      throw error;
+    }
   }
 }
 

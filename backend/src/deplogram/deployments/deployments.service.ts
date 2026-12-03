@@ -155,14 +155,16 @@ export class DeploymentService {
   // ── actions ──────────────────────────────────────────────────────────────────
 
   /** Sync platform DNS records for a deployment immediately after activation. */
-  async syncDeploymentDns(id: string, userId: string): Promise<void> {
+  async syncDeploymentDns(id: string, workspaceId: string): Promise<void> {
+    console.error(`DEBUG syncDeploymentDns: id=${id}, workspaceId=${workspaceId}`);
     const deployment = await this.db.getDeployment(id);
     if (!deployment) throw new NotFoundException('That deployment does not exist.');
     const project = await this.db.getProject(deployment.projectId);
-    if (!project?.workspaceId || project.workspaceId !== (await this.db.currentWorkspace(userId)).id) {
+    if (!project || project.workspaceId !== workspaceId) {
       throw new NotFoundException('That deployment does not exist.');
     }
-    return this.nairaCloudDeployments.syncDeploymentDns(id, userId);
+    console.error(`DEBUG syncDeploymentDns: calling nairaCloudDeployments.syncDeploymentDns`);
+    return this.nairaCloudDeployments.syncDeploymentDns(id, workspaceId);
   }
 
   /** Builds the same commit again — used by "Redeploy" on a finished deployment. */

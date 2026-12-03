@@ -399,18 +399,18 @@ export class NairaCloudDeploymentService {
 
   /** Sync platform DNS records for a deployment immediately after activation,
    *  so custom domains resolve without waiting for the next dashboard poll. */
-  async syncDeploymentDns(deploymentId: string, userId: string): Promise<void> {
+  async syncDeploymentDns(deploymentId: string, workspaceId: string): Promise<void> {
+    console.error(`DEBUG nairaCloudDeployments.syncDeploymentDns: deploymentId=${deploymentId}, workspaceId=${workspaceId}`);
     const deployment = await this.database.engine.getDeployment(deploymentId);
     if (!deployment) throw new NotFoundException('Deployment not found.');
     const project = await this.database.engine.getProject(deployment.projectId);
     if (!project) throw new NotFoundException('Project not found.');
-    const workspace = await this.database.engine.currentWorkspace(userId);
     if (!project?.target?.provider || !project.target.resourceId) {
       throw new NotFoundException('Project has no NairaCloud infrastructure target.');
     }
-    const resource = await this.database.engine.getInfrastructureResource(workspace.id, project.target.resourceId);
+    const resource = await this.database.engine.getInfrastructureResource(workspaceId, project.target.resourceId);
     if (!resource?.legacyResourceId) throw new NotFoundException('Instance not found.');
-    const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
+    const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspaceId);
     const instanceHostname = instance.hostname ?? null;
     const instanceIp = instance.nodeIp ?? null;
     const instanceIpv6 = instance.nodeIpv6 ?? null;
