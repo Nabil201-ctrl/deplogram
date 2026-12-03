@@ -179,6 +179,35 @@ export class PlatformInternalController {
     return this.instances.removeForPlatform(context.userId, context.scope, id);
   }
 
+  @Get('workspaces/:workspaceId/organizations/:organizationId/telemetry/usage')
+  async telemetryUsage(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.usage.platformWorkspaceUsage(
+      context.scope.workspaceId,
+      context.scope.organizationId,
+    );
+  }
+
+  @Get('workspaces/:workspaceId/organizations/:organizationId/telemetry/usage/series')
+  async telemetryUsageSeries(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Query('range') range = '24h',
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    if (!['realtime', '1h', '24h', '7d', '30d'].includes(range)) {
+      throw new BadRequestException('Unsupported telemetry range.');
+    }
+    return this.usage.series(
+      context.userId,
+      range as 'realtime' | '1h' | '24h' | '7d' | '30d',
+      context.scope.workspaceId,
+    );
+  }
+
   @Get('workspaces/:workspaceId/organizations/:organizationId/usage')
   async reconcileUsage(
     @Param('workspaceId') workspaceId: string,
