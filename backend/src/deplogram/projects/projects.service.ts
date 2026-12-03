@@ -372,7 +372,7 @@ export class ProjectsService {
           const samples = telemetry.points.filter((point) => point.instanceId === providerInstanceId && point.samples > 0);
           const buckets = new Map<number, { cpuTotal: number; ramTotal: number; weight: number }>();
           for (const sample of samples) {
-            const bucketIndex = Math.floor((Date.parse(sample.periodStart) - start) / bucketSizeOf(metricsRange));
+            const bucketIndex = Math.max(0, Math.floor((Date.parse(sample.periodStart) - start) / bucketSizeOf(metricsRange)));
             if (bucketIndex < 0 || bucketIndex >= series.length) continue;
             const current = buckets.get(bucketIndex) ?? { cpuTotal: 0, ramTotal: 0, weight: 0 };
             current.cpuTotal += sample.cpuPct * sample.samples;
