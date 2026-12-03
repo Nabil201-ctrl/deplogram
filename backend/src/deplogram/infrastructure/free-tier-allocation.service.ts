@@ -94,6 +94,19 @@ export class FreeTierAllocationService {
         (resource.status === 'running' || resource.status === 'provisioning'),
     );
     if (reusable) {
+      // The resource is no longer referenced by any project, but NairaCloud may
+      // still have it bound to a deleted project. Clear that stale binding so
+      // the new deploy is not rejected with a project conflict. This is best
+      // effort: an older NairaCloud build may not expose the release endpoint.
+      if (reusable.legacyResourceId) {
+        try {
+          await this.controlPlane.releaseInstance(reusable.legacyResourceId, workspace.id);
+        } catch (error) {
+          this.logger.warn(
+            `Could not clear the previous project binding on instance ${reusable.legacyResourceId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+          );
+        }
+      }
       return {
         resource: reusable,
         tier: 'free',

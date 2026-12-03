@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -145,6 +145,7 @@ export class NairaCloudDeploymentService {
       deploymentId: deployment.id,
       instanceId: resource.legacyResourceId!,
       projectId: project.id,
+      projectName: project.name,
       artifactBase64: sourceArchive.toString('base64'),
       sha256: createHash('sha256').update(sourceArchive).digest('hex'),
       installCommand: config.installCommand ?? undefined,
@@ -324,9 +325,10 @@ export class NairaCloudDeploymentService {
       const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspace.id);
       const db = this.database.engine;
 
-      // Resolve instance hostname + IP for automatic platform DNS (A/AAAA records).
+      // Resolve instance hostname + public node IP for automatic platform DNS.
       let instanceHostname: string | null = null;
       let instanceIp: string | null = null;
+      let instanceIpv6: string | null = null;
       const project = await db.getProject(deployment.projectId);
       if (project?.target?.provider === 'nairacloud' && project.target.resourceId) {
         try {
@@ -334,7 +336,10 @@ export class NairaCloudDeploymentService {
           if (resource?.legacyResourceId) {
             const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
             instanceHostname = instance.hostname ?? null;
-            instanceIp = instance.ip ?? null;
+            // The instance address is the guest's private container IP; DNS
+            // records must target the node's public address instead.
+            instanceIp = instance.nodeIp ?? null;
+            instanceIpv6 = instance.nodeIpv6 ?? null;
           }
         } catch {
           // instance lookup is best-effort
@@ -362,7 +367,7 @@ export class NairaCloudDeploymentService {
               { id: deployment.id, hostname: instanceHostname },
               routes,
               instanceIp,
-              null,
+              instanceIpv6,
             );
           } catch {
             // DNS is best-effort; deployment is already live.
@@ -389,6 +394,44 @@ export class NairaCloudDeploymentService {
         `Could not reconcile NairaCloud release for deployment ${deployment.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
       );
       return deployment;
+    }
+  }
+
+  /** Sync platform DNS records for a deployment immediately after activation,
+   *  so custom domains resolve without waiting for the next dashboard poll. */
+  async syncDeploymentDns(deploymentId: string, userId: string): Promise<void> {
+    const deployment = await this.database.engine.getDeployment(deploymentId);
+    if (!deployment) throw new NotFoundException('Deployment not found.');
+    const project = await this.database.engine.getProject(deployment.projectId);
+    if (!project) throw new NotFoundException('Project not found.');
+    const workspace = await this.database.engine.currentWorkspace(userId);
+    if (!project?.target?.provider || !project.target.resourceId) {
+      throw new NotFoundException('Project has no NairaCloud infrastructure target.');
+    }
+    const resource = await this.database.engine.getInfrastructureResource(workspace.id, project.target.resourceId);
+    if (!resource?.legacyResourceId) throw new NotFoundException('Instance not found.');
+    const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
+    const instanceHostname = instance.hostname ?? null;
+    const instanceIp = instance.nodeIp ?? null;
+    const instanceIpv6 = instance.nodeIpv6 ?? null;
+    if (!instanceHostname || !instanceIp) return;
+    const customDomains = project.config?.customDomains ?? [];
+    const routes: { label: string; originPort: number; customDomains?: string[] }[] = [
+      {
+        label: 'web',
+        originPort: project.config?.port ?? 3000,
+        customDomains,
+      },
+    ];
+    try {
+      await this.platformDns.syncInstance(
+        { id: deploymentId, hostname: instanceHostname },
+        routes,
+        instanceIp,
+        instanceIpv6,
+      );
+    } catch {
+      // DNS is best-effort; deployment is already live.
     }
   }
 }

@@ -1440,7 +1440,30 @@ export class MongoDatabase implements Database {
     const scopedFiles = files
       .filter((file) => !prefix || file.path.startsWith(prefix))
       .map((file) => ({ ...file, path: prefix ? file.path.slice(prefix.length) : file.path }));
-    const detection = this.detectRuntime(scopedFiles);
+
+    // Fetch package.json content to check for build/start scripts so we don't
+    // assume a build step exists when the project has none (e.g. a plain
+    // Express app with only a "start" script).
+    let pkgJson: any = null;
+    const pkgFile = scopedFiles.find((f) => f.type === 'blob' && f.path === 'package.json');
+    if (pkgFile) {
+      try {
+        const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/contents/package.json?ref=${encodeURIComponent(branchName)}`, {
+          headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && typeof json.content === 'string') {
+            pkgJson = JSON.parse(Buffer.from(json.content, 'base64').toString('utf8'));
+          }
+        }
+      } catch {
+        // ignore unreadable package.json
+      }
+    }
+
+    const detection = this.detectRuntime(scopedFiles, pkgJson);
 
     const envFile = scopedFiles.find((f) => f.type === 'blob' && (f.path === '.env.example' || f.path === '.env.sample' || f.path === '.env.template'));
     if (envFile) {
@@ -1477,6 +1500,23 @@ export class MongoDatabase implements Database {
       if (!res.ok) return null;
       const json = await res.json();
       return (json.tree || []).map((t: any) => ({ path: t.path, type: t.type, size: t.size || 0 }));
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchGitHubFileContent(token: string, owner: string, repo: string, filePath: string, branch: string): Promise<string | null> {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodeURIComponent(filePath)}?ref=${encodeURIComponent(branch)}`, {
+        headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (json && typeof json.content === 'string') {
+        return Buffer.from(json.content, 'base64').toString('utf8');
+      }
+      return null;
     } catch {
       return null;
     }
@@ -1545,7 +1585,7 @@ export class MongoDatabase implements Database {
     return { owner: parts[0], repo: parts[1] };
   }
 
-  private detectRuntime(files: Array<{ path: string; type: string; size: number }>): GitDetection {
+  private detectRuntime(files: Array<{ path: string; type: string; size: number }>, pkgJson?: any): GitDetection {
     const paths = files.filter((f) => f.type === 'blob').map((f) => f.path);
     const set = new Set(paths);
     const has = (p: string) => set.has(p);
@@ -1557,6 +1597,12 @@ export class MongoDatabase implements Database {
     let buildCommand: string | null = null;
     let startCommand: string | null = null;
     let port: number | null = null;
+
+    // Read npm scripts from package.json so we don't assume a build step
+    // exists for projects that only have a "start" script.
+    const pkgScripts: Record<string, string> = pkgJson?.scripts ?? {};
+    const hasBuildScript = Boolean(pkgScripts.build);
+    const hasStartScript = Boolean(pkgScripts.start);
 
     // ── Node.js ecosystem ──────────────────────────────────────────────
     if (has('package.json')) {
@@ -1572,36 +1618,36 @@ export class MongoDatabase implements Database {
       if (nextConfig) {
         runtime = 'nextjs';
         evidence = nextConfig;
-        buildCommand = 'npm run build';
-        startCommand = 'npm start';
+        buildCommand = hasBuildScript ? 'npm run build' : null;
+        startCommand = hasStartScript ? 'npm start' : null;
         port = 3000;
       } else if (nuxtConfig) {
         runtime = 'nuxt';
         evidence = nuxtConfig;
-        buildCommand = 'npm run build';
-        startCommand = 'npm start';
+        buildCommand = hasBuildScript ? 'npm run build' : null;
+        startCommand = hasStartScript ? 'npm start' : null;
         port = 3000;
       } else if (nestConfig || mainTs) {
         runtime = 'nestjs';
         evidence = nestConfig ?? mainTs;
-        buildCommand = 'npm run build';
-        startCommand = 'npm run start:prod';
+        buildCommand = hasBuildScript ? 'npm run build' : null;
+        startCommand = hasStartScript ? 'npm start' : null;
         port = 3000;
       } else if (serverTs || serverJs || appTs) {
         runtime = 'node';
         evidence = serverTs ?? serverJs ?? appTs;
-        buildCommand = 'npm run build';
-        startCommand = 'npm start';
+        buildCommand = hasBuildScript ? 'npm run build' : null;
+        startCommand = hasStartScript ? 'npm start' : null;
         port = 3000;
       } else if (viteConfig) {
         runtime = 'vite';
         evidence = viteConfig;
-        buildCommand = 'npm run build';
+        buildCommand = hasBuildScript ? 'npm run build' : null;
       } else {
         runtime = 'node';
         evidence = 'package.json';
-        buildCommand = 'npm run build';
-        startCommand = 'npm start';
+        buildCommand = hasBuildScript ? 'npm run build' : null;
+        startCommand = hasStartScript ? 'npm start' : null;
         port = 3000;
       }
     } else {

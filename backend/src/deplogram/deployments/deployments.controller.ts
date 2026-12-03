@@ -1,15 +1,21 @@
 import {
   Controller,
+  Delete,
   Get,
   HttpCode,
+  Inject,
   NotFoundException,
   Param,
   Post,
   Query,
   Req,
+  Res,
+  ServiceUnavailableException,
+  UnauthorizedException,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 
+import { DatabaseService } from '../database/database.service.js';
 import { DeploymentService } from './deployments.service.js';
 import {
   ApiTags,
@@ -35,7 +41,10 @@ import { requireUser } from '../auth/require-auth.js';
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/deployments')
 export class DeploymentController {
-  constructor(private readonly deployments: DeploymentService) {}
+  constructor(
+    private readonly deployments: DeploymentService,
+    private readonly db: DatabaseService,
+  ) {}
 
   @Get()
   @HttpCode(200)
@@ -107,6 +116,30 @@ export class DeploymentController {
   async rollback(@Req() req: Request, @Param('id') id: string) {
     const userId = requireUser(req).id;
     return this.deployments.rollback(id, userId);
+  }
+
+  /** Internal endpoint called by NairaCloud after a release is activated to
+   *  sync platform DNS (custom domains) without waiting for a dashboard poll. */
+  @Post('internal/:id/sync-dns')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Internal: sync DNS records for a deployment' })
+  @ApiParam({ name: 'id', type: String, example: 'dep_live' })
+  @ApiResponse({ status: 200, description: 'DNS synced' })
+  @ApiResponse({ status: 401, description: 'Missing or invalid internal key' })
+  @ApiResponse({ status: 404, description: 'Deployment not found' })
+  async syncDeploymentDns(
+    @Req() req: Request,
+    @Param('id') id: string,
+  ) {
+    const internalKey = req.headers['x-internal-key'];
+    if (internalKey !== process.env.INTERNAL_API_KEY) {
+      throw new UnauthorizedException('Missing or invalid internal key');
+    }
+    const deployment = await this.db.getDeployment(id);
+    if (!deployment) throw new NotFoundException('Deployment not found.');
+    const project = await this.db.getProject(deployment.projectId);
+    if (!project?.workspaceId) throw new NotFoundException('Deployment not found.');
+    return this.deployments.syncDeploymentDns(id, project.workspaceId);
   }
 }
 

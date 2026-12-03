@@ -1,7 +1,8 @@
-import { Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import { FreeTierAllocationService, freeTierEnabled } from '../infrastructure/free-tier-allocation.service.js';
+import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
   Deployment,
@@ -21,10 +22,13 @@ const METRICS_RANGES: readonly MetricsRange[] = ['1h', '24h', '7d'];
 
 @Injectable()
 export class ProjectsService {
+  private readonly logger = new Logger(ProjectsService.name);
+
   constructor(
     @Inject(DatabaseService) private readonly db: DatabaseService,
     private readonly nairaCloudDeployments: NairaCloudDeploymentService,
     private readonly freeTierAllocation?: FreeTierAllocationService,
+    private readonly controlPlane?: NairaCloudControlPlaneClient,
   ) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
@@ -267,7 +271,25 @@ export class ProjectsService {
   }
 
   async deleteProject(id: string, userId: string): Promise<void> {
-    await this.requireOwnedProject(id, userId);
+    const project = await this.requireOwnedProject(id, userId);
+    const resourceId = project.target?.resourceId;
+    if (resourceId && this.controlPlane) {
+      // Best effort: a failed unbind must not block deleting the project. The
+      // free-tier allocator also clears stale bindings before reusing a
+      // resource, so the next deploy can recover from this.
+      try {
+        const workspace = await this.db.currentWorkspace(userId);
+        const resource = await this.db.getInfrastructureResource(workspace.id, resourceId);
+        const upstreamId = resource?.legacyResourceId;
+        if (upstreamId) {
+          await this.controlPlane.releaseInstance(upstreamId, workspace.id);
+        }
+      } catch (error) {
+        this.logger.warn(
+          `Could not release the compute instance for project ${project.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      }
+    }
     await this.db.deleteProject(id);
   }
 

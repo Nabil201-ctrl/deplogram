@@ -34,6 +34,8 @@ export type NairaCloudInstance = {
   status?: string;
   region?: string;
   ip?: string;
+  nodeIp?: string | null;
+  nodeIpv6?: string | null;
   plan?: { cpu?: number; ramMb?: number; storageGb?: number };
   allocatedCpu?: number;
   allocatedRamMb?: number;
@@ -184,6 +186,17 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     return this.internalRequest('POST', path, { action });
   }
 
+  /**
+   * Release an instance from its Deplogram project binding so another project
+   * in the same workspace can deploy to it. The running release keeps serving
+   * traffic until it is superseded.
+   */
+  async releaseInstance(id: string, workspaceId: string): Promise<unknown> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances/${encodeURIComponent(id)}/release`;
+    return this.internalRequest('POST', path, {});
+  }
+
   async deleteInstance(id: string, workspaceId: string): Promise<unknown> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
     const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances/${encodeURIComponent(id)}`;
@@ -220,6 +233,7 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     deploymentId: string;
     instanceId: string;
     projectId: string;
+    projectName?: string;
     artifactBase64: string;
     sha256: string;
     installCommand?: string | null;

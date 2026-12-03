@@ -200,4 +200,52 @@ describe('ProjectsService workspace access', () => {
 
     await expect(service.getProject('project_1', 'user_a')).resolves.toBeUndefined();
   });
+
+  it('releases the bound NairaCloud instance when deleting a project', async () => {
+    const db = {
+      getProject: vi.fn().mockResolvedValue({
+        id: 'project_1',
+        workspaceId: 'workspace_a',
+        target: { provider: 'nairacloud', resourceId: 'infra_1' },
+      }),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getInfrastructureResource: vi.fn().mockResolvedValue({ id: 'infra_1', legacyResourceId: 'instance_1' }),
+      deleteProject: vi.fn().mockResolvedValue(undefined),
+    };
+    const controlPlane = { releaseInstance: vi.fn().mockResolvedValue({ released: true }) };
+    const service = new ProjectsService(
+      db as never,
+      { deploy: vi.fn(), sync: vi.fn() } as never,
+      undefined,
+      controlPlane as never,
+    );
+
+    await service.deleteProject('project_1', 'user_a');
+
+    expect(controlPlane.releaseInstance).toHaveBeenCalledWith('instance_1', 'workspace_a');
+    expect(db.deleteProject).toHaveBeenCalledWith('project_1');
+  });
+
+  it('still deletes the project when releasing the instance fails', async () => {
+    const db = {
+      getProject: vi.fn().mockResolvedValue({
+        id: 'project_1',
+        workspaceId: 'workspace_a',
+        target: { provider: 'nairacloud', resourceId: 'infra_1' },
+      }),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getInfrastructureResource: vi.fn().mockResolvedValue({ id: 'infra_1', legacyResourceId: 'instance_1' }),
+      deleteProject: vi.fn().mockResolvedValue(undefined),
+    };
+    const controlPlane = { releaseInstance: vi.fn().mockRejectedValue(new Error('HTTP 404')) };
+    const service = new ProjectsService(
+      db as never,
+      { deploy: vi.fn(), sync: vi.fn() } as never,
+      undefined,
+      controlPlane as never,
+    );
+
+    await expect(service.deleteProject('project_1', 'user_a')).resolves.toBeUndefined();
+    expect(db.deleteProject).toHaveBeenCalledWith('project_1');
+  });
 });

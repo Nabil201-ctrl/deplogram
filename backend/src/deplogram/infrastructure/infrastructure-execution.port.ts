@@ -17,6 +17,7 @@ export type SubmitInfrastructureRelease = {
   deploymentId: string;
   instanceId: string;
   projectId: string;
+  projectName?: string;
   artifactBase64: string;
   sha256: string;
   installCommand?: string | null;

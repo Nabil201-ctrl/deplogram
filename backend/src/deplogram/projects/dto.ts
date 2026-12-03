@@ -9,11 +9,12 @@ import {
   IsNumber,
   IsArray,
   IsIn,
+  IsObject,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
-class ProjectConfigDto {
+export class ProjectConfigDto {
   @ApiPropertyOptional({ example: 'npm ci' })
   @IsOptional()
   @IsString()
@@ -108,6 +109,9 @@ export class CreateProjectDto {
   runtime: string;
 
   @ApiProperty({ type: ProjectConfigDto })
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ProjectConfigDto)
   config: {
     installCommand?: string | null;
     buildCommand: string | null;
@@ -120,6 +124,9 @@ export class CreateProjectDto {
   };
 
   @ApiProperty({ type: [EnvVarValueDto], example: [{ key: 'SECRET', value: 'value' }] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => EnvVarValueDto)
   env: { key: string; value: string }[];
 
   @ApiPropertyOptional({ type: ProjectDeploymentTargetInputDto, description: 'Omit or set resourceId to "auto" to allocate a free-tier instance.' })
@@ -142,6 +149,9 @@ export class ProjectUpdateDto {
 
   @ApiPropertyOptional({ type: ProjectConfigDto })
   @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ProjectConfigDto)
   config?: {
     installCommand?: string | null;
     buildCommand?: string | null;
