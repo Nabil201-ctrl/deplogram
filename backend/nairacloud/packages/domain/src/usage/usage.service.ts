@@ -45,7 +45,7 @@ export class UsageService {
 
   /** Fleet + nested service health for the usage dashboard panel. */
   health(userId: string, workspaceId?: string) {
-    return this.instances.fleetHealth(userId, workspaceId);
+    return this.instances.fleetHealth(userId);
   }
 
   /**
