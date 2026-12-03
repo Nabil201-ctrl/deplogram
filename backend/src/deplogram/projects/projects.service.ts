@@ -337,7 +337,7 @@ export class ProjectsService {
   // ── metrics ──────────────────────────────────────────────────────────────────
 
   async getMetrics(projectId: string, userId: string, range: string): Promise<Metrics> {
-    await this.requireOwnedProject(projectId, userId);
+    const project = await this.requireOwnedProject(projectId, userId);
     const metricsRange: MetricsRange = METRICS_RANGES.includes(
       range as MetricsRange,
     )
