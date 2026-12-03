@@ -221,7 +221,7 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     }>;
   }> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
-    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/usage/series?range=${encodeURIComponent(range)}`;
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/telemetry/usage/series?range=${encodeURIComponent(range)}`;
     return this.internalRequest('GET', path, undefined, 30_000);
   }
 
@@ -247,7 +247,7 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     }>;
   }> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
-    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/usage`;
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/telemetry/usage`;
     return this.internalRequest('GET', path, undefined, 30_000);
   }
 
