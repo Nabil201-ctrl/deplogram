@@ -1,9 +1,17 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Query } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { CurrentUser, type AuthenticatedUser } from '@nairacloud/common';
 import { UsageService } from './usage.service';
+
+function activeWorkspaceId(user: AuthenticatedUser): string | undefined {
+  const workspaceId = (user as AuthenticatedUser & { workspaceId?: string }).workspaceId;
+  if (user.role === 'PARTNER' && !workspaceId) {
+    throw new ForbiddenException('Partner workspace context is required');
+  }
+  return workspaceId;
+}
 
 class HistoryQuery {
   @IsOptional()
@@ -16,8 +24,8 @@ class HistoryQuery {
 
 class SeriesQuery {
   @IsOptional()
-  @IsIn(['realtime', '24h', '7d', '30d'])
-  range: 'realtime' | '24h' | '7d' | '30d' = '24h';
+  @IsIn(['realtime', '1h', '24h', '7d', '30d'])
+  range: 'realtime' | '1h' | '24h' | '7d' | '30d' = '24h';
 }
 
 class PaygCostSeriesQuery {
@@ -37,22 +45,22 @@ export class UsageController {
 
   @Get('summary')
   summary(@CurrentUser() user: AuthenticatedUser) {
-    return this.usage.summary(user.id);
+    return this.usage.summary(user.id, activeWorkspaceId(user));
   }
 
   @Get('history')
   history(@CurrentUser() user: AuthenticatedUser, @Query() q: HistoryQuery) {
-    return this.usage.history(user.id, q.months);
+    return this.usage.history(user.id, q.months, activeWorkspaceId(user));
   }
 
   @Get('series')
   series(@CurrentUser() user: AuthenticatedUser, @Query() q: SeriesQuery) {
-    return this.usage.series(user.id, q.range ?? '24h');
+    return this.usage.series(user.id, q.range ?? '24h', activeWorkspaceId(user));
   }
 
   @Get('health')
   health(@CurrentUser() user: AuthenticatedUser) {
-    return this.usage.health(user.id);
+    return this.usage.health(user.id, activeWorkspaceId(user));
   }
 
   @Get('billing-estimate')
@@ -61,7 +69,7 @@ export class UsageController {
       'Estimate the next renewal bill from plan base plus peak CPU/RAM and egress (PAYG resource usage)',
   })
   billingEstimate(@CurrentUser() user: AuthenticatedUser) {
-    return this.usage.billingEstimate(user.id);
+    return this.usage.billingEstimate(user.id, activeWorkspaceId(user));
   }
 
   @Get('payg-rates')
@@ -78,6 +86,6 @@ export class UsageController {
       'Daily estimated NGN cost for PAYG instances (plan prorate + peak CPU/RAM/egress overages)',
   })
   paygCostSeries(@CurrentUser() user: AuthenticatedUser, @Query() q: PaygCostSeriesQuery) {
-    return this.usage.paygCostSeries(user.id, q.days ?? 30);
+    return this.usage.paygCostSeries(user.id, q.days ?? 30, activeWorkspaceId(user));
   }
 }
