@@ -131,6 +131,10 @@ export function UsageOverview() {
 
   return (
     <div className="grid gap-4">
+      {infrastructureError && (
+        <p role="status" className="rounded-lg border border-border/60 px-3 py-2 text-sm text-muted-foreground">Compute usage is temporarily unavailable. Workspace plan usage is shown below.</p>
+      )}
+
       {loading || !data ? (
         <LimitsSkeleton />
       ) : (
