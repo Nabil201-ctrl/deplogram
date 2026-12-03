@@ -7,8 +7,6 @@ import {
   InstanceStatus,
   NodeModel,
   PlanModel,
-  PartnerProgramModel,
-  PartnerUsageModel,
   SubscriptionModel,
   UsageMetricModel,
   UsageRollupModel,
@@ -46,8 +44,8 @@ export class UsageService {
   }
 
   /** Fleet + nested service health for the usage dashboard panel. */
-  health(userId: string) {
-    return this.instances.fleetHealth(userId);
+  health(userId: string, workspaceId?: string) {
+    return this.instances.fleetHealth(userId, workspaceId);
   }
 
   /**
@@ -55,9 +53,9 @@ export class UsageService {
    * realtime → 1-minute points over last 2m (agent samples ~15s),
    * 24h → hourly, 7d/30d → daily, from raw UsageMetric samples.
    */
-  async series(userId: string, range: 'realtime' | '24h' | '7d' | '30d') {
+  async series(userId: string, range: 'realtime' | '1h' | '24h' | '7d' | '30d', workspaceId?: string) {
     const instances = await InstanceModel.find({
-      userId,
+      ...(workspaceId ? { workspaceId } : { userId }),
       deletedAt: null,
       status: { $ne: 'DELETED' },
     }).select({ id: 1 });
@@ -66,14 +64,16 @@ export class UsageService {
     const windowMs =
       range === 'realtime'
         ? 2 * 60 * 1000
-        : range === '24h'
+        : range === '1h'
+          ? 60 * 60 * 1000
+          : range === '24h'
           ? 24 * 3600 * 1000
           : range === '7d'
             ? 7 * 24 * 3600 * 1000
             : 30 * 24 * 3600 * 1000;
     const since = new Date(Date.now() - windowMs);
     const granularity: 'minute' | 'hour' | 'day' =
-      range === 'realtime' ? 'minute' : range === '24h' ? 'hour' : 'day';
+      range === 'realtime' || range === '1h' ? 'minute' : range === '24h' ? 'hour' : 'day';
 
     if (ids.length === 0) {
       return {
@@ -232,130 +232,72 @@ export class UsageService {
     };
   }
 
-
-  /**
-   * Reconcile a Deplogram workspace against the single platform partner
-   * billing principal. The monthly row is an idempotent snapshot keyed by
-   * partner + workspace + month; it is a chargeback record, not a payment.
-   */
-  async reconcilePlatformWorkspace(input: {
-    workspaceId: string;
-    organizationId: string;
-    partnerId: string;
-  }) {
-    const periodStart = new Date();
-    periodStart.setUTCDate(1);
-    periodStart.setUTCHours(0, 0, 0, 0);
-
+  /** Workspace-scoped telemetry snapshot for trusted deployment platforms. */
+  async platformWorkspaceUsage(workspaceId: string, billingPrincipalId: string) {
     const instances = await InstanceModel.find({
-      platformWorkspaceId: input.workspaceId,
-      platformLegacyOrganizationId: input.organizationId,
-      partnerId: input.partnerId,
+      workspaceId,
       deletedAt: null,
-      status: { $ne: InstanceStatus.DELETED },
-    }).select('_id planId status');
-
-    const ids = instances.map((instance) => String(instance.id));
-    const [plans, metrics, partner] = await Promise.all([
-      instances.length
-        ? PlanModel.find({ _id: { $in: [...new Set(instances.map((item) => item.planId))] } })
-        : [],
-      ids.length
-        ? UsageMetricModel.aggregate([
-            { $match: { instanceId: { $in: ids }, timestamp: { $gte: periodStart } } },
-            {
-              $group: {
-                _id: '$instanceId',
-                cpuPct: { $avg: '$cpuPct' },
-                ramMb: { $max: '$ramMb' },
-                diskGb: { $max: '$diskGb' },
-                networkMb: { $max: '$networkMb' },
-                samples: { $sum: 1 },
-              },
-            },
-          ])
-        : [],
-      PartnerProgramModel.findOne({ _id: input.partnerId, isActive: true }),
-    ]);
-    if (!partner) throw new AppError('PLATFORM_BILLING_UNAVAILABLE', 'Deplogram billing principal is not active.', 503);
-
-    const planById = new Map(plans.map((plan) => [String(plan.id), plan]));
-    const metricById = new Map(metrics.map((metric: any) => [String(metric._id), metric]));
-    const items = instances.map((instance) => {
-      const plan = planById.get(String(instance.planId));
-      const metric = metricById.get(String(instance.id));
-      const rateCard = partner.rateCard as unknown as Map<string, number> | undefined;
-      const unitPriceNgn = plan
-        ? (rateCard?.get?.(String(plan.slug)) ?? Math.round(plan.priceNgn * (1 - partner.wholesaleDiscount)))
-        : 0;
+      status: { $ne: 'DELETED' },
+    }).select({ id: 1, status: 1, planId: 1 }).lean();
+    const ids = instances.map((instance: any) => String(instance.id ?? instance._id));
+    const planIds = [...new Set(instances.map((instance: any) => String(instance.planId ?? '')).filter(Boolean))];
+    const plans = planIds.length
+      ? await PlanModel.find({ _id: { $in: planIds } }).select({ id: 1, name: 1, priceNgn: 1 }).lean()
+      : [];
+    const planById = new Map(plans.map((plan: any) => [String(plan.id ?? plan._id), plan]));
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const rows = ids.length ? await UsageMetricModel.aggregate([
+      { $match: { instanceId: { $in: ids }, timestamp: { $gte: since } } },
+      { $sort: { timestamp: 1 } },
+      {
+        $group: {
+          _id: '$instanceId',
+          averageCpuPct: { $avg: '$cpuPct' },
+          peakRamMb: { $max: '$ramMb' },
+          peakDiskGb: { $max: '$diskGb' },
+          latestNetworkMb: { $last: '$networkMb' },
+          samples: { $sum: 1 },
+        },
+      },
+    ]) : [];
+    const metricsById = new Map(rows.map((row: any) => [String(row._id), row]));
+    const items = instances.map((instance: any) => {
+      const instanceId = String(instance.id ?? instance._id);
+      const planId = String(instance.planId ?? '');
+      const plan: any = planById.get(planId);
+      const usage: any = metricsById.get(instanceId);
       return {
-        instanceId: String(instance.id),
-        status: instance.status,
-        planId: String(instance.planId),
-        plan: plan?.name ?? plan?.slug ?? 'Unknown plan',
-        unitPriceNgn,
-        usage: metric ? {
-          averageCpuPct: Math.round((metric.cpuPct ?? 0) * 100) / 100,
-          peakRamMb: Math.round(metric.ramMb ?? 0),
-          peakDiskGb: Math.round((metric.diskGb ?? 0) * 100) / 100,
-          latestNetworkMb: Math.round((metric.networkMb ?? 0) * 100) / 100,
-          samples: metric.samples ?? 0,
-        } : { averageCpuPct: 0, peakRamMb: 0, peakDiskGb: 0, latestNetworkMb: 0, samples: 0 },
+        instanceId,
+        status: String(instance.status ?? 'UNKNOWN'),
+        planId,
+        plan: String(plan?.name ?? ''),
+        unitPriceNgn: Number(plan?.priceNgn ?? 0),
+        usage: {
+          averageCpuPct: Number(usage?.averageCpuPct ?? 0),
+          peakRamMb: Number(usage?.peakRamMb ?? 0),
+          peakDiskGb: Number(usage?.peakDiskGb ?? 0),
+          latestNetworkMb: Number(usage?.latestNetworkMb ?? 0),
+          samples: Number(usage?.samples ?? 0),
+        },
       };
     });
-    const totals = {
-      instances: items.length,
-      running: items.filter((item) => item.status === InstanceStatus.RUNNING).length,
-      samples: items.reduce((sum, item) => sum + item.usage.samples, 0),
-      estimatedMonthlyNgn: items.reduce((sum, item) => sum + item.unitPriceNgn, 0),
-    };
-    await PartnerUsageModel.findOneAndUpdate(
-      {
-        partnerId: input.partnerId,
-        workspaceId: input.workspaceId,
-        period: 'monthly',
-        periodStart,
-      },
-      {
-        $set: {
-          instanceCount: totals.instances,
-          instancesBilled: totals.instances,
-          cpuPct: items.length ? items.reduce((sum, item) => sum + item.usage.averageCpuPct, 0) / items.length : 0,
-          ramMb: items.reduce((max, item) => Math.max(max, item.usage.peakRamMb), 0),
-          diskGb: items.reduce((max, item) => Math.max(max, item.usage.peakDiskGb), 0),
-          networkMb: items.reduce((max, item) => Math.max(max, item.usage.latestNetworkMb), 0),
-          samples: totals.samples,
-          totalNgn: totals.estimatedMonthlyNgn,
-          platformLegacyOrganizationId: input.organizationId,
-          currency: 'NGN',
-          // Store the exact plan/rate-card snapshot used for this estimate so
-          // Deplogram can explain and audit the wholesale amount later.
-          lineItems: items.map((item) => ({
-            instanceId: item.instanceId,
-            planId: item.planId,
-            plan: item.plan,
-            status: item.status,
-            unitPriceNgn: item.unitPriceNgn,
-            usage: item.usage,
-          })),
-          updatedAt: new Date(),
-        },
-        $setOnInsert: { partnerId: input.partnerId, workspaceId: input.workspaceId, period: 'monthly', periodStart },
-      },
-      { upsert: true, new: true },
-    );
     return {
-      workspaceId: input.workspaceId,
-      billingPrincipalId: input.partnerId,
-      period: { start: periodStart.toISOString(), asOf: new Date().toISOString() },
-      totals,
+      workspaceId,
+      billingPrincipalId,
+      period: { start: since.toISOString(), asOf: new Date().toISOString() },
+      totals: {
+        instances: items.length,
+        running: items.filter((item) => item.status === 'RUNNING').length,
+        samples: items.reduce((sum, item) => sum + item.usage.samples, 0),
+        estimatedMonthlyNgn: items.reduce((sum, item) => sum + item.unitPriceNgn, 0),
+      },
       items,
     };
   }
 
-  async summary(userId: string) {
+  async summary(userId: string, workspaceId?: string) {
     const instances = await InstanceModel.find({
-      userId,
+      ...(workspaceId ? { workspaceId } : { userId }),
       deletedAt: null,
       status: { $ne: 'DELETED' },
     });
@@ -433,10 +375,10 @@ export class UsageService {
     };
   }
 
-  async history(userId: string, months: number) {
+  async history(userId: string, months: number, workspaceId?: string) {
     const since = new Date();
     since.setMonth(since.getMonth() - months);
-    const instances = await InstanceModel.find({ userId }).select({ id: 1 });
+    const instances = await InstanceModel.find(workspaceId ? { workspaceId } : { userId }).select({ id: 1 });
     const ids = instances.map((i) => i.id);
 
     const daily = await UsageRollupModel.find({
@@ -756,10 +698,11 @@ export class UsageService {
     userId: string,
     instanceId: string,
     input: { cpu?: number; ramMb?: number; storageGb?: number },
+    workspaceId?: string,
   ) {
     const instance = await InstanceModel.findOne({
       _id: instanceId,
-      userId,
+      ...(workspaceId ? { workspaceId } : { userId }),
       deletedAt: null,
     });
     if (!instance) throw new AppError('NOT_FOUND', 'Instance not found', 404);
@@ -791,7 +734,7 @@ export class UsageService {
 
     const updatedAt = new Date();
     await InstanceModel.updateOne(
-      { _id: instanceId },
+      { _id: instanceId, ...(workspaceId ? { workspaceId } : { userId }) },
       {
         $set: {
           allocatedCpu: nextCpu,
@@ -835,21 +778,21 @@ export class UsageService {
    * Customer-reported monthly active users for metered billing.
    * Accepts session auth (dashboard) or API key via CombinedAuthGuard.
    */
-  async reportActiveUsers(userId: string, instanceId: string, activeUsers: number) {
+  async reportActiveUsers(userId: string, instanceId: string, activeUsers: number, workspaceId?: string) {
     if (!Number.isFinite(activeUsers) || activeUsers < 0 || activeUsers > 10_000_000) {
       throw new AppError('BAD_REQUEST', 'activeUsers must be between 0 and 10,000,000', 400);
     }
     const count = Math.floor(activeUsers);
     const instance = await InstanceModel.findOne({
       _id: instanceId,
-      userId,
+      ...(workspaceId ? { workspaceId } : { userId }),
       deletedAt: null,
     });
     if (!instance) throw new AppError('NOT_FOUND', 'Instance not found', 404);
 
     const updatedAt = new Date();
     await InstanceModel.updateOne(
-      { _id: instanceId },
+      { _id: instanceId, ...(workspaceId ? { workspaceId } : { userId }) },
       { $set: { activeUsersCount: count, activeUsersUpdatedAt: updatedAt, updatedAt } },
     );
     return {
@@ -864,11 +807,11 @@ export class UsageService {
    * Resource-only: plan base prorated + peak CPU/RAM + egress overages.
    * Active-user counts are ignored.
    */
-  async paygCostSeries(userId: string, days = 30) {
+  async paygCostSeries(userId: string, days = 30, workspaceId?: string) {
     const rates = paygRatesFromEnv(this.config);
     const dayCount = Math.min(90, Math.max(7, Math.floor(days) || 30));
     const instances = await InstanceModel.find({
-      userId,
+      ...(workspaceId ? { workspaceId } : { userId }),
       payAsYouGoEnabled: true,
       deletedAt: null,
       status: { $ne: 'DELETED' },
@@ -918,7 +861,9 @@ export class UsageService {
       day.setUTCHours(0, 0, 0, 0);
       const key = `${row.instanceId}|${day.toISOString().slice(0, 10)}`;
       const bucket = byInstanceDay.get(key) ?? { samples: [], network: [] };
-      bucket.samples.push(row as { cpuPct?: number | null; ramMb?: number | null; diskGb?: number | null });
+      bucket.samples.push(
+        row as { cpuPct?: number | null; ramMb?: number | null; diskGb?: number | null },
+      );
       bucket.network.push(row as { networkMb?: number | null });
       byInstanceDay.set(key, bucket);
     }
@@ -1003,7 +948,9 @@ export class UsageService {
         baseNgn += plan.priceNgn / 30;
 
         const bucket = byInstanceDay.get(`${instance.id}|${dateKey}`);
-        const peak = bucket ? peaksFromSamples(bucket.samples, allocCpu) : { cpu: 0, ramGb: 0, storageGb: 0, samples: 0 };
+        const peak = bucket
+          ? peaksFromSamples(bucket.samples, allocCpu)
+          : { cpu: 0, ramGb: 0, storageGb: 0, samples: 0 };
         const billable = billableResources({
           planCpu,
           planRamGb,
@@ -1015,7 +962,8 @@ export class UsageService {
         const extraRamGb = Math.max(0, billable.ramGb - planRamGb);
 
         overageNgn += extraCpu * rates.perExtraCpuNgn + extraRamGb * rates.perExtraRamGbNgn;
-        overageNgn += (instanceEgressShare.get(instance.id)?.get(dateKey) ?? 0) * rates.perTrafficGbNgn;
+        overageNgn +=
+          (instanceEgressShare.get(instance.id)?.get(dateKey) ?? 0) * rates.perTrafficGbNgn;
       }
 
       points.push({
@@ -1033,9 +981,12 @@ export class UsageService {
    * Upcoming renewal estimate: plan base + peak CPU/RAM + egress overages when PAYG is on.
    * Resource usage only — active-user counts are not billed on PAYG.
    */
-  async billingEstimate(userId: string) {
+  async billingEstimate(userId: string, workspaceId?: string) {
+    const scopedInstanceIds = workspaceId
+      ? await InstanceModel.find({ workspaceId, deletedAt: null }).distinct('_id')
+      : undefined;
     const subs = await SubscriptionModel.find({
-      userId,
+      ...(workspaceId ? { instanceId: { $in: scopedInstanceIds } } : { userId }),
       status: { $in: ['ACTIVE', 'GRACE'] },
     }).sort({ nextBillingDate: 1 });
 
@@ -1101,10 +1052,10 @@ export class UsageService {
    * When on: platform may autoscale CPU/RAM; renewals use .env overage rates.
    * When off: flat plan price only (no peak overage).
    */
-  async setPayAsYouGo(userId: string, instanceId: string, enabled: boolean) {
+  async setPayAsYouGo(userId: string, instanceId: string, enabled: boolean, workspaceId?: string) {
     const instance = await InstanceModel.findOne({
       _id: instanceId,
-      userId,
+      ...(workspaceId ? { workspaceId } : { userId }),
       deletedAt: null,
     });
     if (!instance) throw new AppError('NOT_FOUND', 'Instance not found', 404);
@@ -1134,7 +1085,10 @@ export class UsageService {
       $set.allocatedStorageGb = plan.storageGb;
     }
 
-    await InstanceModel.updateOne({ _id: instanceId }, { $set });
+    await InstanceModel.updateOne(
+      { _id: instanceId, ...(workspaceId ? { workspaceId } : { userId }) },
+      { $set },
+    );
 
     if (!enabled) {
       try {
