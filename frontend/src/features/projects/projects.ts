@@ -146,20 +146,73 @@ export function useUpdateProject(id: string) {
   })
 }
 
-/** DELETE /v1/projects/:id — takes it offline and removes its deployments, logs and variables. */
-export function useDeleteProject(id: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: () => apiFetch(`/v1/projects/${id}`, { method: "DELETE", schema: z.null() }),
-    onSuccess: () => {
-      queryClient.removeQueries({ queryKey: projectKeys.detail(id) })
-      return Promise.all([
-        queryClient.invalidateQueries({ queryKey: projectKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ["deployments"] }),
-        queryClient.invalidateQueries({ queryKey: ["usage"] }),
-      ])
-    },
+/** GET /v1/git/repositories/:repositoryId/directory - list directory contents */
+export const repositoryDirectoryQuery = (repositoryId: string, path: string, branch?: string) =>
+  queryOptions({
+    queryKey: ["repository-directory", repositoryId, path, branch],
+    queryFn: () =>
+      apiFetch(
+        `/v1/git/repositories/${repositoryId}/directory?path=${encodeURIComponent(path ?? "")}&branch=${encodeURIComponent(branch ?? "main")}`,
+        {
+          schema: z.object({
+            id: z.string(),
+            type: z.enum(["file", "directory"]),
+            path: z.string(),
+            size: z.number(),
+          }).array(),
+        },
+      ),
+    enabled: Boolean(repositoryId),
   })
+
+export function useRepositoryDirectory(repositoryId: string, path: string, branch?: string) {
+  return useQuery(repositoryDirectoryQuery(repositoryId, path, branch))
+}
+
+/** GET /v1/git/repositories/:repositoryId/directory - list directory contents */
+export const directoryEntrySchema = z.object({
+  id: z.string(),
+  type: z.enum(["file", "directory"]),
+  path: z.string(),
+  size: z.number(),
+})
+export type DirectoryEntry = z.infer<typeof directoryEntrySchema>
+
+export const directoryQuery = (repositoryId: string, path: string, branch?: string) =>
+  queryOptions({
+    queryKey: ["repository-directory", repositoryId, path, branch],
+    queryFn: () =>
+      apiFetch(
+        `/v1/git/repositories/${repositoryId}/directory?path=${encodeURIComponent(path ?? "")}&branch=${encodeURIComponent(branch ?? "main")}`,
+        {
+          schema: directoryEntrySchema.array(),
+        },
+      ),
+    enabled: Boolean(repositoryId),
+  })
+
+export function useDirectory(repositoryId: string, path: string, branch?: string) {
+  return useQuery(directoryQuery(repositoryId, path, branch))
+}
+
+export const setRootDirectoryMutation = () =>
+  useMutation({
+    mutationFn: ({ repositoryId, directoryPath }: { repositoryId: string; directoryPath: string }) =>
+      apiFetch(`/v1/git/repositories/${repositoryId}/directory`, {
+        method: "POST",
+        json: { directoryPath },
+        schema: z.object({ id: z.string(), directoryPath: z.string() }),
+      }),
+  })
+
+export function useSetRootDirectory(repositoryId: string) {
+  const queryClient = useQueryClient()
+  const mutation = setRootDirectoryMutation()
+  const setRootDirectory = async (directoryPath: string) => {
+    const result = await mutation.mutateAsync({ repositoryId, directoryPath })
+    return result
+  }
+  return { setRootDirectory, mutateAsync: mutation.mutateAsync, pending: mutation.isPending }
 }
 
 // ── Runtime logs ─────────────────────────────────────────────────────────────────
@@ -263,4 +316,29 @@ export function useWorkspaceTraffic() {
     queryFn: () => apiFetch("/v1/traffic", { schema: trafficSchema }),
     refetchInterval: 1500,
   })
+}
+
+
+/** DELETE /v1/projects/:id - delete a project and free its instance capacity */
+export const deleteProjectMutation = () =>
+  useMutation({
+    mutationFn: (id: string) =>
+      apiFetch(`/v1/projects/${id}`, {
+        method: 'DELETE',
+        schema: z.object({ id: z.string() }),
+      }),
+  })
+
+export function useDeleteProject() {
+  const queryClient = useQueryClient()
+  const mutation = deleteProjectMutation()
+  const deleteProject = async (id: string) => {
+    const result = await mutation.mutateAsync(id)
+    // Remove from project lists
+    queryClient.removeQueries({ queryKey: projectKeys.list() })
+    queryClient.removeQueries({ queryKey: projectKeys.detail(id) })
+    queryClient.invalidateQueries({ queryKey: projectKeys.all })
+    return result
+  }
+  return { deleteProject, mutateAsync: mutation.mutateAsync, pending: mutation.isPending }
 }

@@ -156,14 +156,12 @@ export class DeploymentService {
 
   /** Sync platform DNS records for a deployment immediately after activation. */
   async syncDeploymentDns(id: string, workspaceId: string): Promise<void> {
-    console.error(`DEBUG syncDeploymentDns: id=${id}, workspaceId=${workspaceId}`);
     const deployment = await this.db.getDeployment(id);
     if (!deployment) throw new NotFoundException('That deployment does not exist.');
     const project = await this.db.getProject(deployment.projectId);
     if (!project || project.workspaceId !== workspaceId) {
       throw new NotFoundException('That deployment does not exist.');
     }
-    console.error(`DEBUG syncDeploymentDns: calling nairaCloudDeployments.syncDeploymentDns`);
     return this.nairaCloudDeployments.syncDeploymentDns(id, workspaceId);
   }
 
@@ -225,6 +223,30 @@ export class DeploymentService {
     }
     const current = (await this.db.getDeployment(rollbackDeployment.id)) ?? rollbackDeployment;
     return { deployment: current, previousLiveId };
+  }
+
+  /** Delete a deployment and free its instance capacity so the node can be reused. */
+  async deleteDeployment(id: string, userId: string): Promise<{ id: string; state: string; projectId: string }> {
+    const deployment = await this.db.getDeployment(id);
+    if (!deployment) throw new NotFoundException('Deployment not found.');
+    const project = await this.db.getProject(deployment.projectId);
+    if (!project || project.workspaceId !== (await this.db.currentWorkspace(userId)).id) {
+      throw new NotFoundException('Deployment not found.');
+    }
+
+    // Free up the NairaCloud instance capacity so it can be reused for new deployments.
+    if (deployment.providerReleaseId && project.target?.resourceId) {
+      try {
+        await this.nairaCloudDeployments.releaseInstance(project.workspaceId, project.target.resourceId);
+      } catch (error) {
+        this.logger.warn(`Failed to release instance for deployment ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    // Mark the deployment as deleted.
+    await this.db.finishDeployment(id, 'DELETED');
+
+    return { id: deployment.id, state: 'DELETED', projectId: deployment.projectId };
   }
 
   private sort(

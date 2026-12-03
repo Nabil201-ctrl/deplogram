@@ -41,10 +41,17 @@ export class UsageController {
   async infrastructure(@Req() req: Request) {
     const userId = requireUser(req).id;
     const workspace = await this.db.currentWorkspace(userId);
-    const [snapshot, resources] = await Promise.all([
-      this.controlPlane.reconcileWorkspaceUsage(workspace.id),
-      this.db.listInfrastructureResources(workspace.id, 'instance'),
-    ]);
+    const resources = await this.db.listInfrastructureResources(workspace.id, 'instance');
+    let snapshot;
+    try {
+      snapshot = await this.controlPlane.reconcileWorkspaceUsage(workspace.id);
+    } catch {
+      snapshot = {
+        period: { start: new Date().toISOString(), asOf: new Date().toISOString() },
+        totals: { instances: 0, running: 0, samples: 0, estimatedMonthlyNgn: 0 },
+        items: [],
+      };
+    }
     // Keep provider wholesale rates, billing-principal identifiers, and raw
     // provider instance IDs private. Expose only Deplogram resource IDs.
     const resourceIdByProviderId = new Map(

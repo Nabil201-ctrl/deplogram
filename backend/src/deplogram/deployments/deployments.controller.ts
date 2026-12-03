@@ -118,6 +118,18 @@ export class DeploymentController {
     return this.deployments.rollback(id, userId);
   }
 
+  @Delete(':id')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Delete a deployment and free its instance capacity' })
+  @ApiParam({ name: 'id', type: String, example: 'dep_live' })
+  @ApiResponse({ status: 200, description: 'Deployment deleted and instance capacity freed', type: Object })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Deployment not found' })
+  async deleteDeployment(@Req() req: Request, @Param('id') id: string) {
+    const userId = requireUser(req).id;
+    return this.deployments.deleteDeployment(id, userId);
+  }
+
   /** Internal endpoint called by NairaCloud after a release is activated to
    *  sync platform DNS (custom domains) without waiting for a dashboard poll. */
   @Post('internal/:id/sync-dns')

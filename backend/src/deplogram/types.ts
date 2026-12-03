@@ -16,6 +16,7 @@ export const DEPLOYMENT_STATES = [
   'BUILD_FAILED',
   'DEPLOY_FAILED',
   'CRASHED',
+  'DELETED',
 ] as const;
 export type DeploymentState = (typeof DEPLOYMENT_STATES)[number];
 

@@ -170,6 +170,11 @@ export class NairaCloudDeploymentService {
     );
     return { releaseId: response.id, status: response.status };
   }
+  /** Release an instance back to the pool so another project can use it. */
+  async releaseInstance(workspaceId: string, resourceId: string): Promise<void> {
+    await this.controlPlane.releaseInstance(resourceId, workspaceId);
+  }
+
 
   /**
    * Returns the instance when it is running, or `'provisioning'` while the

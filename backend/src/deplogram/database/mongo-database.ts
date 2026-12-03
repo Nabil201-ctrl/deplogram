@@ -1014,6 +1014,17 @@ export class MongoDatabase implements Database {
     return;
   }
 
+  async updateDeployment(id: string, updates: { state?: DeploymentState; providerReleaseId?: string | null; projectId?: string; agentUrl?: string | null }): Promise<void> {
+    const set: Record<string, any> = {};
+    if (updates.state !== undefined) set['state'] = updates.state;
+    if (updates.providerReleaseId !== undefined) set['providerReleaseId'] = updates.providerReleaseId;
+    if (updates.projectId !== undefined) set['projectId'] = updates.projectId;
+    if (updates.agentUrl !== undefined) set['agentUrl'] = updates.agentUrl;
+    if (Object.keys(set).length > 0) {
+      await this.collection('deployments').updateOne({ id }, { $set: set });
+    }
+  }
+
   // ── logs ─────────────────────────────────────────────────────────────────────
 
   async appendBuildLog(
