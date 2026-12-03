@@ -209,6 +209,7 @@ interface ActivityDoc {
 interface RequestDoc {
   _id: any;
   deploymentId: string;
+  projectId: string;
   error: boolean;
   city: string;
   status: number;
@@ -1125,7 +1126,7 @@ export class MongoDatabase implements Database {
   ): Promise<void> {
     const id = newId('req');
     const at = isoNow();
-    const doc: RequestDoc = { _id: id, deploymentId: deployment.id, error, city, status, latencyMs, path, at };
+    const doc: RequestDoc = { _id: id, deploymentId: deployment.id, projectId: deployment.projectId, error, city, status, latencyMs, path, at };
     await this.collection('requests').insertOne(doc);
     const count = await this.collection('requests').countDocuments();
     if (count > MAX_REQUEST_LOG) {
@@ -1137,7 +1138,7 @@ export class MongoDatabase implements Database {
 
   async getRequests(): Promise<TrafficPoint[]> {
     const docs = await this.collection('requests').find().sort({ at: -1 }).limit(1000).toArray();
-    return docs.map((d: any) => ({ at: d.at, projectId: '', error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
+    return docs.map((d: any) => ({ at: d.at, projectId: d.projectId || '', error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
   }
 
   async requestsOfProject(projectId: string): Promise<TrafficPoint[]> {
