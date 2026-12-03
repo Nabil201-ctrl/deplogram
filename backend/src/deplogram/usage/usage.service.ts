@@ -192,8 +192,8 @@ export class UsageService {
     // until the proxy records actual bytes transferred.
     void _start;
     void _end;
-    void _projectIds;
-    void _projects;
+    void projectIds;
+    void projects;
     return [];
   }
 }
