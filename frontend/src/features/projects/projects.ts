@@ -228,6 +228,8 @@ export const projectMetricsSchema = z.object({
   paths: z.array(z.object({ path: z.string(), requests: z.number(), p95: z.number() })),
   /** Container memory limit in MB. */
   memoryLimit: z.number(),
+  /** Real CPU/RAM telemetry availability from the assigned NairaCloud instance. */
+  compute: z.object({ available: z.boolean(), samples: z.number() }).optional(),
 })
 export type ProjectMetrics = z.infer<typeof projectMetricsSchema>
 
