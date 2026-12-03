@@ -54,6 +54,7 @@ export class UsageService {
     });
 
     const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
     const requests: Usage['requests'] = [];
     for (let day = 29; day >= 0; day -= 1) {
       const dayStart = today.getTime() - day * DAY_MS;
@@ -218,6 +219,9 @@ function unitFor(limitId: UsageLimitId): UsageLimit['unit'] {
 
 function shiftMonths(dayStart: number, months: number): number {
   const date = new Date(dayStart);
-  const target = new Date(date.getFullYear(), date.getMonth() + months, 1);
+  const day = date.getUTCDate();
+  const target = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(day, lastDay));
   return target.getTime();
 }
