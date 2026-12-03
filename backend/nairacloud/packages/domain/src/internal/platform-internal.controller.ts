@@ -214,11 +214,10 @@ export class PlatformInternalController {
     @Param('organizationId') organizationId: string,
   ) {
     const context = await this.context(workspaceId, organizationId);
-    return this.usage.reconcilePlatformWorkspace({
-      workspaceId: context.scope.workspaceId,
-      organizationId: context.scope.organizationId,
-      partnerId: context.partnerId,
-    });
+    return this.usage.platformWorkspaceUsage(
+      context.scope.workspaceId,
+      context.scope.organizationId,
+    );
   }
 
 
