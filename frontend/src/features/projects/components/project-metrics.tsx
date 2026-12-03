@@ -118,6 +118,8 @@ export function ProjectMetrics({ projectId }: { projectId: string }) {
                 <ChartCard key={i} title="…" loading skeletonHeight={200} />
               ))}
             </div>
+          ) : metrics.error ? (
+            <EmptyState icon="analytics" title="Metrics couldn't be loaded." description="The metrics API returned an error. Check the deployment telemetry connection and retry." />
           ) : metrics.data ? (
             <div className={metrics.isPlaceholderData ? "opacity-60 transition-opacity" : "transition-opacity"}>
               <Charts data={metrics.data} range={range} />
