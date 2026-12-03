@@ -39,10 +39,14 @@ export const deploymentSchema = z.object({
    */
   config: z.object({
     runtimeVersion: z.string(),
+    installCommand: z.string().nullable(),
     buildCommand: z.string().nullable(),
+    outputDirectory: z.string().nullable(),
     startCommand: z.string().nullable(),
     /** null for static sites (served from storage, no container). */
     port: z.number().nullable(),
+    healthPath: z.string().nullable().optional(),
+    customDomains: z.array(z.string()).nullable().optional(),
   }),
 })
 

@@ -63,6 +63,8 @@ export const projectSchema = projectSummarySchema.extend({
     startCommand: z.string().nullable(),
     port: z.number().nullable(),
     rootDirectory: z.string().nullable(),
+    healthPath: z.string().nullable().optional(),
+    customDomains: z.array(z.string()).nullable().optional(),
   }),
 })
 export type Project = z.infer<typeof projectSchema>
