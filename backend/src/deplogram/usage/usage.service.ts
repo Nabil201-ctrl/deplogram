@@ -38,7 +38,9 @@ export class UsageService {
         .filter((d) => d.durationSeconds)
         .reduce((sum, d) => sum + (d.durationSeconds ?? 0), 0) / 60,
     );
-    const storageBytes = projects.reduce((sum, p) => sum + p.env.length, 0);
+    // Project env-var counts are not storage usage. Runtime disk usage is shown
+    // separately from NairaCloud's measured per-instance disk telemetry.
+    const storageBytes = 0;
 
     const limits = this.getLimits(plan).map((limit) => {
       const used = this.usedStatic(
@@ -60,7 +62,7 @@ export class UsageService {
         requests: await this.countRequests(dayStart, dayStart + DAY_MS, projectIds),
         previous: await this.countRequests(
           shiftMonths(dayStart, -1),
-          dayStart + DAY_MS,
+          shiftMonths(dayStart + DAY_MS, -1),
           projectIds,
         ),
       });
@@ -170,11 +172,12 @@ export class UsageService {
     }
   }
 
-  private async countRequests(_start: number, _end: number, projectIds: Set<string>): Promise<number> {
+  private async countRequests(start: number, end: number, projectIds: Set<string>): Promise<number> {
     const requests = await this.db.getRequests();
-    return requests.filter(
-      (point) => projectIds.has(point.projectId),
-    ).length;
+    return requests.filter((point) => {
+      const at = Date.parse(point.at);
+      return projectIds.has(point.projectId) && at >= start && at < end;
+    }).length;
   }
 
   private async bandwidthByProject(
@@ -183,20 +186,14 @@ export class UsageService {
     projectIds: Set<string>,
     projects: import('../types.js').Project[],
   ): Promise<Usage['bandwidthByProject']> {
-    const requests = await this.db.getRequests();
-    const byProject = new Map<string, { name: string; bytes: number }>();
-    for (const project of projects) {
-      if (projectIds.has(project.id)) {
-        byProject.set(project.id, { name: project.name, bytes: 0 });
-      }
-    }
-    for (const point of requests) {
-      if (projectIds.has(point.projectId) && byProject.has(point.projectId)) {
-        const entry = byProject.get(point.projectId)!;
-        entry.bytes += point.latencyMs > 0 ? 1024 : 0;
-      }
-    }
-    return [...byProject.entries()].map(([projectId, entry]) => ({ projectId, ...entry }));
+    // TrafficPoint has no response-byte field, so bandwidth cannot be
+    // calculated accurately from request counts or latency. Keep it absent
+    // until the proxy records actual bytes transferred.
+    void _start;
+    void _end;
+    void _projectIds;
+    void _projects;
+    return [];
   }
 }
 
