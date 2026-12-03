@@ -203,6 +203,28 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     return this.internalRequest('DELETE', path);
   }
 
+  /** Read the real NairaCloud agent samples for every instance in this workspace. */
+  async getWorkspaceUsageSeries(
+    workspaceId: string,
+    range: '1h' | '24h' | '7d',
+  ): Promise<{
+    range: string;
+    granularity: string;
+    points: Array<{
+      periodStart: string;
+      instanceId: string;
+      cpuPct: number;
+      ramMb: number;
+      diskGb: number;
+      networkMb: number;
+      samples: number;
+    }>;
+  }> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/usage/series?range=${encodeURIComponent(range)}`;
+    return this.internalRequest('GET', path, undefined, 30_000);
+  }
+
   /** Reconcile workspace compute usage against the platform wholesale billing principal. */
   async reconcileWorkspaceUsage(workspaceId: string): Promise<{
     workspaceId: string;
