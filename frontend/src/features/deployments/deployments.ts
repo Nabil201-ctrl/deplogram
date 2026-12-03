@@ -30,6 +30,8 @@ export const deploymentSchema = z.object({
   /** Seconds from QUEUED to RUNNING or to the failure; null while in progress. */
   durationSeconds: z.number().nullable(),
   url: z.string().nullable().transform((url) => url && toHost(url)),
+  /** NairaCloud release ID; absent when the provider rejected the submission. */
+  providerReleaseId: z.string().nullable().optional(),
   /**
    * The runtime configuration this deployment was built and started with (brief: version, build
    * command, start command, port). A snapshot — later settings changes don't rewrite it.

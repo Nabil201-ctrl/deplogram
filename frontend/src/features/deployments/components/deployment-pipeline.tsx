@@ -58,6 +58,7 @@ function Duration({ since, until, live }: { since?: string | null; until?: strin
 /** Where each stage stands, from the deployment's state (QUEUED → BUILDING → BUILT → DEPLOYING → RUNNING). */
 function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): PipelineNode[] {
   const { state, live, trigger, config, commit } = deployment
+  const providerAccepted = Boolean(deployment.providerReleaseId)
   const step = (id: BuildStep["id"]) => steps.find((s) => s.id === id)
   const failedAt = { BUILD_FAILED: "build", DEPLOY_FAILED: "deploy", CRASHED: "live" }[state as string]
   const order = ["source", "build", "deploy", "live"]
@@ -81,7 +82,9 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
     if (current === "skipped") return "skipped"
     return undefined
   }
-  const buildState = rollback ? "skipped" : eventState("build") ?? stateOf("build")
+  const buildState = rollback
+    ? "skipped"
+    : eventState("build") ?? (state === "DEPLOY_FAILED" && !providerAccepted ? "skipped" : stateOf("build"))
   const deployState = eventState("deploy") ?? stateOf("deploy")
   const liveState = stateOf("live")
 
@@ -126,7 +129,7 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
       title: config.port ? "Container" : "Static files",
       detail: config.port ? `$ ${config.startCommand ?? "default start command"}` : "Published to storage, served at the edge",
       detailMono: Boolean(config.port),
-      status: { done: "Healthy", current: state === "BUILT" ? "Starting…" : "Deploying…", failed: "Health checks failed", pending: "Waiting for the build", skipped: "Didn't run", live: "Healthy" }[deployState],
+      status: { done: "Healthy", current: state === "BUILT" ? "Starting…" : "Deploying…", failed: providerAccepted ? "Deployment failed" : "Release was rejected", pending: "Waiting for the build", skipped: "Didn't run", live: "Healthy" }[deployState],
       state: deployState,
       since: deploy?.startedAt,
       until: deploy?.endedAt,
