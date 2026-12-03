@@ -337,7 +337,7 @@ export class ProjectsService {
   // ── metrics ──────────────────────────────────────────────────────────────────
 
   async getMetrics(projectId: string, userId: string, range: string): Promise<Metrics> {
-    await this.requireOwnedProject(projectId, userId);
+    const project = await this.requireOwnedProject(projectId, userId);
     const metricsRange: MetricsRange = METRICS_RANGES.includes(
       range as MetricsRange,
     )
@@ -356,6 +356,44 @@ export class ProjectsService {
       periodRequests,
       metricsRange,
     );
+
+    // CPU/RAM are sourced from NairaCloud's persisted node-agent samples.
+    // Resolve the provider instance through this workspace's resource binding;
+    // never trust a provider instance ID supplied by the browser.
+    let computeSamples = 0;
+    let computeAvailable = false;
+    if (this.controlPlane && project.target?.provider === 'nairacloud') {
+      try {
+        const workspace = await this.db.currentWorkspace(userId);
+        const resource = await this.db.getInfrastructureResource(workspace.id, project.target.resourceId);
+        const providerInstanceId = resource?.legacyResourceId;
+        if (providerInstanceId) {
+          const telemetry = await this.controlPlane.getWorkspaceUsageSeries(workspace.id, metricsRange);
+          const samples = telemetry.points.filter((point) => point.instanceId === providerInstanceId && point.samples > 0);
+          const buckets = new Map<number, { cpuTotal: number; ramTotal: number; weight: number }>();
+          for (const sample of samples) {
+            const bucketIndex = Math.max(0, Math.floor((Date.parse(sample.periodStart) - start) / bucketSizeOf(metricsRange)));
+            if (bucketIndex < 0 || bucketIndex >= series.length) continue;
+            const current = buckets.get(bucketIndex) ?? { cpuTotal: 0, ramTotal: 0, weight: 0 };
+            current.cpuTotal += sample.cpuPct * sample.samples;
+            current.ramTotal += sample.ramMb * sample.samples;
+            current.weight += sample.samples;
+            buckets.set(bucketIndex, current);
+            computeSamples += sample.samples;
+          }
+          for (const [index, bucket] of buckets) {
+            if (bucket.weight <= 0) continue;
+            series[index].cpu = Math.round((bucket.cpuTotal / bucket.weight) * 100) / 100;
+            series[index].memory = Math.round(bucket.ramTotal / bucket.weight);
+          }
+          computeAvailable = computeSamples > 0;
+        }
+      } catch (error) {
+        this.logger.warn(
+          `NairaCloud compute telemetry unavailable for project ${projectId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      }
+    }
     return {
       range: metricsRange,
       summary,
@@ -363,6 +401,7 @@ export class ProjectsService {
       statuses,
       paths,
       memoryLimit,
+      compute: { available: computeAvailable, samples: computeSamples },
     };
   }
 

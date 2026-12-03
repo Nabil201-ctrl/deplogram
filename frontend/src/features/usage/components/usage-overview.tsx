@@ -131,6 +131,10 @@ export function UsageOverview() {
 
   return (
     <div className="grid gap-4">
+      {infrastructureError && (
+        <p role="status" className="rounded-lg border border-border/60 px-3 py-2 text-sm text-muted-foreground">Compute usage is temporarily unavailable. Workspace plan usage is shown below.</p>
+      )}
+
       {loading || !data ? (
         <LimitsSkeleton />
       ) : (
@@ -196,11 +200,15 @@ export function UsageOverview() {
             <>
               <Headline value={formatBytes(bandwidth.used)} caption={`of ${formatBytes(bandwidth.limit)} included`} />
               <TickMeter value={bandwidth.used / bandwidth.limit} color={limitTone(bandwidth.used / bandwidth.limit).label === "ok" ? "chart-1" : "brand"} label="Bandwidth used" className="mt-5" />
-              <DotProgressList
-                className="mt-2"
-                items={data.bandwidthByProject.map((p) => ({ key: p.projectId, label: p.name, value: p.bytes }))}
-                format={(v) => formatBytes(v)}
-              />
+              {data.bandwidthByProject.length > 0 ? (
+                <DotProgressList
+                  className="mt-2"
+                  items={data.bandwidthByProject.map((p) => ({ key: p.projectId, label: p.name, value: p.bytes }))}
+                  format={(v) => formatBytes(v)}
+                />
+              ) : (
+                <p className="mt-3 text-xs text-muted-foreground">Per-project transfer totals will appear when the runtime edge reports actual response bytes. They are not estimated from request counts.</p>
+              )}
             </>
           )}
         </ChartCard>

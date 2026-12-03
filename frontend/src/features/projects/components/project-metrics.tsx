@@ -32,6 +32,9 @@ function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
   const total = Object.values(data.statuses).reduce((a, b) => a + b, 0)
   return (
     <div className="grid gap-4">
+      {data.compute && !data.compute.available && (
+        <p role="status" className="rounded-lg border border-border/60 px-3 py-2 text-sm text-muted-foreground">NairaCloud has not reported compute samples for this instance in the selected time range yet.</p>
+      )}
       <StatGroup>
         <Stat label="Requests" value={formatCompact(data.summary.requests)} hint={`in the last ${range}`} />
         <Stat label="Error rate" value={formatPercent(data.summary.errorRate, 2)} hint="5xx responses" />
@@ -118,6 +121,8 @@ export function ProjectMetrics({ projectId }: { projectId: string }) {
                 <ChartCard key={i} title="…" loading skeletonHeight={200} />
               ))}
             </div>
+          ) : metrics.error ? (
+            <EmptyState icon="analytics" title="Metrics couldn't be loaded." description="The metrics API returned an error. Check the deployment telemetry connection and retry." />
           ) : metrics.data ? (
             <div className={metrics.isPlaceholderData ? "opacity-60 transition-opacity" : "transition-opacity"}>
               <Charts data={metrics.data} range={range} />

@@ -97,9 +97,9 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
       throw new ServiceUnavailableException('Internal infrastructure URL must be a valid HTTPS origin.');
     }
     const body = payload === undefined ? '' : JSON.stringify(payload);
-    // The NairaCloud guard (shared with the node-agent protocol) expects a Unix
-    // timestamp in seconds; milliseconds are rejected as stale.
-    const timestamp = String(Math.floor(Date.now() / 1000));
+    // The platform service guard expects a 13-digit Unix timestamp in milliseconds.
+    // The node-agent HMAC protocol is separate and continues to use seconds.
+    const timestamp = String(Date.now());
     const nonce = randomBytes(24).toString('hex');
     const bodyHash = createHash('sha256').update(body).digest('hex');
     const canonical = [this.serviceId, timestamp, nonce, method, pathAndQuery, bodyHash].join('\n');
@@ -203,6 +203,28 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     return this.internalRequest('DELETE', path);
   }
 
+  /** Read the real NairaCloud agent samples for every instance in this workspace. */
+  async getWorkspaceUsageSeries(
+    workspaceId: string,
+    range: '1h' | '24h' | '7d',
+  ): Promise<{
+    range: string;
+    granularity: string;
+    points: Array<{
+      periodStart: string;
+      instanceId: string;
+      cpuPct: number;
+      ramMb: number;
+      diskGb: number;
+      networkMb: number;
+      samples: number;
+    }>;
+  }> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/telemetry/usage/series?range=${encodeURIComponent(range)}`;
+    return this.internalRequest('GET', path, undefined, 30_000);
+  }
+
   /** Reconcile workspace compute usage against the platform wholesale billing principal. */
   async reconcileWorkspaceUsage(workspaceId: string): Promise<{
     workspaceId: string;
@@ -225,7 +247,7 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     }>;
   }> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
-    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/usage`;
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/telemetry/usage`;
     return this.internalRequest('GET', path, undefined, 30_000);
   }
 
