@@ -1460,7 +1460,8 @@ export class MongoDatabase implements Database {
     const pkgFile = scopedFiles.find((f) => f.type === 'blob' && f.path === 'package.json');
     if (pkgFile) {
       try {
-        const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/contents/package.json?ref=${encodeURIComponent(branchName)}`, {
+        const packagePath = [root, 'package.json'].filter(Boolean).map((segment) => segment.split('/').map(encodeURIComponent).join('/')).join('/');
+        const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/contents/${packagePath}?ref=${encodeURIComponent(branchName)}`, {
           headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
           signal: AbortSignal.timeout(15000),
         });

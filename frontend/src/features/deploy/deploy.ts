@@ -112,7 +112,12 @@ export const detectionQuery = (repositoryId: string, branch: string, rootDirecto
   queryOptions({
     queryKey: gitKeys.detection(repositoryId, branch, rootDirectory),
     queryFn: () => apiFetch(`/v1/git/repositories/${repositoryId}/detect?${new URLSearchParams({ branch, rootDirectory }).toString()}`, { schema: detectionSchema }),
-    staleTime: 5 * 60_000,
+    // GitHub branch contents can change while the branch name stays the same.
+    // Runtime inspection must therefore revalidate instead of serving a five-minute
+    // cached result after a user pushes changes to the selected application directory.
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   })
 
 export function useDetection(repositoryId: string | undefined, branch: string | undefined, rootDirectory = "") {
