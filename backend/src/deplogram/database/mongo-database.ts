@@ -971,7 +971,10 @@ export class MongoDatabase implements Database {
   async markLive(projectId: string, deploymentId: string): Promise<void> {
     await this.collection('deployments').updateMany({ projectId }, { $set: { live: false } });
     await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { live: true } });
-    await this.collection('projects').updateOne({ id: projectId }, { $set: { liveDeploymentId: deploymentId } });
+    await this.collection('projects').updateOne(
+      { id: projectId },
+      { $set: { liveDeploymentId: deploymentId, state: 'RUNNING' } },
+    );
     return;
   }
 
@@ -1011,6 +1014,20 @@ export class MongoDatabase implements Database {
 
   async finishDeployment(deploymentId: string, state: DeploymentState): Promise<void> {
     await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { state } });
+    // A project lists the state of its latest deployment. Keep that summary in
+    // sync so the dashboard does not show a project as QUEUED after it is live.
+    const deployment = await this.collection('deployments').findOne({ id: deploymentId });
+    if (!deployment?.projectId) return;
+    const latest = await this.collection('deployments').findOne(
+      { projectId: deployment.projectId },
+      { sort: { createdAt: -1 } },
+    );
+    if (latest?.id === deploymentId) {
+      await this.collection('projects').updateOne(
+        { id: deployment.projectId },
+        { $set: { state } },
+      );
+    }
     return;
   }
 

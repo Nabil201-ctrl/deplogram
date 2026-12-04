@@ -97,9 +97,10 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
       throw new ServiceUnavailableException('Internal infrastructure URL must be a valid HTTPS origin.');
     }
     const body = payload === undefined ? '' : JSON.stringify(payload);
-    // The platform service guard expects a 13-digit Unix timestamp in milliseconds.
-    // The node-agent HMAC protocol is separate and continues to use seconds.
-    const timestamp = String(Date.now());
+    // The platform service guard validates a Unix timestamp in seconds (the
+    // same unit as the node-agent HMAC protocol). Sending milliseconds here
+    // makes every request look stale and fail with HTTP 401.
+    const timestamp = String(Math.floor(Date.now() / 1000));
     const nonce = randomBytes(24).toString('hex');
     const bodyHash = createHash('sha256').update(body).digest('hex');
     const canonical = [this.serviceId, timestamp, nonce, method, pathAndQuery, bodyHash].join('\n');

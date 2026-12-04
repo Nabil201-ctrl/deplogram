@@ -405,7 +405,6 @@ export class NairaCloudDeploymentService {
   /** Sync platform DNS records for a deployment immediately after activation,
    *  so custom domains resolve without waiting for the next dashboard poll. */
   async syncDeploymentDns(deploymentId: string, workspaceId: string): Promise<void> {
-    console.error(`DEBUG nairaCloudDeployments.syncDeploymentDns: deploymentId=${deploymentId}, workspaceId=${workspaceId}`);
     const deployment = await this.database.engine.getDeployment(deploymentId);
     if (!deployment) throw new NotFoundException('Deployment not found.');
     const project = await this.database.engine.getProject(deployment.projectId);

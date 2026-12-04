@@ -18,6 +18,7 @@ describe('NairaCloudDeploymentService release reconciliation', () => {
         finishDeployment,
         unmarkLive,
         currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_1' }),
+        getProject: vi.fn().mockResolvedValue(undefined),
         getDeployment: vi.fn().mockResolvedValue({ ...deployment, live: false }),
       },
     };
@@ -51,6 +52,7 @@ describe('NairaCloudDeploymentService release reconciliation', () => {
         finishDeployment: vi.fn().mockResolvedValue(undefined),
         unmarkLive,
         currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_1' }),
+        getProject: vi.fn().mockResolvedValue(undefined),
         markLive: vi.fn().mockResolvedValue(undefined),
         getDeployment: vi.fn().mockResolvedValue(deployment),
       },

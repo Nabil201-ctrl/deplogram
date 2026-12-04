@@ -135,10 +135,18 @@ export class ProjectsService {
       };
     }
 
+    // JavaScript projects need their dependencies installed before the start
+    // command runs. Persist a default so a client that only sent a start
+    // command still gets node_modules on the instance.
+    const jsRuntimes = new Set(['node', 'nextjs', 'nuxt', 'nestjs', 'vite']);
+    const installCommand =
+      input.config?.installCommand?.trim() ||
+      (jsRuntimes.has(input.runtime) ? 'npm install' : null);
+
     const project = await this.db.createProject(userId, {
       ...input,
       config: {
-        installCommand: input.config?.installCommand ?? null,
+        installCommand,
         buildCommand: input.config?.buildCommand ?? null,
         outputDirectory: input.config?.outputDirectory ?? null,
         startCommand: input.config?.startCommand ?? null,
