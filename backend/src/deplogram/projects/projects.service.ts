@@ -498,10 +498,10 @@ export class ProjectsService {
       const index = Math.min(Math.floor((at - start) / bucketSize), bucketCount - 1);
       const point = series[index];
       point.requests += 1;
-      if (request.error) {
+      if (request.status >= 500) {
         point.errors += 1;
         serverError += 1;
-      } else {
+      } else if (request.status >= 200 && request.status < 300) {
         ok += 1;
       }
       latencies.push(request.latencyMs);
@@ -512,7 +512,6 @@ export class ProjectsService {
       perPath.set(request.path, entry);
       if (request.status >= 300 && request.status < 400) redirect += 1;
       else if (request.status >= 400 && request.status < 500) clientError += 1;
-      else if (request.status >= 500) serverError += 1;
     }
     for (let index = 0; index < series.length; index += 1) {
       const latencies = latenciesPerBucket[index];
@@ -533,7 +532,7 @@ export class ProjectsService {
     return {
       summary: {
         requests: total,
-        errorRate: total === 0 ? 0 : (total - ok) / total,
+        errorRate: total === 0 ? 0 : serverError / total,
         p95: percentile(latencies, 95),
         uptime: total === 0 ? 1 : ok / total,
       },
