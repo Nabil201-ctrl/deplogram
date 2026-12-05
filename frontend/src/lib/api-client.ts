@@ -1,7 +1,7 @@
 import type { z } from "zod"
 
 /** Base URL of the Deplogram API. Empty = same origin. */
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? ""
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? ""
 
 export class ApiError extends Error {
   constructor(

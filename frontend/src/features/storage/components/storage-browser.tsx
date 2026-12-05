@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 
 import { cn } from "@/lib/utils"
 import { formatBytes, formatRelativeTime } from "@/lib/format"
-import { ApiError } from "@/lib/api-client"
+import { ApiError, API_URL } from "@/lib/api-client"
 import { useUsage } from "@/features/usage/usage"
 import {
   kindMeta,
@@ -1009,7 +1009,7 @@ function FileDetails({
   }
   const download = async () => {
     try {
-      const res = await fetch(`/v1/storage/download?path=${encodeURIComponent(item.path)}`, {
+      const res = await fetch(`${API_URL}/v1/storage/download?path=${encodeURIComponent(item.path)}`, {
         credentials: "include",
       })
       if (!res.ok) throw new Error(`Download failed (${res.status})`)
