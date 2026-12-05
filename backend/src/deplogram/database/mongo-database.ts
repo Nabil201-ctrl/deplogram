@@ -2302,9 +2302,16 @@ export class MongoDatabase implements Database {
   async downloadStorage(
     path: string,
   ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
-    const item = (await this.collection('storageItems').findOne({ path, kind: 'file' })) as StorageDoc | null;
-    if (!item) return undefined;
-    const content = (await this.collection('storageContents').findOne({ path })) as StorageContentDoc | null;
+    let item = (await this.collection('storageItems').findOne({ path, kind: 'file' })) as StorageDoc | null;
+    if (!item) {
+      // Case-insensitive fallback: filenames may differ in case from what was requested.
+      item = (await this.collection('storageItems').findOne({
+        path: { $regex: new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+        kind: 'file',
+      })) as StorageDoc | null;
+      if (!item) return undefined;
+    }
+    const content = (await this.collection('storageContents').findOne({ path: item.path })) as StorageContentDoc | null;
     const bytes = toBuffer(content?.bytes);
     return {
       bytes: bytes ?? null,
