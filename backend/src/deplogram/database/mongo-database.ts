@@ -1042,7 +1042,12 @@ export class MongoDatabase implements Database {
   }
 
   async finishDeployment(deploymentId: string, state: DeploymentState): Promise<void> {
-    await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { state } });
+    const row = await this.collection('deployments').findOne({ id: deploymentId });
+    let durationSeconds: number | null = null;
+    if (row?.createdAt) {
+      durationSeconds = Math.max(0, Math.round((Date.now() - new Date(row.createdAt).getTime()) / 1000));
+    }
+    await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { state, durationSeconds } });
     // A project lists the state of its latest deployment. Keep that summary in
     // sync so the dashboard does not show a project as QUEUED after it is live.
     const deployment = await this.collection('deployments').findOne({ id: deploymentId });
