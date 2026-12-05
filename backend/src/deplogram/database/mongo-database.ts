@@ -68,6 +68,15 @@ function newId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
 }
 
+/** BSON returns binary values as `Binary`; normalise either shape to a Buffer. */
+function toBuffer(value: unknown): Buffer | null {
+  if (!value) return null;
+  if (Buffer.isBuffer(value)) return value;
+  const binary = value as { buffer?: Uint8Array };
+  if (binary.buffer) return Buffer.from(binary.buffer);
+  return Buffer.from(value as ArrayLike<number>);
+}
+
 function jwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error('JWT_SECRET env var is required');
@@ -241,6 +250,22 @@ interface StorageDoc {
   publicUrl: string | null;
 }
 
+interface StorageContentDoc {
+  _id: any;
+  path: string;
+  bytes: Buffer | null;
+  text: string | null;
+  url: string | null;
+}
+
+interface StorageLinkDoc {
+  _id: any;
+  token: string;
+  path: string;
+  size: number;
+  contentType: string;
+}
+
 interface PadDoc {
   _id: any;
   id: string;
@@ -333,6 +358,10 @@ export class MongoDatabase implements Database {
     await this.collection('infrastructureOrganizationMappings').createIndex({ legacyOrganizationId: 1 }, { unique: true });
     await this.collection('infrastructureSshKeys').createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true });
     await this.collection('infrastructureResources').createIndex({ workspaceId: 1, kind: 1, legacyResourceId: 1 }, { unique: true, partialFilterExpression: { legacyResourceId: { $type: 'string' } } });
+    await this.collection('storageItems').createIndex({ path: 1 }, { unique: true });
+    await this.collection('storageItems').createIndex({ name: 1 });
+    await this.collection('storageContents').createIndex({ path: 1 }, { unique: true });
+    await this.collection('storageLinks').createIndex({ token: 1 }, { unique: true });
     this.connected = true;
     this.logger.log('Connected to MongoDB');
   }
@@ -2084,28 +2113,65 @@ export class MongoDatabase implements Database {
   async getStorageList(
     path: string,
   ): Promise<{ path: string; items: StorageItem[]; public: boolean; publicFrom: string | null } | undefined> {
-    return undefined;
+    const all = (await this.collection('storageItems').find().toArray()) as StorageDoc[];
+    const exists = path === '' || all.some((item) => item.path === path && item.kind === 'folder');
+    if (!exists) return undefined;
+    const items = all
+      .filter((item) => this.storageParentOf(item.path) === path)
+      .map((item) => this.storageView(item, all));
+    const publicFrom = this.storagePublicFrom(path, all);
+    return { path, items, public: publicFrom != null, publicFrom };
   }
 
   async searchStorage(q: string): Promise<StorageItem[]> {
-    return [];
+    const needle = q.toLowerCase();
+    const all = (await this.collection('storageItems').find().toArray()) as StorageDoc[];
+    return all
+      .filter((item) => item.name.toLowerCase().includes(needle))
+      .slice(0, 50)
+      .map((item) => this.storageView(item, all));
   }
 
   async getStorageFolders(): Promise<string[]> {
-    return [];
+    const docs = (await this.collection('storageItems').find({ kind: 'folder' }).toArray()) as StorageDoc[];
+    return docs.map((item) => item.path).sort();
   }
 
   async createStorageFolder(
     path: string,
   ): Promise<StorageItem | 'exists' | 'no-parent'> {
-    return { kind: 'folder', name: path.split('/').pop() ?? path, path, size: 0, contentType: null, items: 0, createdAt: isoNow(), updatedAt: isoNow(), thumbnailUrl: null, public: false, publicUrl: null };
+    const items = this.collection('storageItems');
+    const existing = await items.findOne({ path });
+    if (existing) return 'exists';
+    const parent = this.storageParentOf(path);
+    if (parent && !(await items.findOne({ path: parent, kind: 'folder' }))) return 'no-parent';
+    const now = isoNow();
+    const folder: StorageDoc = {
+      _id: path,
+      path,
+      kind: 'folder',
+      name: path.split('/').pop()!,
+      size: 0,
+      contentType: null,
+      items: 0,
+      createdAt: now,
+      updatedAt: now,
+      thumbnailUrl: null,
+      public: false,
+      publicUrl: null,
+    };
+    await items.insertOne(folder);
+    return this.storageView(folder, [folder]);
   }
 
   async completeStorageUpload(
     token: string,
     bytes: ArrayBuffer | null,
   ): Promise<StorageItem | undefined> {
-    return undefined;
+    const link = (await this.collection('storageLinks').findOne({ token })) as StorageLinkDoc | null;
+    if (!link) return undefined;
+    await this.collection('storageLinks').deleteOne({ token });
+    return this.addStorageFile(link.path, link.size, link.contentType, bytes);
   }
 
   async createStorageUpload(
@@ -2113,7 +2179,11 @@ export class MongoDatabase implements Database {
     size: number,
     contentType: string,
   ): Promise<{ uploadUrl: string } | undefined> {
-    return undefined;
+    const used = await this.storageUsedBytes();
+    if (used + size > 256 * 1024 * 1024) return undefined;
+    const token = newId('upt');
+    await this.collection('storageLinks').insertOne({ _id: token, token, path, size, contentType });
+    return { uploadUrl: `/v1/storage/uploads/${token}` };
   }
 
   async renameStorageItem(
@@ -2121,28 +2191,244 @@ export class MongoDatabase implements Database {
     name: string,
     makePublic?: boolean,
   ): Promise<StorageItem | null | 'exists' | 'missing'> {
-    return null;
+    const items = this.collection('storageItems');
+    if (makePublic !== undefined) {
+      const item = (await items.findOne({ path, kind: 'folder' })) as StorageDoc | null;
+      if (!item) return null;
+      const updatedAt = isoNow();
+      await items.updateOne({ path }, { $set: { public: makePublic, updatedAt } });
+      const all = (await items.find().toArray()) as StorageDoc[];
+      const updated = all.find((entry) => entry.path === path)!;
+      return this.storageView(updated, all);
+    }
+    if (!name) return 'missing';
+    const item = (await items.findOne({ path })) as StorageDoc | null;
+    if (!item) return 'missing';
+    const parent = this.storageParentOf(path);
+    const to = parent ? `${parent}/${name}` : name;
+    if (to !== path && (await items.findOne({ path: to }))) return 'exists';
+    await this.storageRelocate(path, to);
+    const all = (await items.find().toArray()) as StorageDoc[];
+    const updated = all.find((entry) => entry.path === to);
+    return updated ? this.storageView(updated, all) : 'missing';
   }
 
   async moveStorageItems(paths: string[], to: string): Promise<number | 'bad-target'> {
-    return 0;
+    const items = this.collection('storageItems');
+    const target = to === '' || (await items.findOne({ path: to, kind: 'folder' }));
+    if (!target) return 'bad-target';
+    if (paths.some((p) => to === p || to.startsWith(`${p}/`))) return 'bad-target';
+    let moved = 0;
+    for (const path of paths) {
+      const item = (await items.findOne({ path })) as StorageDoc | null;
+      if (!item) continue;
+      if (this.storageParentOf(path) === to) continue;
+      const all = (await items.find().toArray()) as StorageDoc[];
+      const taken = new Set(
+        all.filter((entry) => this.storageParentOf(entry.path) === to).map((entry) => entry.name),
+      );
+      let itemName = item.name;
+      for (let n = 1; taken.has(itemName); n += 1) itemName = `${item.name} (${n})`;
+      await this.storageRelocate(path, to ? `${to}/${itemName}` : itemName);
+      moved += 1;
+    }
+    return moved;
   }
 
   async deleteStorageItems(paths: string[]): Promise<{ deleted: number; freed: number }> {
-    return { deleted: 0, freed: 0 };
+    const items = this.collection('storageItems');
+    const all = (await items.find().toArray()) as StorageDoc[];
+    let freed = 0;
+    let deleted = 0;
+    const remove = new Set<string>();
+    for (const path of paths) {
+      for (const item of all) {
+        if (item.path === path || item.path.startsWith(`${path}/`)) {
+          if (item.kind === 'file') freed += item.size;
+          remove.add(item.path);
+          if (item.path === path) deleted += 1;
+        }
+      }
+    }
+    if (remove.size > 0) {
+      const list = [...remove];
+      await items.deleteMany({ path: { $in: list } });
+      await this.collection('storageContents').deleteMany({ path: { $in: list } });
+    }
+    return { deleted, freed };
   }
 
   async previewStorage(
     path: string,
   ): Promise<{ url: string | null; text: string | null; truncated: boolean } | undefined> {
-    return undefined;
+    const item = (await this.collection('storageItems').findOne({ path, kind: 'file' })) as StorageDoc | null;
+    if (!item) return undefined;
+    const content = (await this.collection('storageContents').findOne({ path })) as StorageContentDoc | null;
+    const isTextLike = this.storageItemIsTextLike({ name: item.name, contentType: item.contentType });
+    if (isTextLike) {
+      const text = content?.text ?? null;
+      const limit = 200_000;
+      return {
+        url: null,
+        text: text && text.length > limit ? text.slice(0, limit) : text,
+        truncated: Boolean(text && text.length > limit),
+      };
+    }
+    const buffer = toBuffer(content?.bytes);
+    let url: string | null = content?.url ?? item.publicUrl ?? null;
+    if (!url && buffer && buffer.byteLength <= 8 * 1024 * 1024) {
+      url = `data:${item.contentType || 'application/octet-stream'};base64,${buffer.toString('base64')}`;
+    }
+    return { url, text: null, truncated: false };
   }
 
   async createStorageLink(
     path: string,
     expiresIn: '1h' | '1d' | '7d',
   ): Promise<{ url: string; expiresAt: string } | undefined> {
-    return undefined;
+    if (!(await this.collection('storageItems').findOne({ path }))) return undefined;
+    const ms = { '1h': 3_600_000, '1d': 86_400_000, '7d': 7 * 86_400_000 }[expiresIn];
+    const token = newId('lnk');
+    const url = `https://files.dpl.app/${encodeURI(path)}?token=${token}`;
+    await this.collection('storageLinks').insertOne({ _id: token, token, path, size: 0, contentType: 'application/octet-stream' });
+    return { url, expiresAt: new Date(Date.now() + ms).toISOString() };
+  }
+
+  private storageParentOf(path: string): string {
+    return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  }
+
+  private storagePublicFrom(path: string, all: StorageDoc[]): string | null {
+    const byPath = new Map(all.map((item) => [item.path, item]));
+    for (let current = path; current; current = this.storageParentOf(current)) {
+      const item = byPath.get(current);
+      if (item?.kind === 'folder' && item.public) return current;
+    }
+    return null;
+  }
+
+  private storageView(item: StorageDoc, all: StorageDoc[]): StorageItem {
+    const publicFrom = this.storagePublicFrom(item.path, all);
+    const isPublic = publicFrom != null;
+    if (item.kind === 'file') {
+      return {
+        kind: 'file',
+        name: item.name,
+        path: item.path,
+        size: item.size,
+        contentType: item.contentType ?? null,
+        items: null,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+        thumbnailUrl: item.thumbnailUrl ?? null,
+        public: isPublic,
+        publicUrl: isPublic ? `https://files.dpl.app/${encodeURI(item.path)}` : null,
+      };
+    }
+    const prefix = `${item.path}/`;
+    let size = 0;
+    let children = 0;
+    for (const other of all) {
+      if (!other.path.startsWith(prefix)) continue;
+      if (other.kind === 'file') size += other.size;
+      if (this.storageParentOf(other.path) === item.path) children += 1;
+    }
+    return {
+      kind: 'folder',
+      name: item.name,
+      path: item.path,
+      size,
+      contentType: null,
+      items: children,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+      thumbnailUrl: null,
+      public: isPublic,
+      publicUrl: null,
+    };
+  }
+
+  private storageItemIsTextLike(item: { name: string; contentType: string | null }): boolean {
+    const type = item.contentType ?? '';
+    const ext = item.name.split('.').pop()?.toLowerCase() ?? '';
+    return (
+      type.startsWith('text/') ||
+      /json|xml|javascript|yaml/.test(type) ||
+      ['md', 'txt', 'csv', 'json', 'js', 'ts', 'py', 'html', 'css', 'sql', 'yml', 'yaml', 'env'].includes(ext)
+    );
+  }
+
+  private async storageUsedBytes(): Promise<number> {
+    const docs = (await this.collection('storageItems').find({ kind: 'file' }).toArray()) as StorageDoc[];
+    return docs.reduce((sum, item) => sum + item.size, 0);
+  }
+
+  private async addStorageFile(
+    path: string,
+    size: number,
+    contentType: string,
+    bytes: ArrayBuffer | null,
+  ): Promise<StorageItem> {
+    const items = this.collection('storageItems');
+    const all = (await items.find().toArray()) as StorageDoc[];
+    const parent = this.storageParentOf(path);
+    const taken = new Set(
+      all.filter((item) => this.storageParentOf(item.path) === parent).map((item) => item.name),
+    );
+    let name = path.split('/').pop() || 'file';
+    if (taken.has(name)) {
+      const dot = name.lastIndexOf('.');
+      const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+      let n = 1;
+      while (taken.has(`${base} (${n})${ext}`)) n += 1;
+      name = `${base} (${n})${ext}`;
+    }
+    const full = parent ? `${parent}/${name}` : name;
+    const now = isoNow();
+    const buffer = bytes ? Buffer.from(bytes) : null;
+    const text =
+      this.storageItemIsTextLike({ name, contentType }) && buffer && buffer.byteLength < 2_000_000
+        ? buffer.toString('utf8')
+        : null;
+    const file: StorageDoc = {
+      _id: full,
+      path: full,
+      kind: 'file',
+      name,
+      size,
+      contentType,
+      items: null,
+      createdAt: now,
+      updatedAt: now,
+      thumbnailUrl: null,
+      public: false,
+      publicUrl: null,
+    };
+    await items.insertOne(file);
+    await this.collection('storageContents').insertOne({ _id: full, path: full, bytes: buffer, text, url: null });
+    return this.storageView(file, [...all, file]);
+  }
+
+  private async storageRelocate(from: string, to: string): Promise<void> {
+    const items = this.collection('storageItems');
+    const all = (await items.find().toArray()) as StorageDoc[];
+    const affected = all.filter((item) => item.path === from || item.path.startsWith(`${from}/`));
+    for (const item of affected) {
+      const next = to + item.path.slice(from.length);
+      await items.deleteOne({ _id: item._id });
+      await items.insertOne({
+        ...item,
+        _id: next,
+        path: next,
+        name: next.split('/').pop()!,
+        updatedAt: isoNow(),
+      });
+      const content = (await this.collection('storageContents').findOne({ path: item.path })) as StorageContentDoc | null;
+      if (content) {
+        await this.collection('storageContents').deleteOne({ _id: content._id });
+        await this.collection('storageContents').insertOne({ ...content, _id: next, path: next });
+      }
+    }
   }
 
   // ── webhooks ─────────────────────────────────────────────────────────────────

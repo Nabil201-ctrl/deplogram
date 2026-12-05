@@ -1,5 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import {
+  ArrayNotEmpty,
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 
 export class StorageItemDto {
   @ApiProperty({ example: 'folder', enum: ['folder', 'file'] })
@@ -124,7 +133,9 @@ export class PatchItemsDto {
 
 export class MoveItemsDto {
   @ApiProperty({ type: [String], example: ['uploads/avatars/user-1.jpg'] })
-  @IsString()
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
   paths: string[];
 
   @ApiProperty({ example: 'uploads/avatars' })
@@ -134,7 +145,9 @@ export class MoveItemsDto {
 
 export class DeleteItemsDto {
   @ApiProperty({ type: [String], example: ['uploads/avatars/user-1.jpg'] })
-  @IsString()
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
   paths: string[];
 }
 

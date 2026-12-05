@@ -103,7 +103,9 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     const timestamp = String(Math.floor(Date.now() / 1000));
     const nonce = randomBytes(24).toString('hex');
     const bodyHash = createHash('sha256').update(body).digest('hex');
-    const canonical = [this.serviceId, timestamp, nonce, method, pathAndQuery, bodyHash].join('\n');
+    // The guard signs `req.originalUrl.split('?')[0]`, so query parameters must
+    // be excluded from the canonical string or every filtered request 401s.
+    const canonical = [this.serviceId, timestamp, nonce, method, target.pathname, bodyHash].join('\n');
     const signature = createHmac('sha256', this.serviceSecret).update(canonical).digest('hex');
     let response: Response;
     try {

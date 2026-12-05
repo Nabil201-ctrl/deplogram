@@ -37,6 +37,10 @@ const buildSeries: ChartSeries<"succeeded" | "failed">[] = [
   { key: "failed", label: "Failed", color: "destructive" },
 ]
 
+const computeSeries: ChartSeries<"cpuPct">[] = [
+  { key: "cpuPct", label: "CPU %", color: "chart-1" },
+]
+
 function formatLimitValue(limit: Pick<UsageLimit, "unit">, value: number) {
   if (limit.unit === "bytes") return formatBytes(value)
   if (limit.unit === "minutes") return `${formatNumber(value)} min`
@@ -46,7 +50,8 @@ function formatLimitValue(limit: Pick<UsageLimit, "unit">, value: number) {
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 
 function daysUntil(isoDate: string) {
-  const end = new Date(`${isoDate}T23:59:59Z`).getTime()
+  const end = new Date(isoDate).getTime()
+  if (!Number.isFinite(end)) return null
   return Math.max(0, Math.ceil((end - Date.now()) / 86_400_000))
 }
 
@@ -151,8 +156,14 @@ export function UsageOverview() {
             <>
               <Headline
                 value={formatNumber(totalRequests)}
-                caption="Requests served across all projects"
-                delta={<Delta value={(totalRequests - previousRequests) / Math.max(1, previousRequests)} suffix="vs previous 30 days" />}
+                caption={totalRequests === 0 ? "No requests recorded this period" : "Requests served across all projects"}
+                delta={
+                  previousRequests > 0 ? (
+                    <Delta value={(totalRequests - previousRequests) / previousRequests} suffix="vs previous 30 days" />
+                  ) : (
+                    <span className="text-xs text-muted-foreground">No previous data</span>
+                  )
+                }
               />
               <ChartLegend series={requestSeries} />
               <AreaTimeSeries data={data.requests} series={requestSeries} format={formatCompact} height={260} />
@@ -216,7 +227,7 @@ export function UsageOverview() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <ChartCard title="Traffic by hour" icon="clock" action={<span>Last 7 days · UTC</span>} loading={loading} skeletonHeight={200} className="lg:col-span-2">
-          {data && peak && (
+          {data && (peak && peak.value > 0 ? (
             <>
               <Headline
                 value={formatCompact(peak.value)}
@@ -236,7 +247,9 @@ export function UsageOverview() {
                 columnTicks={{ 0: "12a", 6: "6a", 12: "12p", 18: "6p", 23: "11p" }}
               />
             </>
-          )}
+          ) : (
+            <p className="py-2 text-sm text-muted-foreground">No requests recorded yet. Traffic appears here once your live deployments start serving.</p>
+          ))}
         </ChartCard>
 
         <div className="grid gap-4">
@@ -249,15 +262,50 @@ export function UsageOverview() {
             )}
           </ChartCard>
           <ChartCard title="Uptime" icon="heart-pulse" action={<span>This period</span>} loading={loading} skeletonHeight={60}>
-            {data && (
-              <>
-                <Headline value={formatPercent(data.uptime, 2)} caption="Running deployments answering health checks" />
-                <TickMeter value={data.uptime} color="success" showLabel={false} height={28} label="Uptime" />
-              </>
-            )}
+            {data &&
+              (totalRequests === 0 ? (
+                <p className="py-2 text-sm text-muted-foreground">No traffic recorded yet, so there is no uptime to report.</p>
+              ) : (
+                <>
+                  <Headline value={formatPercent(data.uptime, 2)} caption="Running deployments answering health checks" />
+                  <TickMeter value={data.uptime} color="success" showLabel={false} height={28} label="Uptime" />
+                </>
+              ))}
           </ChartCard>
         </div>
       </div>
+
+      <ChartCard title="Compute usage" icon="cpu" action={<span>Last 24h</span>} loading={loading} skeletonHeight={260}>
+        {data && data.compute.available ? (
+          <>
+            <Headline
+              value={formatPercent(data.compute.latest?.cpuPct ?? 0, 0)}
+              caption={`CPU ${formatPercent(data.compute.latest?.cpuPct ?? 0, 0)} · RAM ${formatBytes((data.compute.latest?.ramMb ?? 0) * 1024 * 1024)} · ${data.compute.points.length} hourly samples`}
+              delta={
+                data.compute.points.length > 1 ? (
+                  <Delta
+                    value={(data.compute.latest!.cpuPct - data.compute.points[0].cpuPct) / 100}
+                    inverse
+                    suffix="vs first sample"
+                  />
+                ) : null
+              }
+            />
+            <ChartLegend series={computeSeries} />
+            <AreaTimeSeries
+              data={data.compute.points.map((point) => ({ date: point.t, cpuPct: point.cpuPct }))}
+              series={computeSeries}
+              xKey="date"
+              height={260}
+              format={formatCompact}
+              xFormat={(value) => new Date(value).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })}
+              tooltipLabelFormat={(value) => new Date(value).toLocaleString("en", { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })}
+            />
+          </>
+        ) : (
+          <p className="py-2 text-sm text-muted-foreground">Compute metrics are unavailable until your workspace starts reporting telemetry.</p>
+        )}
+      </ChartCard>
 
       <ChartCard title="Managed compute" icon="server" action={<span>Workspace infrastructure</span>} loading={infrastructurePending} skeletonHeight={150}>
         {infrastructureError && !infrastructure && (

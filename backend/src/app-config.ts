@@ -10,6 +10,18 @@ import type { INestApplication } from '@nestjs/common';
  * `api/index.ts` (Vercel serverless).
  */
 export function configureApp(app: INestApplication): void {
+  // API responses are per-user and live, so browsers must never cache them.
+  // If they do, the next request is revalidated with `If-None-Match` and the
+  // server answers a bare `304 Not Modified`. Firefox surfaces that 304 as
+  // "CORS request did not succeed / Status code: (null)" on the dashboard even
+  // though the CORS headers are present. Disable ETags and mark every response
+  // `no-store` so the browser always gets a fresh 200 with CORS headers.
+  (app.getHttpAdapter().getInstance() as any).set('etag', false);
+  app.use((_req: any, res: any, next: any) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
   app.use(cookieParser());
 
   // Storage uploads PUT raw bytes (any content type) to a one-shot URL. Parse

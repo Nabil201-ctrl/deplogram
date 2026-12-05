@@ -29,6 +29,16 @@ export const usageSchema = z.object({
   trafficByHour: z.array(z.array(z.number()).length(24)).length(7),
   /** Share of the period every running deployment answered health checks, 0–1. */
   uptime: z.number(),
+  /** Real CPU/RAM series over the last 24h, measured by the compute provider. */
+  compute: z.object({
+    range: z.literal("24h"),
+    available: z.boolean(),
+    points: z.array(z.object({ t: z.string(), cpuPct: z.number(), ramMb: z.number(), samples: z.number() })),
+    memoryLimitMb: z.number(),
+    cpuLimit: z.number(),
+    latest: z.object({ cpuPct: z.number(), ramMb: z.number() }).nullable(),
+    averages: z.object({ cpuPct: z.number(), ramMb: z.number() }),
+  }),
 })
 export type Usage = z.infer<typeof usageSchema>
 

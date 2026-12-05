@@ -2,10 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   turbopack: {
-    // Pin the workspace root to this folder. Without it Turbopack walks up to
-    // the home directory (which has its own package.json) and logs a warning.
     root: import.meta.dirname,
   },
+  allowedDevOrigins: ["console.deplogram.app"],
   // Pages retired with the MVP rescope (Oct 2026). Temporary, so they can come back after launch.
   async redirects() {
     return [

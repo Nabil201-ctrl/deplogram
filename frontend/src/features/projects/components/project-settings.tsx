@@ -124,7 +124,7 @@ function SettingsForm({ project }: { project: Project }) {
   const form = useZodForm(settingsSchema, { defaultValues: valuesFrom(project) })
   const { register, control, formState } = form
   const update = useUpdateProject(project.id)
-  const remove = useDeleteProject(project.id)
+  const remove = useDeleteProject()
   const latest = useDeployment(project.latest?.id ?? "")
   const { startRedeploy } = useDeploymentActions()
   const isStatic = project.config.port === null
@@ -158,7 +158,7 @@ function SettingsForm({ project }: { project: Project }) {
       description: `${project.url ? `${project.url} goes offline immediately. ` : ""}All of its deployments, logs and environment variables are deleted. This can't be undone.`,
       confirmText: project.name,
       confirmLabel: "Delete project",
-      action: () => remove.mutateAsync(),
+      action: () => remove.mutateAsync(project.id),
     })
     if (confirmed) {
       notify.success(`${project.name} was deleted`)

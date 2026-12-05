@@ -278,12 +278,30 @@ function Vitals({ projectId }: { projectId: string }) {
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-2">
-          <Vital label="Requests" value={formatCompact(data.summary.requests)} values={data.series.map((s) => s.requests)} color="chart-1" />
-          <Vital label="p95 latency" value={String(data.summary.p95)} unit="ms" values={data.series.map((s) => s.p95)} color="chart-2" />
-          <Vital label="Error rate" value={formatPercent(data.summary.errorRate, 2)} values={data.series.map((s) => s.errors)} color="destructive" />
-          <Vital label="Memory" value={String(data.series.at(-1)?.memory ?? 0)} unit={`/ ${data.memoryLimit} MB`} values={data.series.map((s) => s.memory)} color="brand" />
-        </div>
+        (() => {
+          // Show "—" instead of a fabricated zero when a telemetry source is
+          // known to be missing. Request ingestion is a separate pipeline from
+          // compute samples, so the two are surfaced independently.
+          const trafficAvailable = data.traffic?.available ?? true
+          const computeAvailable = data.compute?.available ?? true
+          return (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <Vital label="Requests" value={trafficAvailable ? formatCompact(data.summary.requests) : "—"} values={trafficAvailable ? data.series.map((s) => s.requests) : []} color="chart-1" />
+                <Vital label="p95 latency" value={trafficAvailable ? String(data.summary.p95) : "—"} unit={trafficAvailable ? "ms" : undefined} values={trafficAvailable ? data.series.map((s) => s.p95) : []} color="chart-2" />
+                <Vital label="Error rate" value={trafficAvailable ? formatPercent(data.summary.errorRate, 2) : "—"} values={trafficAvailable ? data.series.map((s) => s.errors) : []} color="destructive" />
+                <Vital label="Memory" value={computeAvailable ? String(data.series.at(-1)?.memory ?? 0) : "—"} unit={computeAvailable ? `/ ${data.memoryLimit} MB` : undefined} values={computeAvailable ? data.series.map((s) => s.memory) : []} color="brand" />
+              </div>
+              {(!trafficAvailable || !computeAvailable) && (
+                <p className="text-xs text-muted-foreground">
+                  {!trafficAvailable && "Request metrics are unavailable until edge request ingestion is enabled."}
+                  {!trafficAvailable && !computeAvailable && " "}
+                  {!computeAvailable && "Compute telemetry has no samples for this deployment yet."}
+                </p>
+              )}
+            </>
+          )
+        })()
       )}
     </section>
   )

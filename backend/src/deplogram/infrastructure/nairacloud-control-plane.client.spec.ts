@@ -130,7 +130,7 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     });
 
     const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    expect(String(url)).toMatch(/\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/usage$/);
+    expect(String(url)).toMatch(/\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/telemetry\/usage$/);
     expect(init.method).toBe('GET');
     expect(new Headers(init.headers).get('authorization')).toBeNull();
   });
@@ -151,7 +151,7 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     await expect(client.reconcileWorkspaceUsage('workspace-alpha')).resolves.toEqual(snapshot);
 
     const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    expect(String(url)).toMatch(/\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/usage$/);
+    expect(String(url)).toMatch(/\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/telemetry\/usage$/);
     expect(init.method).toBe('GET');
     expect(new Headers(init.headers).get('authorization')).toBeNull();
   });

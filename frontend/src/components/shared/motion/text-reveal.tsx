@@ -2,10 +2,15 @@
 
 import * as React from "react"
 import { motion, useReducedMotion, type Variants } from "motion/react"
+import { useSyncExternalStore } from "react"
 
 import { cn } from "@/lib/utils"
 import { DURATION, EASE_OUT, STAGGER, VIEWPORT } from "@/lib/motion"
 import { accentClass } from "@/components/shared/accent-text"
+
+const subscribe = () => () => {}
+const getServerSnapshot = () => false
+const getSnapshot = () => true
 
 type TextRevealProps = {
   /** Headline markup: `*words*` render as the serif-italic accent, "\n" forces a line break. */
@@ -43,6 +48,7 @@ function parse(text: string): Word[][] {
 export function TextReveal({ text, as = "h1", className, delay = 0, immediate = false }: TextRevealProps) {
   const reduceMotion = useReducedMotion()
   const lines = parse(text)
+  const isClient = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 
   const container: Variants = {
     hidden: {},
@@ -59,7 +65,7 @@ export function TextReveal({ text, as = "h1", className, delay = 0, immediate = 
   const trigger = immediate ? { animate: "show" } : { whileInView: "show", viewport: VIEWPORT }
 
   return (
-    <Tag className={className} variants={container} initial="hidden" {...trigger}>
+    <Tag className={className} variants={container} initial={isClient ? "hidden" : false} {...trigger}>
       {lines.map((words, lineIndex) => (
         <span key={lineIndex} className="block">
           {words.map((w, i) => (

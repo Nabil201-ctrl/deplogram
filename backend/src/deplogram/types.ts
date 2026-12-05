@@ -444,6 +444,8 @@ export interface Metrics {
   memoryLimit: number;
   /** Availability and sample count for CPU/RAM from the assigned compute provider. */
   compute?: { available: boolean; samples: number };
+  /** Whether any request telemetry exists at all; false means traffic metrics are unknown, not zero. */
+  traffic?: { available: boolean };
 }
 
 export interface UsageLimit {
@@ -452,6 +454,29 @@ export interface UsageLimit {
   used: number;
   limit: number;
   unit: 'count' | 'minutes' | 'bytes';
+}
+
+export interface UsageComputePoint {
+  /** Bucket start, ISO timestamp. */
+  t: string;
+  /** Average CPU across workspace instances in the bucket, percent. */
+  cpuPct: number;
+  /** Peak/observed RAM summed across workspace instances in the bucket, MB. */
+  ramMb: number;
+  samples: number;
+}
+
+/** Real CPU/RAM series for the workspace, sourced from NairaCloud agent samples. */
+export interface UsageCompute {
+  range: '24h';
+  available: boolean;
+  points: UsageComputePoint[];
+  /** Sum of assigned instance memory limits, MB. */
+  memoryLimitMb: number;
+  /** Sum of assigned instance CPU allocations, cores. */
+  cpuLimit: number;
+  latest: { cpuPct: number; ramMb: number } | null;
+  averages: { cpuPct: number; ramMb: number };
 }
 
 export interface Usage {
@@ -467,6 +492,8 @@ export interface Usage {
   trafficByHour: number[][];
   /** Share of the period every running deployment answered health checks, 0–1. */
   uptime: number;
+  /** CPU/RAM over the last 24 hours, measured by the compute provider. */
+  compute: UsageCompute;
 }
 
 // ── Storage (the workspace drive) ──────────────────────────────────────────────

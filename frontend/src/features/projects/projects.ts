@@ -283,6 +283,8 @@ export const projectMetricsSchema = z.object({
   memoryLimit: z.number(),
   /** Real CPU/RAM telemetry availability from the assigned NairaCloud instance. */
   compute: z.object({ available: z.boolean(), samples: z.number() }).optional(),
+  /** Whether request metrics are collected at all; false means unknown, not zero. */
+  traffic: z.object({ available: z.boolean() }).optional(),
 })
 export type ProjectMetrics = z.infer<typeof projectMetricsSchema>
 

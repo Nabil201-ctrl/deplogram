@@ -2,8 +2,13 @@
 
 import * as React from "react"
 import { motion, useReducedMotion, type Variants } from "motion/react"
+import { useSyncExternalStore } from "react"
 
 import { entrance, STAGGER, VIEWPORT } from "@/lib/motion"
+
+const subscribe = () => () => {}
+const getServerSnapshot = () => false
+const getSnapshot = () => true
 
 const groupVariants: Variants = {
   hidden: {},
@@ -28,10 +33,11 @@ type StaggerGroupProps = {
 
 /** Parent that staggers its StaggerItem children into view, once. */
 export function StaggerGroup({ children, className, as = "div" }: StaggerGroupProps) {
+  const isClient = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
   const shared = {
     className,
     variants: groupVariants,
-    initial: "hidden",
+    initial: isClient ? "hidden" : false,
     whileInView: "show",
     viewport: VIEWPORT,
   } as const

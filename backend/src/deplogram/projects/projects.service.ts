@@ -352,13 +352,13 @@ export class ProjectsService {
       ? (range as MetricsRange)
       : '24h';
     const start = startOfRange(metricsRange);
-    const periodRequests = (await this.db.getRequests())
-      .filter(
-        (point) =>
-          point.projectId === projectId &&
-          Date.parse(point.at) >= start &&
-          Date.parse(point.at) < Date.now(),
-      );
+    const allRequests = await this.db.getRequests();
+    const periodRequests = allRequests.filter(
+      (point) =>
+        point.projectId === projectId &&
+        Date.parse(point.at) >= start &&
+        Date.parse(point.at) < Date.now(),
+    );
 
     const { summary, series, statuses, paths, memoryLimit } = this.aggregate(
       periodRequests,
@@ -410,6 +410,7 @@ export class ProjectsService {
       paths,
       memoryLimit,
       compute: { available: computeAvailable, samples: computeSamples },
+      traffic: { available: allRequests.length > 0 },
     };
   }
 
