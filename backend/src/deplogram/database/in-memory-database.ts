@@ -1834,6 +1834,20 @@ export class InMemoryDatabase implements Database {
     };
   }
 
+  async downloadStorage(
+    path: string,
+  ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
+    const item = this.storage.get(path);
+    if (!item || item.kind !== 'file') return undefined;
+    const content = this.storageContents.get(path);
+    const bytes = content?.bytes ? Buffer.from(content.bytes) : null;
+    return {
+      bytes,
+      contentType: item.contentType ?? null,
+      name: item.name,
+    };
+  }
+
   private storageExists(path: string): boolean {
     return path === '' || this.storage.get(path)?.kind === 'folder';
   }

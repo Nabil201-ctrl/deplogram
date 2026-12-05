@@ -3,14 +3,17 @@ import {
   Controller,
   Get,
   HttpCode,
+  NotFoundException,
   Param,
   Patch,
   Post,
   Put,
   Query,
   Req,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
-import type { Request as ExpressRequest } from 'express';
+import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
 
 import { StorageService } from './storage.service.js';
 import {
@@ -178,5 +181,22 @@ export class StorageController {
   async createLink(@Req() req: ExpressRequest, @Body() body: CreateLinkDto) {
     const userId = requireUser(req).id;
     return this.storage.createLink(userId, body.path, body.expiresIn);
+  }
+
+  @Get('download')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Download a file' })
+  @ApiQuery({ name: 'path', type: String, required: true, example: 'docs/readme.md' })
+  @ApiResponse({ status: 200, description: 'File bytes' })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'File not found' })
+  async download(@Req() req: ExpressRequest, @Res() res: ExpressResponse, @Query('path') path: string) {
+    const userId = requireUser(req).id;
+    const result = await this.storage.download(userId, path ?? '');
+    if (!result.bytes) throw new NotFoundException('That file has no contents.');
+    res.setHeader('Content-Type', result.contentType ?? 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(result.name ?? 'file')}"`);
+    res.setHeader('Content-Length', result.bytes.byteLength.toString());
+    res.send(Buffer.from(result.bytes));
   }
 }

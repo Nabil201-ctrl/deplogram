@@ -2294,6 +2294,20 @@ export class MongoDatabase implements Database {
     return { url, expiresAt: new Date(Date.now() + ms).toISOString() };
   }
 
+  async downloadStorage(
+    path: string,
+  ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
+    const item = (await this.collection('storageItems').findOne({ path, kind: 'file' })) as StorageDoc | null;
+    if (!item) return undefined;
+    const content = (await this.collection('storageContents').findOne({ path })) as StorageContentDoc | null;
+    const bytes = toBuffer(content?.bytes);
+    return {
+      bytes: bytes ?? null,
+      contentType: item.contentType ?? null,
+      name: item.name,
+    };
+  }
+
   private storageParentOf(path: string): string {
     return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
   }

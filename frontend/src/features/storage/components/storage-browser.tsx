@@ -926,7 +926,7 @@ function PublicNotice({ here, from, onMakePrivate }: { here: string; from: strin
 function PreviewDialog({ item, onClose }: { item: StorageItem | null; onClose: () => void }) {
   return (
     <Dialog open={item != null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="gap-4 sm:max-w-5xl">
+      <DialogContent className="gap-4 sm:max-w-[700px] md:max-w-[900px] overflow-y-auto max-h-[85vh]">
         {item && (
           <>
             <DialogHeader>
@@ -1009,8 +1009,19 @@ function FileDetails({
   }
   const download = async () => {
     try {
-      const created = await createLink.mutateAsync({ path: item.path, expiresIn: "1h" })
-      window.open(created.url, "_blank", "noopener")
+      const res = await fetch(`/v1/storage/download?path=${encodeURIComponent(item.path)}`, {
+        credentials: "include",
+      })
+      if (!res.ok) throw new Error(`Download failed (${res.status})`)
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = item.name
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
     } catch (caught) {
       notify.error(caught, { title: "Couldn't start the download" })
     }

@@ -46,9 +46,9 @@ export function FilePreview({ item, size = "panel", className }: { item: Storage
       const src = data.url ?? item.thumbnailUrl
       if (!src) return <NoPreview item={item} reason="unavailable" className={className} large={large} />
       return (
-        <div className={cn("surface-sunken grid place-items-center overflow-hidden rounded-lg", large ? "h-[65vh]" : "aspect-[16/10]", className)}>
+        <div className={cn("surface-sunken grid place-items-center overflow-auto rounded-lg", large ? "max-h-[65vh]" : "aspect-[16/10]", className)}>
           {/* eslint-disable-next-line @next/next/no-img-element -- signed preview URLs, not optimisable */}
-          <img src={src} alt={`Preview of ${item.name}`} onError={() => setFailed(true)} className="size-full object-contain" />
+          <img src={src} alt={`Preview of ${item.name}`} onError={() => setFailed(true)} className="max-w-full max-h-full object-contain" />
         </div>
       )
     }
@@ -71,7 +71,7 @@ export function FilePreview({ item, size = "panel", className }: { item: Storage
       )
     case "pdf":
       if (!data.url) return <NoPreview item={item} reason="unavailable" className={className} large={large} />
-      return <iframe src={data.url} title={`Preview of ${item.name}`} className={cn("w-full rounded-lg border border-border/70 bg-white", large ? "h-[70vh]" : "aspect-[3/4]", className)} />
+      return <iframe src={data.url} title={`Preview of ${item.name}`} className={cn("w-full rounded-lg border border-border/70 bg-white", large ? "max-h-[70vh]" : "aspect-[3/4]", className)} />
     case "table":
       if (data.text == null) return <NoPreview item={item} reason="unavailable" className={className} large={large} />
       return <CsvTable text={data.text} truncated={data.truncated} large={large} className={className} />
@@ -79,7 +79,7 @@ export function FilePreview({ item, size = "panel", className }: { item: Storage
       if (data.text == null) return <NoPreview item={item} reason="unavailable" className={className} large={large} />
       return (
         <div className={cn("overflow-hidden rounded-lg border border-border/70", className)}>
-          <div style={{ height: large ? "65vh" : 240 }}>
+          <div style={{ maxHeight: large ? "65vh" : 240, overflow: "auto" }}>
             <CodeEditor modelPath={`storage/${item.path}`} filePath={item.name} value={data.text} onChange={() => {}} readOnly minimal />
           </div>
           {data.truncated && <p className="border-t border-border/60 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">Showing the start of the file — download it for the rest.</p>}
@@ -91,7 +91,7 @@ export function FilePreview({ item, size = "panel", className }: { item: Storage
 function NoPreview({ item, reason, large, className }: { item: StorageItem; reason: "no-type" | "unavailable"; large: boolean; className?: string }) {
   const kind = kindOf(item)
   return (
-    <div className={cn("surface-sunken relative grid place-items-center overflow-hidden rounded-lg text-center", large ? "h-[40vh]" : "aspect-[16/10]", className)}>
+    <div className={cn("surface-sunken relative grid place-items-center overflow-hidden rounded-lg text-center", large ? "max-h-[40vh]" : "aspect-[16/10]", className)}>
       <span aria-hidden className="absolute inset-0 bg-dot-grid opacity-60 mask-fade-edges" />
       <span className="relative grid justify-items-center gap-1.5 px-4">
         <Icon name={kindMeta[kind].icon} size="md" className="text-muted-foreground/80" />

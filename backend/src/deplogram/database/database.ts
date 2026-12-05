@@ -494,6 +494,10 @@ export abstract class Database {
     expiresIn: '1h' | '1d' | '7d',
   ): Promise<{ url: string; expiresAt: string } | undefined>;
 
+  abstract downloadStorage(
+    path: string,
+  ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined>;
+
   // ── webhooks ─────────────────────────────────────────────────────────────────
 
   abstract getWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint | null>;

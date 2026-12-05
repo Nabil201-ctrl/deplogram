@@ -169,4 +169,11 @@ export class StorageService {
     if (!result) throw new NotFoundException('That file does not exist.');
     return result;
   }
+
+  async download(userId: string, path: string) {
+    const workspaceId = await this.scope(userId);
+    const result = await this.db.downloadStorage(this.full(workspaceId, path));
+    if (!result) throw new NotFoundException('That file does not exist.');
+    return result;
+  }
 }

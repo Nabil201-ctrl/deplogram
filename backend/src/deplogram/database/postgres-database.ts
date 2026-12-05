@@ -1887,6 +1887,19 @@ export class PostgresDatabase {
     return { url, expiresAt: new Date(Date.now() + ms).toISOString() };
   }
 
+  async downloadStorage(path: string): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
+    const { rows } = await this.pool.query('SELECT name, content_type FROM storage_items WHERE path = $1 AND kind = $2 LIMIT 1', [path, 'file']);
+    if (rows.length === 0) return undefined;
+    const item = rows[0];
+    const { rows: contentRows } = await this.pool.query('SELECT bytes FROM storage_contents WHERE path = $1 LIMIT 1', [path]);
+    const bytes = contentRows.length > 0 && contentRows[0].bytes ? Buffer.from(contentRows[0].bytes) : null;
+    return {
+      bytes,
+      contentType: item.content_type ?? null,
+      name: item.name,
+    };
+  }
+
   private storageItemRowToDto(row: any): StorageItem {
     return {
       kind: row.kind,
