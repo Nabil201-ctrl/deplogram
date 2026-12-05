@@ -349,9 +349,14 @@ export function StorageBrowser({ path }: { path: string }) {
           {selected ? (
             <FileDetails item={selected} onClose={() => select(null)} onRename={() => setRenaming(selected)} onMove={() => setMoving([selected])} onDelete={() => requestDelete([selected])} onPreview={() => setPreviewing(selected)} />
           ) : (
-            <div className="grid place-items-center gap-2 rounded-xl border border-dashed border-border/70 px-4 py-10 text-center text-sm text-muted-foreground">
-              <Icon name="file" className="text-muted-foreground/70" />
-              Select a file to see its details and share it.
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-border/70 bg-muted/30 p-12 text-center text-sm text-muted-foreground">
+              <div className="size-16 rounded-full bg-card/50 flex items-center justify-center text-muted-foreground/40">
+                <Icon name="file" size="md" />
+              </div>
+              <p className="font-medium">Select a file to see its details and share it.</p>
+              <Button variant="outline" onClick={pickFiles} size="sm">
+                <Icon name="upload" className="mr-2" /> Upload a file
+              </Button>
             </div>
           )}
         </aside>
@@ -674,7 +679,9 @@ function GridView({ items, selected, onSelect, showFolder, checked, onToggle, me
                   className={cn(
                     // A file ticket: the preview mounted in a sunken well, a perforated tear line, the stub.
                     "group/file relative grid w-full overflow-hidden rounded-xl border bg-card p-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                    active || ticked ? "border-brand/60" : "border-border/70 hover:border-foreground/25"
+                    active || ticked
+                      ? "border-brand/60 ring-2 ring-brand/60 shadow-sm"
+                      : "border-border/70 hover:border-brand/30 hover:bg-muted/40"
                   )}
                 >
                   {active && <span aria-hidden className="metal-brand absolute inset-x-0 top-0 z-10 h-[3px]" />}
@@ -757,7 +764,7 @@ function ListView({ items, selected, onSelect, showFolder, checked, onToggle, me
           )
           const rowClass = cn(
             "grid w-full grid-cols-[minmax(0,1fr)] items-center gap-4 px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset sm:grid-cols-[minmax(0,1fr)_6rem_5rem_7rem]",
-            active ? "bg-muted" : "hover:bg-muted/50"
+            active ? "border-l-4 border-brand bg-brand/10" : "hover:bg-muted/50"
           )
           return (
             <li key={item.path} className={cn("group/row relative flex items-center", checked.has(item.path) && "bg-brand/5")}>
