@@ -66,6 +66,23 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
     await agent.get('/v1/api-keys').expect(401);
   });
 
+  // ── public ──────────────────────────────────────────────────────────────────
+
+  it('GET /v1/plans returns the catalog without a session', async () => {
+    const res = await agent.get('/v1/plans').expect(200);
+    expect(res.body.plans).toHaveLength(5);
+    expect(res.body.plans[0]).toMatchObject({ slug: 'free', priceNgn: 0 });
+    expect(res.body.plans[1]).toMatchObject({ slug: 'starter', priceNgn: 5_000 });
+    expect(res.body.plans[2]).toMatchObject({ slug: 'basic', priceNgn: 7_000 });
+    expect(res.body.plans[3]).toMatchObject({ slug: 'standard', priceNgn: 14_000 });
+    expect(res.body.plans[4]).toMatchObject({ slug: 'pro', priceNgn: 20_000 });
+    // Paid plans carry NairaCloud's base price plus NGN 1,000; Free stays free.
+    for (const plan of res.body.plans) {
+      expect(typeof plan.priceNgn).toBe('number');
+      expect(plan.priceNgn).toBeGreaterThanOrEqual(0);
+    }
+  });
+
   it('GET /v1/settings is 401 when signed out', async () => {
     await agent.get('/v1/me/settings').expect(401);
   });

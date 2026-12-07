@@ -42,9 +42,11 @@ import { NairaCloudDeploymentService } from './infrastructure/nairacloud-deploym
 import { INFRASTRUCTURE_EXECUTION_PORT } from './infrastructure/infrastructure-execution.port.js';
 import { PlatformDnsService } from './infrastructure/platform-dns.service.js';
 import { FreeTierAllocationService } from './infrastructure/free-tier-allocation.service.js';
+import { RuntimeModule } from './runtime/runtime.module.js';
 import { DocsController } from './docs/docs.controller.js';
 import { MigrationsController } from './migrations/migrations.controller.js';
 import { MigrationsService } from './migrations/migrations.service.js';
+import { PlansModule } from './plans/plans.module.js';
 
 /**
  * Everything the web frontend needs under `/v1/*` — the product's API.
@@ -56,7 +58,7 @@ import { MigrationsService } from './migrations/migrations.service.js';
  */
 @Global()
 @Module({
-  imports: [ActivityModule, GitModule, DeploymentTargetsModule],
+  imports: [ActivityModule, GitModule, DeploymentTargetsModule, RuntimeModule, PlansModule],
   controllers: [
     AuthController,
     AccountController,

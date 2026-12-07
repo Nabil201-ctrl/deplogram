@@ -40,6 +40,7 @@ export const productMenu: readonly NavLink[] = [
 ]
 
 export const mainNav: readonly NavLink[] = [
+  { label: "Pricing", href: "/pricing" },
   { label: "Roadmap", href: "/roadmap" },
   { label: "Blog", href: "/blog" },
 ]
@@ -49,6 +50,7 @@ export const footerNav: readonly NavGroup[] = [
     title: "Product",
     links: [
       { label: "Deploy", href: "/deploy" },
+      { label: "Pricing", href: "/pricing" },
       { label: "Runtimes", href: "/runtimes" },
       { label: "CodePad", href: "/codepad" },
       { label: "Storage", href: "/storage" },
