@@ -99,8 +99,11 @@ export class DeploymentService {
     const deployment = await this.getDeployment(id, userId);
     const stored = await this.db.getBuildLog(id, after);
     let events: Awaited<ReturnType<NairaCloudDeploymentService['deploymentEvents']>> = [];
+    let liveLogs: Awaited<ReturnType<NairaCloudDeploymentService['deploymentActivity']>>['logs'] = [];
     try {
-      events = await this.nairaCloudDeployments.deploymentEvents(deployment, userId);
+      const activity = await this.nairaCloudDeployments.deploymentActivity(deployment, userId);
+      events = activity.events;
+      liveLogs = activity.logs;
     } catch {
       // A temporary provider outage must not hide locally persisted log lines.
     }
@@ -145,8 +148,27 @@ export class DeploymentService {
         };
       })
       .filter((line) => line.n > after);
+    // Prefer the worker's realtime command/output stream when it is present;
+    // fall back to the lifecycle events for older releases whose ephemeral
+    // stream has already expired.
+    const liveLines = liveLogs
+      .map((line) => {
+        const at = Date.parse(line.at);
+        return {
+          // Keep new lines monotonic with the event cursor (same millisecond
+          // range) so the frontend's `after` value stays compatible when a
+          // release flips from event fallback to live output.
+          n: 1_000_000 + (Number.isFinite(at) ? at : 0) + (line.n % 997) / 1000,
+          at: line.at,
+          step: line.step,
+          stream: line.stream,
+          text: line.text,
+        };
+      })
+      .filter((line) => line.n > after);
+    const providerSource = liveLines.length > 0 ? liveLines : providerLines;
     return {
-      lines: [...stored.lines, ...providerLines].sort((a, b) => a.n - b.n),
+      lines: [...stored.lines, ...providerSource].sort((a, b) => a.n - b.n),
       steps: Object.values(stepState),
       done: !IN_PROGRESS_STATES.includes(deployment.state),
     };

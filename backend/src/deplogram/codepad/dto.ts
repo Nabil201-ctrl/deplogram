@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, IsBoolean } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
 
 export class PadFileDto {
   @ApiProperty({ example: 'index.html' })
@@ -85,36 +85,15 @@ export class RunLogsDto {
   exitCode: number | null;
 }
 
-export type PadRuntime =
-  | 'static'
-  | 'node'
-  | 'python'
-  | 'java'
-  | 'go'
-  | 'php'
-  | 'ruby'
-  | 'rust';
-
-export const PAD_RUNTIMES: PadRuntime[] = [
-  'static',
-  'node',
-  'python',
-  'java',
-  'go',
-  'php',
-  'ruby',
-  'rust',
-];
-
 export class CreatePadDto {
   @ApiProperty({ example: 'my-pad' })
   @IsString()
   @IsNotEmpty()
   name: string;
 
-  @ApiProperty({ example: 'node', enum: PAD_RUNTIMES })
-  @IsEnum(PAD_RUNTIMES)
-  template: PadRuntime;
+  @ApiProperty({ example: 'node', enum: ['static', 'node', 'python'] })
+  @IsEnum(['static', 'node', 'python'])
+  template: 'static' | 'node' | 'python';
 }
 
 export class UpdatePadDto {
@@ -150,40 +129,48 @@ export class StartRunDto {
   id: string;
 }
 
-export class TerminalCommandDto {
-  @ApiProperty({ example: 'npm install' })
+export class StartTerminalDto {
+  @ApiProperty({ example: 'term_abc123' })
   @IsString()
-  @IsNotEmpty()
-  command: string;
+  id: string;
 }
 
-export class TerminalOutputLineDto {
+export class SendInputDto {
+  @ApiProperty({ example: 'ls -la\n' })
+  @IsString()
+  input: string;
+}
+
+export class TerminalLogLineDto {
   @ApiProperty({ example: 1 })
   @IsNumber()
   n: number;
 
-  @ApiProperty({ example: '2026-12-07T12:00:00.000Z' })
+  @ApiProperty({ example: '2026-10-20T03:11:53.675Z' })
   @IsString()
   at: string;
 
-  @ApiProperty({ example: 'added 1 package' })
+  @ApiProperty({ example: 'info', enum: ['info', 'warn', 'error'] })
+  @IsString()
+  level: 'info' | 'warn' | 'error';
+
+  @ApiProperty({ example: 'app', enum: ['request', 'app'] })
+  @IsString()
+  source: 'request' | 'app';
+
+  @ApiProperty({ example: '$ ls -la\n' })
   @IsString()
   text: string;
-
-  @ApiProperty({ example: 'stdout', enum: ['stdout', 'stderr'] })
-  @IsString()
-  stream: 'stdout' | 'stderr';
 }
 
-export class TerminalSessionDto {
-  @ApiProperty({ example: 'term_abc' })
-  @IsString()
-  id: string;
+export class TerminalLogsDto {
+  @ApiProperty({ type: [TerminalLogLineDto] })
+  lines: TerminalLogLineDto[];
 
-  @ApiProperty({ example: true })
-  @IsBoolean()
-  active: boolean;
+  @ApiProperty({ example: false })
+  done: boolean;
 
-  @ApiProperty({ type: [TerminalOutputLineDto] })
-  lines: TerminalOutputLineDto[];
+  @ApiPropertyOptional({ example: null })
+  @IsOptional()
+  exitCode: number | null;
 }

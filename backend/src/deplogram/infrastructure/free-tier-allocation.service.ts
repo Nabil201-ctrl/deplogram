@@ -7,11 +7,6 @@ import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.
 
 const FREE_IMAGE = 'ubuntu-24.04';
 
-function freeTierMaxInstances(): number {
-  const value = Number(process.env.DEPLOGRAM_FREE_TIER_MAX_INSTANCES);
-  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 3;
-}
-
 export function freeTierEnabled(): boolean {
   return process.env.DEPLOGRAM_FREE_TIER !== 'false';
 }
@@ -43,11 +38,12 @@ function normalizeStatus(status: string | undefined): InfrastructureResourceStat
 /**
  * Dynamic free-tier compute allocation.
  *
- * Users should not have to provision an instance before deploying an app. When
- * a project has no explicit deployment target we reuse an unassigned instance
- * in the workspace, otherwise we provision a free plan instance through the
- * NairaCloud partner API and register it as a workspace resource. The release
- * is submitted as soon as the instance reports RUNNING.
+ * Free-tier users get ONE shared compute instance per workspace. Up to 3
+ * free projects in that workspace deploy to that same instance. All projects
+ * share the same workspace-level caps: build minutes, bandwidth, storage,
+ * and active deployments. Only when build minutes or another cap is reached
+ * must the user upgrade to a paid plan. We deliberately do NOT provision a
+ * new cluster per free project — all free projects share one instance.
  */
 @Injectable()
 export class FreeTierAllocationService {
@@ -71,15 +67,8 @@ export class FreeTierAllocationService {
 
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
-    const [projects, resources] = await Promise.all([
-      db.listProjects(workspace.id),
-      db.listInfrastructureResources(workspace.id, 'instance'),
-    ]);
-    const assigned = new Set(
-      projects
-        .map((project) => project.target?.resourceId)
-        .filter((id): id is string => Boolean(id)),
-    );
+    const resources = await db.listInfrastructureResources(workspace.id, 'instance');
+
     const managed = resources.filter(
       (resource) =>
         resource.kind === 'instance' &&
@@ -88,38 +77,36 @@ export class FreeTierAllocationService {
         resource.status !== 'deleting',
     );
 
+    // Free tier: reuse one shared instance per workspace if fewer than 3
+    // projects are already on it. Count how many projects target each
+    // instance to enforce the 3-project cap per shared cluster.
+    const projects = await db.listProjects(workspace.id);
+    const instanceProjectCount = new Map<string, number>();
+    for (const p of projects) {
+      const rid = p.target?.resourceId;
+      if (rid) instanceProjectCount.set(rid, (instanceProjectCount.get(rid) ?? 0) + 1);
+    }
+
     const reusable = managed.find(
       (resource) =>
-        !assigned.has(resource.id) &&
-        (resource.status === 'running' || resource.status === 'provisioning'),
+        (resource.status === 'running' || resource.status === 'provisioning') &&
+        (instanceProjectCount.get(resource.id) ?? 0) < 3,
     );
     if (reusable) {
-      // The resource is no longer referenced by any project, but NairaCloud may
-      // still have it bound to a deleted project. Clear that stale binding so
-      // the new deploy is not rejected with a project conflict. This is best
-      // effort: an older NairaCloud build may not expose the release endpoint.
-      if (reusable.legacyResourceId) {
-        try {
-          await this.controlPlane.releaseInstance(reusable.legacyResourceId, workspace.id);
-        } catch (error) {
-          this.logger.warn(
-            `Could not clear the previous project binding on instance ${reusable.legacyResourceId}: ${error instanceof Error ? error.message : 'unknown error'}`,
-          );
-        }
-      }
       return {
         resource: reusable,
         tier: 'free',
         message:
           resourceMessage(reusable.status) ??
-          'You are on the free tier. We are using the free compute instance already allocated to this workspace.',
+          'You are on the free tier. We are using a free compute instance already allocated to this workspace.',
       };
     }
 
-    const cap = freeTierMaxInstances();
-    if (managed.length >= cap) {
+    // One shared free instance per workspace cap. If an instance exists but
+    // is full (3 projects), tell the user to upgrade or delete a project.
+    if (managed.length >= 1) {
       throw new UnprocessableEntityException(
-        `The free tier includes ${cap} app${cap === 1 ? '' : 's'}. Upgrade your plan to deploy more, or choose an existing paid instance.`,
+        'The free tier includes one shared compute instance per workspace with up to 3 projects. You are at capacity — upgrade your plan to deploy more, or delete an existing project first.',
       );
     }
 

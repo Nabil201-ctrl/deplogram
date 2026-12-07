@@ -1,10 +1,8 @@
 /**
  * Persistence abstraction for the Deplogram backend.
  *  *
- *  * The default engine (`InMemoryDatabase`) keeps everything in Maps and is used
- *  * when no `DATABASE_URL` is provided. When `DATABASE_URL` is set (Postgres,
- *  * Supabase, Neon, …), `PostgresDatabase` takes over so data and sessions survive
- *  * deploys and cold starts.
+ *  * MongoDB is the only persistence engine. Data and sessions survive deploys
+ *  * and serverless cold starts.
  *  *
  *  * Every method is scoped to an authenticated user / workspace — there is no
  *  * shared singleton current user. The HTTP layer resolves the requesting user
@@ -293,12 +291,10 @@ export abstract class Database {
       branch: string;
       runtime: string;
       config: {
-        installCommand?: string | null;
         buildCommand: string | null;
-        outputDirectory?: string | null;
         startCommand: string | null;
         port: number | null;
-        rootDirectory?: string | null;
+        rootDirectory: string | null;
       };
       env: { key: string; value: string }[];
       target?: ProjectDeploymentTarget | null;
@@ -312,17 +308,13 @@ export abstract class Database {
     update: {
       name?: string;
       branch?: string;
-      target?: { provider: 'nairacloud'; resourceId: string; label: string; tier?: 'free' | 'paid' } | null;
       config?: {
-        installCommand?: string | null;
         buildCommand?: string | null;
-        outputDirectory?: string | null;
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
-        healthPath?: string | null;
-        customDomains?: string[] | null;
       };
+      target?: ProjectDeploymentTarget | null;
     },
   ): Promise<Project | undefined>;
   abstract deleteProject(id: string): Promise<void>;
@@ -342,11 +334,6 @@ export abstract class Database {
       commitMessage: string;
       author: { name: string; avatarUrl: string | null };
       createdAt?: string;
-      /** Immutable settings captured by a rollback from the selected release. */
-      config?: DeploymentConfigSnapshot;
-      /** Release that was live when the rollback was requested. */
-      previousLiveId?: string | null;
-      providerReleaseId?: string | null;
     },
     id?: string,
   ): Promise<Deployment>;
@@ -355,15 +342,11 @@ export abstract class Database {
   abstract allDeployments(workspaceId: string): Promise<Deployment[]>;
   abstract latestDeployment(projectId: string): Promise<Deployment | undefined>;
   abstract markLive(projectId: string, deploymentId: string): Promise<void>;
-  abstract unmarkLive(projectId: string, deploymentId: string): Promise<void>;
   abstract rollbackTo(
     projectId: string,
     deploymentId: string,
   ): Promise<Deployment | undefined>;
   abstract finishDeployment(deploymentId: string, state: DeploymentState): Promise<void>;
-  abstract setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void>;
-  abstract setDeploymentUrl(deploymentId: string, url: string): Promise<void>;
-  abstract setProjectUrl(projectId: string, url: string): Promise<void>;
 
   // ── logs ─────────────────────────────────────────────────────────────────────
 
@@ -419,8 +402,6 @@ export abstract class Database {
 
   abstract getConnection(userId: string): Promise<GitConnection>;
   abstract getRepositories(userId: string, q?: string): Promise<GitRepository[]>;
-  /** Download an authenticated GitHub source archive for an exact commit SHA. */
-  abstract getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer>;
   abstract getBranches(repositoryId: string): Promise<GitBranch[]>;
   abstract detect(repositoryId: string, branch: string): Promise<GitDetection>;
   abstract connectGit(userId: string): Promise<GitConnectionResult>;
@@ -435,7 +416,7 @@ export abstract class Database {
   abstract createPad(
     userId: string,
     name: string,
-    template: string,
+    template: 'static' | 'node' | 'python',
   ): Promise<CodePad>;
   abstract updatePad(id: string, name: string): Promise<CodePad | undefined>;
   abstract deletePad(id: string): Promise<boolean>;
@@ -496,10 +477,6 @@ export abstract class Database {
     path: string,
     expiresIn: '1h' | '1d' | '7d',
   ): Promise<{ url: string; expiresAt: string } | undefined>;
-
-  abstract downloadStorage(
-    path: string,
-  ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined>;
 
   // ── webhooks ─────────────────────────────────────────────────────────────────
 

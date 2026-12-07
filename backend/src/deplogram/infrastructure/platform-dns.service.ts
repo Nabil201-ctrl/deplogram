@@ -43,10 +43,17 @@ function isPublicIpv4(value: string): boolean {
 
 function platformHostsForRoute(routes: SiteRoute[], instanceHostname: string): Set<string> {
   const hosts = new Set<string>();
+  // Route hostnames are `{label}-{instance}` (see NairaCloud's
+  // platformRouteHostname); the bare instance hostname is the `web` route's
+  // host and `web-{instance}` remains a legacy alias. Using a dot here would
+  // create records the edge never serves.
+  const instance = String(instanceHostname ?? '').trim().toLowerCase();
+  if (!instance) return hosts;
   for (const route of routes) {
-    const label = route.label.toLowerCase();
-    hosts.add(`${label}.${instanceHostname}`);
-    if (label === 'web') hosts.add(instanceHostname);
+    const label = String(route.label ?? '').trim().toLowerCase();
+    if (!label) continue;
+    hosts.add(label === 'web' ? instance : `${label}-${instance}`);
+    if (label === 'web') hosts.add(`web-${instance}`);
   }
   return hosts;
 }

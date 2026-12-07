@@ -23,6 +23,8 @@ import { WorkspaceController } from './workspace/workspace.controller.js';
 import { CodePadController } from './codepad/codepad.controller.js';
 import { CodePadService } from './codepad/codepad.service.js';
 import { RunsController } from './codepad/codepad.controller.js';
+import { TerminalController } from './codepad/terminal.controller.js';
+import { TerminalService } from './codepad/terminal.service.js';
 import { StorageController } from './storage/storage.controller.js';
 import { StorageService } from './storage/storage.service.js';
 import { WebhooksController } from './webhooks/webhooks.controller.js';
@@ -72,6 +74,7 @@ import { PlansModule } from './plans/plans.module.js';
     DeploymentController,
     CodePadController,
     RunsController,
+    TerminalController,
     StorageController,
     WebhooksController,
     ApisController,
@@ -91,6 +94,7 @@ import { PlansModule } from './plans/plans.module.js';
     TrafficService,
     UsageService,
     CodePadService,
+    TerminalService,
     StorageService,
     WebhooksService,
     ApisService,

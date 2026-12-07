@@ -16,7 +16,6 @@ export const DEPLOYMENT_STATES = [
   'BUILD_FAILED',
   'DEPLOY_FAILED',
   'CRASHED',
-  'DELETED',
 ] as const;
 export type DeploymentState = (typeof DEPLOYMENT_STATES)[number];
 
@@ -85,6 +84,7 @@ export interface Workspace {
   name: string;
   kind: 'personal' | 'team';
   plan: Plan;
+  ownerId: string;
 }
 
 export interface Viewer {
@@ -110,14 +110,10 @@ export interface AccountSettings {
 
 export interface ProjectConfig {
   runtimeVersion: string;
-  installCommand?: string | null;
   buildCommand: string | null;
-  outputDirectory?: string | null;
   startCommand: string | null;
   port: number | null;
-  rootDirectory?: string | null;
-  healthPath?: string | null;
-  customDomains?: string[] | null;
+  rootDirectory: string | null;
 }
 
 export interface ProjectEnvVar {
@@ -137,12 +133,13 @@ export interface ProjectDeploymentRef {
 
 /** What `GET /v1/projects` returns per project. */
 export type ProjectDeploymentTarget =
-  | { provider: 'nairacloud'; resourceId: string; label: string; tier?: 'free' | 'paid' }
-  | { provider: 'ssh'; resourceId: string; label: string };
+  | { provider: 'nairacloud'; resourceId: string; label?: string }
+  | { provider: 'ssh'; resourceId: string; label?: string };
 
 export interface ProjectDeploymentTargetInput {
   provider: 'nairacloud' | 'ssh';
   resourceId: string;
+  label?: string;
 }
 
 export interface ProjectSummary {
@@ -186,15 +183,15 @@ export interface CreateProjectInput {
   branch: string;
   runtime: string;
   config: {
-    installCommand?: string | null;
     buildCommand: string | null;
-    outputDirectory?: string | null;
     startCommand: string | null;
     port: number | null;
-    rootDirectory?: string | null;
+    rootDirectory: string | null;
   };
   env: { key: string; value: string }[];
   target?: ProjectDeploymentTargetInput | null;
+  targetProvider?: 'nairacloud' | 'ssh' | null;
+  targetResourceId?: string | null;
 }
 
 /** What can be changed on a project through `PATCH /v1/projects/:id`. */
@@ -202,9 +199,7 @@ export interface ProjectUpdate {
   name?: string;
   branch?: string;
   config?: {
-    installCommand?: string | null;
     buildCommand?: string | null;
-    outputDirectory?: string | null;
     startCommand?: string | null;
     port?: number | null;
     rootDirectory?: string | null;
@@ -229,15 +224,11 @@ export interface DeploymentCommit {
 
 export interface DeploymentConfigSnapshot {
   runtimeVersion: string;
-  installCommand?: string | null;
   buildCommand: string | null;
-  outputDirectory?: string | null;
   startCommand: string | null;
   /** null for static sites (served from storage, no container). */
   port: number | null;
-  rootDirectory?: string | null;
-  healthPath?: string | null;
-  customDomains?: string[] | null;
+  rootDirectory: string | null;
 }
 
 export interface Deployment {
@@ -257,8 +248,6 @@ export interface Deployment {
   config: DeploymentConfigSnapshot;
   /** The deployment that was live before this one — what a rollback rolls forward to. */
   previousLiveId: string | null;
-  /** NairaCloud immutable release record used for activation and no-build rollback. */
-  providerReleaseId?: string | null;
 }
 
 export interface BuildLogLine {
@@ -345,8 +334,6 @@ export interface GitConnection {
   provider: 'github';
   connected: boolean;
   account: string | null;
-  accessToken?: string;
-  lastSyncedAt?: string;
 }
 
 export interface GitRepository {
@@ -355,16 +342,9 @@ export interface GitRepository {
   fullName: string;
   private: boolean;
   defaultBranch: string;
-  /** GitHub metadata update time. */
   updatedAt: string;
-  /** Last source push time from GitHub; used for recent-activity ordering. */
-  pushedAt?: string;
-  /** Repository creation time from GitHub; used by the New filter. */
-  createdAt?: string;
   /** Already imported as a project — importing again creates a second project. */
   projectId: string | null;
-  /** Root directory path within the repository (relative path from repo root). */
-  rootDirectory?: string | null;
 }
 
 export interface GitBranch {
@@ -376,9 +356,7 @@ export interface GitDetection {
   runtime: string | null;
   /** What gave it away: "package.json (next)", "go.mod", … */
   evidence: string | null;
-  installCommand?: string | null;
   buildCommand: string | null;
-  outputDirectory?: string | null;
   startCommand: string | null;
   port: number | null;
   /** Variable names from .env.example, if the repo has one. Values are never read. */
@@ -442,10 +420,6 @@ export interface Metrics {
   paths: { path: string; requests: number; p95: number }[];
   /** Container memory limit in MB. */
   memoryLimit: number;
-  /** Availability and sample count for CPU/RAM from the assigned compute provider. */
-  compute?: { available: boolean; samples: number };
-  /** Whether any request telemetry exists at all; false means traffic metrics are unknown, not zero. */
-  traffic?: { available: boolean };
 }
 
 export interface UsageLimit {
@@ -454,29 +428,6 @@ export interface UsageLimit {
   used: number;
   limit: number;
   unit: 'count' | 'minutes' | 'bytes';
-}
-
-export interface UsageComputePoint {
-  /** Bucket start, ISO timestamp. */
-  t: string;
-  /** Average CPU across workspace instances in the bucket, percent. */
-  cpuPct: number;
-  /** Peak/observed RAM summed across workspace instances in the bucket, MB. */
-  ramMb: number;
-  samples: number;
-}
-
-/** Real CPU/RAM series for the workspace, sourced from NairaCloud agent samples. */
-export interface UsageCompute {
-  range: '24h';
-  available: boolean;
-  points: UsageComputePoint[];
-  /** Sum of assigned instance memory limits, MB. */
-  memoryLimitMb: number;
-  /** Sum of assigned instance CPU allocations, cores. */
-  cpuLimit: number;
-  latest: { cpuPct: number; ramMb: number } | null;
-  averages: { cpuPct: number; ramMb: number };
 }
 
 export interface Usage {
@@ -492,8 +443,6 @@ export interface Usage {
   trafficByHour: number[][];
   /** Share of the period every running deployment answered health checks, 0–1. */
   uptime: number;
-  /** CPU/RAM over the last 24 hours, measured by the compute provider. */
-  compute: UsageCompute;
 }
 
 // ── Storage (the workspace drive) ──────────────────────────────────────────────

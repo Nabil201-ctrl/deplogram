@@ -150,7 +150,7 @@ export class UsageService {
   private getLimits(plan: Plan) {
     const planLimits: Record<Plan, Omit<UsageLimit, 'used' | 'unit'>[]> = {
       free: [
-        { id: 'active_deployments', label: 'Active deployments', limit: 1 },
+        { id: 'active_deployments', label: 'Active deployments', limit: 3 },
         { id: 'build_minutes', label: 'Build minutes', limit: 120 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 },
         { id: 'storage', label: 'Storage', limit: 256 * 1024 * 1024 },

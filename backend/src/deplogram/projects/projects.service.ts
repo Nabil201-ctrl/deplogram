@@ -15,6 +15,7 @@ import {
   ProjectDeploymentTargetInput,
   ProjectSummary,
   ProjectUpdate,
+  RuntimeLogLine,
   RuntimeLogs,
 } from '../types.js';
 
@@ -50,7 +51,22 @@ export class ProjectsService {
     // authenticated user's current workspace before it can be read or mutated.
     const workspace = await this.db.currentWorkspace(userId);
     if (!project.workspaceId || project.workspaceId !== workspace.id) return undefined;
-    return project;
+
+    // Free tier: allocate a shared compute instance if the project has no
+    // target yet, then sync deployment state with NairaCloud. Always sync
+    // pending deployments so they progress even after the target is set.
+    // Sync errors must not block reading or deleting the project.
+    const latest = await this.db.latestDeployment(project.id);
+    if (latest && ['QUEUED', 'DEPLOYING'].includes(latest.state) && !latest.providerReleaseId) {
+      try {
+        await this.nairaCloudDeployments.sync(latest, userId);
+      } catch (error) {
+        this.logger.warn(
+          `Sync failed for project ${id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    return this.db.getProject(id);
   }
 
   /** Project detail with reconciled deployment state and history. */
@@ -280,24 +296,10 @@ export class ProjectsService {
 
   async deleteProject(id: string, userId: string): Promise<void> {
     const project = await this.requireOwnedProject(id, userId);
-    const resourceId = project.target?.resourceId;
-    if (resourceId && this.controlPlane) {
-      // Best effort: a failed unbind must not block deleting the project. The
-      // free-tier allocator also clears stale bindings before reusing a
-      // resource, so the next deploy can recover from this.
-      try {
-        const workspace = await this.db.currentWorkspace(userId);
-        const resource = await this.db.getInfrastructureResource(workspace.id, resourceId);
-        const upstreamId = resource?.legacyResourceId;
-        if (upstreamId) {
-          await this.controlPlane.releaseInstance(upstreamId, workspace.id);
-        }
-      } catch (error) {
-        this.logger.warn(
-          `Could not release the compute instance for project ${project.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
-        );
-      }
-    }
+    // Do not release the compute instance when deleting a project. Free-tier
+    // instances are shared across all free projects in the workspace, so
+    // removing one project must not take down the others. Paid instances are
+    // workspace-owned resources that persist beyond any single project.
     await this.db.deleteProject(id);
   }
 
@@ -339,7 +341,51 @@ export class ProjectsService {
     const deployment = await this.db.latestDeployment(projectId);
     if (!deployment) throw new Error('Unknown deployment');
     const { lines } = await this.db.getRuntimeLog(deployment.id, after);
-    return { lines, live: deployment.live };
+
+    // Surface NairaCloud deployment/runtime events as runtime log lines so the
+    // logs page shows real lifecycle activity even before a runtime agent ships
+    // app output or a proxy logs access traffic.
+    let eventLines: RuntimeLogLine[] = [];
+    let liveLines: RuntimeLogLine[] = [];
+    if (deployment.providerReleaseId) {
+      try {
+        const activity = await this.nairaCloudDeployments.deploymentActivity(deployment, userId);
+        eventLines = activity.events
+          .filter((e) => e.step === 'runtime')
+          .map((e) => ({
+            // The provider's sequence is stable across polls, so it can be used
+            // as the incremental cursor (an array index would shift if a line
+            // is ever inserted before it).
+            n: 1_000_000 + e.sequence,
+            at: e.at,
+            level: (e.state === 'failed' ? 'error' : 'info') as import('../types.js').RuntimeLogLevel,
+            source: 'app' as const,
+            text: e.message,
+          }))
+          .filter((l) => l.n > after);
+        liveLines = activity.logs
+          .filter((line) => line.step === 'runtime')
+          .map((line) => {
+            const at = Date.parse(line.at);
+            return {
+              n: 1_000_000 + (Number.isFinite(at) ? at : 0) + (line.n % 997) / 1000,
+              at: line.at,
+              level: 'info' as const,
+              source: 'app' as const,
+              text: line.text,
+            };
+          })
+          .filter((l) => l.n > after);
+      } catch {
+        // A temporary provider outage must not hide locally persisted log lines.
+      }
+    }
+
+    const providerLines = liveLines.length > 0 ? liveLines : eventLines;
+    return {
+      lines: [...lines, ...providerLines].sort((a, b) => a.n - b.n),
+      live: deployment.live,
+    };
   }
 
   // ── metrics ──────────────────────────────────────────────────────────────────

@@ -33,8 +33,6 @@ import {
   RenamePadFileDto,
   RunLogsDto,
   StartRunDto,
-  TerminalCommandDto,
-  TerminalSessionDto,
 } from './dto.js';
 import { requireUser } from '../auth/require-auth.js';
 
@@ -171,54 +169,6 @@ export class CodePadController {
   async deploy(@Req() req: Request, @Param('id') id: string) {
     const userId = requireUser(req).id;
     return this.pads.deployPad(userId, id);
-  }
-
-  /** Run a shell command inside the pad's working directory (the active terminal). */
-  @Post(':id/terminal')
-  @HttpCode(201)
-  @ApiOperation({ summary: 'Run a shell command in the pad terminal' })
-  @ApiParam({ name: 'id', type: String, example: 'pad_1' })
-  @ApiBody({ type: TerminalCommandDto })
-  @ApiResponse({ status: 201, description: 'The terminal session that ran the command', type: TerminalSessionDto })
-  @ApiResponse({ status: 401, description: 'No signed-in user' })
-  @ApiResponse({ status: 404, description: 'Pad not found' })
-  @ApiResponse({ status: 422, description: 'Command not allowed' })
-  async terminal(@Req() req: Request, @Param('id') id: string, @Body() body: TerminalCommandDto) {
-    const userId = requireUser(req).id;
-    return this.pads.execTerminalCommand(userId, id, body.command);
-  }
-
-  /** Get terminal output lines after a cursor. */
-  @Get(':id/terminal/:termId/output')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Get a terminal session\'s output lines' })
-  @ApiParam({ name: 'id', type: String, example: 'pad_1' })
-  @ApiParam({ name: 'termId', type: String, example: 'term_1' })
-  @ApiQuery({ name: 'after', type: Number, required: false, example: 0 })
-  @ApiResponse({ status: 200, description: 'Terminal output lines', type: Object })
-  @ApiResponse({ status: 401, description: 'No signed-in user' })
-  @ApiResponse({ status: 404, description: 'Terminal session not found' })
-  async terminalOutput(
-    @Req() req: Request,
-    @Param('id') id: string,
-    @Param('termId') termId: string,
-    @Query('after') after?: string,
-  ) {
-    const userId = requireUser(req).id;
-    return this.pads.getTerminalOutput(userId, termId, Number(after ?? 0));
-  }
-
-  /** Kill a running terminal session. */
-  @Post(':id/terminal/:termId/kill')
-  @HttpCode(204)
-  @ApiOperation({ summary: 'Kill a terminal session' })
-  @ApiParam({ name: 'id', type: String, example: 'pad_1' })
-  @ApiParam({ name: 'termId', type: String, example: 'term_1' })
-  @ApiResponse({ status: 204, description: 'Terminal killed' })
-  @ApiResponse({ status: 401, description: 'No signed-in user' })
-  async killTerminal(@Req() req: Request, @Param('id') id: string, @Param('termId') termId: string) {
-    const userId = requireUser(req).id;
-    return this.pads.killTerminal(userId, termId);
   }
 }
 

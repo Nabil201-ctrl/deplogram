@@ -106,6 +106,7 @@ describe('DeploymentService workspace access', () => {
     };
     const provider = {
       sync: vi.fn().mockResolvedValue(deployment),
+      deploymentActivity: vi.fn().mockResolvedValue({ events, logs: [] }),
       deploymentEvents: vi.fn().mockResolvedValue(events),
     };
     const service = new DeploymentService(db as never, provider as never);
@@ -123,5 +124,38 @@ describe('DeploymentService workspace access', () => {
     expect(result.done).toBe(false);
   });
 
+  it('prefers realtime command/output lines over lifecycle events', async () => {
+    const deployment = {
+      id: 'deployment_2',
+      projectId: 'project_1',
+      providerReleaseId: 'release_2',
+      state: 'DEPLOYING',
+      live: false,
+    };
+    const events = [
+      { sequence: 1, step: 'install', state: 'running', message: 'Installing dependencies', at: '2026-12-01T10:00:00.000Z' },
+    ];
+    const logs = [
+      { n: 1, at: '2026-12-01T10:00:00.000Z', step: 'install', stream: 'stdout', text: '$ npm install' },
+      { n: 2, at: '2026-12-01T10:00:04.000Z', step: 'install', stream: 'stdout', text: 'added 42 packages in 3s' },
+    ];
+    const db = {
+      getDeployment: vi.fn().mockResolvedValue(deployment),
+      getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_a' }),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getBuildLog: vi.fn().mockResolvedValue({ lines: [], end: 0 }),
+    };
+    const provider = {
+      sync: vi.fn().mockResolvedValue(deployment),
+      deploymentActivity: vi.fn().mockResolvedValue({ events, logs }),
+      deploymentEvents: vi.fn().mockResolvedValue(events),
+    };
+    const service = new DeploymentService(db as never, provider as never);
+
+    const result = await service.getLogs('deployment_2', 0, 'user_a');
+
+    expect(result.lines.map((line) => line.text)).toEqual(['$ npm install', 'added 42 packages in 3s']);
+    expect(result.steps.find((step) => step.id === 'install')?.state).toBe('running');
+  });
 
 });
