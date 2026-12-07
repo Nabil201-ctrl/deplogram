@@ -90,10 +90,10 @@ const PLANS: PublicPlan[] = [
     id: 'plan-pro',
     name: 'Pro',
     slug: 'pro',
-    description: 'One shared cluster for all your services, with 4 vCPU · 8 GB RAM · 14 GB storage headroom before you max out.',
+    description: 'One shared cluster for all your services, with 4 vCPU · 8 GB RAM · 11 GB storage headroom before you max out.',
     cpu: 4,
     ramMb: 8_192,
-    storageGb: 14,
+    storageGb: 11,
     priceNgn: planPrice('pro'),
   },
 ];

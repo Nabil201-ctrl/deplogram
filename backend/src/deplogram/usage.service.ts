@@ -148,7 +148,7 @@ export class UsageService {
         { id: 'active_deployments', label: 'Active deployments', limit: 100 },
         { id: 'build_minutes', label: 'Build minutes', limit: 20000 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 * 1024 },
-        { id: 'storage', label: 'Build artifact storage', limit: 14 * 1024 * 1024 * 1024 },
+        { id: 'storage', label: 'Build artifact storage', limit: 11 * 1024 * 1024 * 1024 },
       ],
     };
     return planLimits[plan];
