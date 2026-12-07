@@ -34,11 +34,11 @@ const nairaCloudPrice = (slug: string): number => {
 
 /** Only paid plans carry the setup uplift; Free stays free. */
 export const PLAN_CATALOG = {
-  free: { name: "FREE", priceNgn: 0, cpu: 0.5, ramMb: 512, storageGb: 2 },
-  starter: { name: "STARTER", priceNgn: nairaCloudPrice("starter") + SETUP_UPLIFT_NGN, cpu: 1, ramMb: 1_024, storageGb: 5 },
-  basic: { name: "BASIC", priceNgn: nairaCloudPrice("basic") + SETUP_UPLIFT_NGN, cpu: 2, ramMb: 2_048, storageGb: 8 },
-  standard: { name: "STANDARD", priceNgn: nairaCloudPrice("standard") + SETUP_UPLIFT_NGN, cpu: 4, ramMb: 4_096, storageGb: 11 },
-  pro: { name: "PRO", priceNgn: nairaCloudPrice("pro") + SETUP_UPLIFT_NGN, cpu: 4, ramMb: 8_192, storageGb: 11 },
+  free: { name: "FREE", priceNgn: 0, cpu: 0.5, ramMb: 512, storageGb: 1 },
+  starter: { name: "STARTER", priceNgn: nairaCloudPrice("starter") + SETUP_UPLIFT_NGN, cpu: 1, ramMb: 1_024, storageGb: 1 },
+  basic: { name: "BASIC", priceNgn: nairaCloudPrice("basic") + SETUP_UPLIFT_NGN, cpu: 2, ramMb: 2_048, storageGb: 1 },
+  standard: { name: "STANDARD", priceNgn: nairaCloudPrice("standard") + SETUP_UPLIFT_NGN, cpu: 4, ramMb: 4_096, storageGb: 1 },
+  pro: { name: "PRO", priceNgn: nairaCloudPrice("pro") + SETUP_UPLIFT_NGN, cpu: 4, ramMb: 8_192, storageGb: 1 },
 } as const;
 
 export type PlanKey = keyof typeof PLAN_CATALOG;

@@ -153,25 +153,31 @@ export class UsageService {
         { id: 'active_deployments', label: 'Active deployments', limit: 3 },
         { id: 'build_minutes', label: 'Build minutes', limit: 120 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 },
-        { id: 'storage', label: 'Storage', limit: 256 * 1024 * 1024 },
+        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
       ],
-      plus: [
+      starter: [
         { id: 'active_deployments', label: 'Active deployments', limit: 5 },
         { id: 'build_minutes', label: 'Build minutes', limit: 1000 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 5 * 1024 * 1024 * 1024 },
-        { id: 'storage', label: 'Storage', limit: 2 * 1024 * 1024 * 1024 },
+        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
       ],
-      pro: [
+      basic: [
         { id: 'active_deployments', label: 'Active deployments', limit: 20 },
         { id: 'build_minutes', label: 'Build minutes', limit: 5000 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 50 * 1024 * 1024 * 1024 },
-        { id: 'storage', label: 'Storage', limit: 20 * 1024 * 1024 * 1024 },
+        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
       ],
-      enterprise: [
+      standard: [
+        { id: 'active_deployments', label: 'Active deployments', limit: 50 },
+        { id: 'build_minutes', label: 'Build minutes', limit: 10000 },
+        { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 * 1024 },
+        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
+      ],
+      pro: [
         { id: 'active_deployments', label: 'Active deployments', limit: 100 },
         { id: 'build_minutes', label: 'Build minutes', limit: 20000 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 * 1024 },
-        { id: 'storage', label: 'Storage', limit: 100 * 1024 * 1024 * 1024 },
+        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
       ],
     };
     return planLimits[plan];
