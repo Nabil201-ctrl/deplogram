@@ -47,6 +47,21 @@ export const projectSummarySchema = z.object({
     .nullable(),
   /** States of the most recent deployments, newest first (up to 10) — for a history strip. */
   recent: z.array(deploymentStateSchema),
+  /** Custom domains attached to this project. */
+  customDomains: z.array(z.object({
+    id: z.string(),
+    domain: z.string(),
+    status: z.enum(['pending', 'verified', 'failed']),
+    verifiedAt: z.string().nullable(),
+    sslStatus: z.enum(['pending', 'issued', 'failed', 'none']),
+    sslExpiresAt: z.string().nullable(),
+    dnsRecords: z.object({
+      cname: z.object({ name: z.string(), value: z.string() }).optional(),
+      a: z.object({ name: z.string(), value: z.string() }).optional(),
+      txt: z.object({ name: z.string(), value: z.string() }).optional(),
+    }).optional(),
+    createdAt: z.string(),
+  })),
 })
 export type ProjectSummary = z.infer<typeof projectSummarySchema>
 
@@ -68,6 +83,23 @@ export const projectSchema = projectSummarySchema.extend({
   }),
 })
 export type Project = z.infer<typeof projectSchema>
+
+/** Custom domain as returned by the API. */
+export const customDomainSchema = z.object({
+  id: z.string(),
+  domain: z.string(),
+  status: z.enum(['pending', 'verified', 'failed']),
+  verifiedAt: z.string().nullable(),
+  sslStatus: z.enum(['pending', 'issued', 'failed', 'none']),
+  sslExpiresAt: z.string().nullable(),
+  dnsRecords: z.object({
+    cname: z.object({ name: z.string(), value: z.string() }).optional(),
+    a: z.object({ name: z.string(), value: z.string() }).optional(),
+    txt: z.object({ name: z.string(), value: z.string() }).optional(),
+  }).optional(),
+  createdAt: z.string(),
+})
+export type CustomDomain = z.infer<typeof customDomainSchema>
 
 /** An environment variable as the API shows it: the name, never the value once saved. */
 export const envVarRecordSchema = z.object({ key: z.string(), updatedAt: z.string() })
@@ -142,6 +174,44 @@ export function useUpdateProject(id: string) {
     onSuccess: (project) => {
       queryClient.setQueryData(projectKeys.detail(id), project)
       return queryClient.invalidateQueries({ queryKey: projectKeys.list() })
+    },
+  })
+}
+
+// ── Custom domains ──────────────────────────────────────────────────────────────
+
+/** PUT /v1/projects/:id/custom-domains — set custom domains for a project. */
+export function useSetCustomDomains(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (domains: string[]) => apiFetch(`/v1/projects/${id}/custom-domains`, { method: "PUT", json: { domains }, schema: projectSchema }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: projectKeys.detail(id) })
+      queryClient.invalidateQueries({ queryKey: projectKeys.list() })
+    },
+  })
+}
+
+/** DELETE /v1/projects/:id/custom-domains/:domain — remove a custom domain. */
+export function useRemoveCustomDomain(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (domain: string) => apiFetch(`/v1/projects/${id}/custom-domains/${encodeURIComponent(domain)}`, { method: "DELETE", schema: projectSchema }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: projectKeys.detail(id) })
+      queryClient.invalidateQueries({ queryKey: projectKeys.list() })
+    },
+  })
+}
+
+/** POST /v1/projects/:id/custom-domains/verify — verify DNS records for custom domains. */
+export function useVerifyCustomDomains(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiFetch(`/v1/projects/${id}/custom-domains/verify`, { method: "POST", schema: projectSchema }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: projectKeys.detail(id) })
+      queryClient.invalidateQueries({ queryKey: projectKeys.list() })
     },
   })
 }

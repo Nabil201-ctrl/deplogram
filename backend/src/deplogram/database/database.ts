@@ -313,6 +313,7 @@ export abstract class Database {
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
+        customDomains?: string[] | null;
       };
       target?: ProjectDeploymentTarget | null;
     },

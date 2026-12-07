@@ -660,6 +660,7 @@ export class InMemoryDatabase implements Database {
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
+        customDomains?: string[] | null;
       };
     },
   ): Promise<Project | undefined> {
@@ -681,6 +682,8 @@ export class InMemoryDatabase implements Database {
       if (update.config.port !== undefined) config.port = update.config.port;
       if (update.config.rootDirectory !== undefined)
         config.rootDirectory = update.config.rootDirectory;
+      if (update.config.customDomains !== undefined)
+        config.customDomains = update.config.customDomains;
     }
     project.updatedAt = isoNow();
     const user = await this.getUser(this.projectWorkspace.get(id)!);

@@ -14,12 +14,14 @@ import { projectNameSchema } from "@/features/deploy/components/schema"
 import { useDeployment } from "@/features/deployments/deployments"
 import { useDeploymentActions } from "@/features/deployments/components/use-deployment-actions"
 import { DirectoryBrowser } from "@/features/projects/components/directory-browser"
+import { CustomDomainManager } from "@/features/projects/components/custom-domain-manager"
 import { ProjectGate } from "@/features/projects/components/project-gate"
 import { PageHeader } from "@/components/app-shell/page"
 import { Icon } from "@/components/shared/icon"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Separator } from "@/components/ui/separator"
 import { SettingRow, SettingsTable, settingInputClass } from "@/components/shared/settings-table"
 import { notify, useConfirm } from "@/components/feedback"
 import { Form, FormRootError, UnsavedChangesGuard, useZodForm } from "@/components/forms"
@@ -265,6 +267,8 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
         <div className="grid max-w-3xl gap-4">
           <PageHeader title="Settings" description={`How ${project.name} is built, started and named.`} />
           <SettingsForm project={project} />
+          <Separator />
+          <CustomDomainManager project={{ id: project.id, name: project.name, customDomains: project.config?.customDomains ?? [] }} />
         </div>
       )}
     </ProjectGate>

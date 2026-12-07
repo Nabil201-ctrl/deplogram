@@ -804,6 +804,7 @@ export class MongoDatabase implements Database {
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
+        customDomains?: string[] | null;
       };
       target?: import('../types.js').ProjectDeploymentTarget | null;
     },
@@ -816,6 +817,7 @@ export class MongoDatabase implements Database {
       if (update.config.startCommand !== undefined) set['config.startCommand'] = update.config.startCommand;
       if (update.config.port !== undefined) set['config.port'] = update.config.port;
       if (update.config.rootDirectory !== undefined) set['config.rootDirectory'] = update.config.rootDirectory;
+      if (update.config.customDomains !== undefined) set['config.customDomains'] = update.config.customDomains;
     }
     if (update.target !== undefined) set.target = update.target;
     await this.collection('projects').updateOne({ id }, { $set: set });
