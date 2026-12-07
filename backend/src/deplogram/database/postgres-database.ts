@@ -1888,6 +1888,11 @@ export class PostgresDatabase {
     return { url, expiresAt: new Date(Date.now() + ms).toISOString() };
   }
 
+  async getStorageUsage(workspaceId: string): Promise<number> {
+    const { rows } = await this.pool.query('SELECT COALESCE(SUM(size), 0) as total FROM storage_items WHERE path LIKE $1', [`${workspaceId}/%`]);
+    return Number(rows[0].total);
+  }
+
   async downloadStorage(path: string): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
     const { rows } = await this.pool.query('SELECT name, content_type FROM storage_items WHERE path = $1 AND kind = $2 LIMIT 1', [path, 'file']);
     if (rows.length === 0) return undefined;

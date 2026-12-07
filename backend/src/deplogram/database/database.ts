@@ -479,6 +479,8 @@ export abstract class Database {
     expiresIn: '1h' | '1d' | '7d',
   ): Promise<{ url: string; expiresAt: string } | undefined>;
 
+  abstract getStorageUsage(workspaceId: string): Promise<number>;
+
   // ── webhooks ─────────────────────────────────────────────────────────────────
 
   abstract getWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint | null>;

@@ -1690,6 +1690,15 @@ export class MongoDatabase implements Database {
     return undefined;
   }
 
+  async getStorageUsage(workspaceId: string): Promise<number> {
+    const prefix = `${workspaceId}/`;
+    const result = await this.collection('storage').aggregate([
+      { $match: { path: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } } },
+      { $group: { _id: null, total: { $sum: '$size' } } },
+    ]).toArray();
+    return result.length > 0 ? result[0].total : 0;
+  }
+
   async getWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint | null> {
     return null;
   }

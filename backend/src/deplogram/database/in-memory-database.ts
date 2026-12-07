@@ -1840,6 +1840,17 @@ export class InMemoryDatabase implements Database {
     };
   }
 
+  async getStorageUsage(workspaceId: string): Promise<number> {
+    const prefix = `${workspaceId}/`;
+    let total = 0;
+    for (const [path, item] of this.storage) {
+      if (path.startsWith(prefix) && item.kind === 'file') {
+        total += item.size;
+      }
+    }
+    return total;
+  }
+
   async downloadStorage(
     path: string,
   ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {

@@ -4,6 +4,7 @@ import type { Metadata } from "next"
 import { Page, PageHeader } from "@/components/app-shell/page"
 import { StorageBrowser } from "@/features/storage/components/storage-browser"
 import { StorageHeaderActions } from "@/features/storage/components/storage-dialogs"
+import { StorageUsageBar } from "@/features/storage/components/storage-usage-bar"
 
 export const metadata: Metadata = { title: "Storage" }
 
@@ -14,6 +15,7 @@ export default async function StoragePage({ params }: PageProps<"/dashboard/stor
   return (
     <Page width="wide">
       <PageHeader title="Storage" description="Private files for your projects. Share one with a link that expires." actions={<StorageHeaderActions />} />
+      <StorageUsageBar />
       {/* Search, sort and the selected file live in the URL. */}
       <Suspense>
         <StorageBrowser path={folder} />

@@ -64,12 +64,12 @@ export const DEPLOYMENT_IN_PROGRESS: readonly DeploymentState[] = [
 
 // ── Accounts, workspace and plans ──────────────────────────────────────────────
 
-export type Plan = 'free' | 'plus' | 'pro' | 'enterprise';
+export type Plan = 'free' | 'starter' | 'basic' | 'standard' | 'pro';
 
 export type UsageLimitId =
   'active_deployments' | 'build_minutes' | 'bandwidth' | 'storage';
 
-export const PLANS: readonly Plan[] = ['free', 'plus', 'pro', 'enterprise'];
+export const PLANS: readonly Plan[] = ['free', 'starter', 'basic', 'standard', 'pro'];
 
 export interface User {
   id: string;
