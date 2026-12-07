@@ -19,7 +19,10 @@ import {
   useRunLogs,
   useRunPad,
   useSaveFile,
+  useTerminalCommand,
+  useTerminalOutput,
   type Pad,
+  type TerminalOutputLine,
 } from "@/features/codepad/codepad"
 import { buildStaticPreview } from "@/features/codepad/preview"
 import { projectNameSchema } from "@/features/deploy/components/schema"
@@ -112,6 +115,16 @@ function Workspace({ pad }: { pad: Pad }) {
   const [saveState, setSaveState] = React.useState<SaveState>({ status: "idle" })
   const [runId, setRunId] = React.useState<string | null>(null)
   const logs = useRunLogs(runId)
+  const [termId, setTermId] = React.useState<string | null>(null)
+  const [termInput, setTermInput] = React.useState("")
+  const termCommand = useTerminalCommand(pad.id)
+  const termOutput = useTerminalOutput(pad.id, termId)
+
+  const terminalLines: TerminalOutputLine[] = React.useMemo(
+    () => termOutput.data?.lines ?? [],
+    [termOutput.data],
+  )
+  const terminalActive = termOutput.data?.active ?? false
 
   const dirty = Object.entries(buffers).filter(([, b]) => b.value !== b.saved).map(([path]) => path)
 
@@ -164,6 +177,19 @@ function Workspace({ pad }: { pad: Pad }) {
       notify.error(caught, { title: "Couldn't start the run" })
     }
   }, [saveAll, run])
+
+  const startTerminalCommand = React.useCallback(async () => {
+    const command = termInput.trim()
+    if (!command) return
+    setTermInput("")
+    try {
+      const { id } = await termCommand.mutateAsync(command)
+      setTermId(id)
+      setView("output")
+    } catch (caught) {
+      notify.error(caught, { title: "Couldn't run terminal command" })
+    }
+  }, [termInput, termCommand])
 
   // ── Deploying ───────────────────────────────────────────────────────────────
   const startDeploy = React.useCallback(async () => {
@@ -335,7 +361,19 @@ function Workspace({ pad }: { pad: Pad }) {
       onAddingChange={setAdding}
     />
   )
-  const output = <OutputPanel runId={runId} logs={logs.data} loading={runId != null && logs.isPending} mod={mod} entry={pad.entry} />
+  const output = <OutputPanel
+    runId={runId}
+    logs={logs.data}
+    loading={runId != null && logs.isPending}
+    mod={mod}
+    entry={pad.entry}
+    termId={termId}
+    terminalLines={terminalLines}
+    terminalActive={terminalActive}
+    termInput={termInput}
+    setTermInput={setTermInput}
+    onRunTerminalCommand={() => void startTerminalCommand()}
+  />
   const preview = <PreviewPanel doc={previewDoc} reloadKey={previewKey} onReload={() => setPreviewKey((k) => k + 1)} />
   const editorFor = (readOnly: boolean) =>
     active && buffers[active] ? (
@@ -380,6 +418,14 @@ function Workspace({ pad }: { pad: Pad }) {
           <Button size="sm" onClick={() => void startDeploy()} loading={deploy.isPending}>
             {!deploy.isPending && <Icon name="rocket" />}
             Deploy
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void setView("output")}
+          >
+            <Icon name="terminal" />
+            Terminal
           </Button>
         </div>
       </div>
@@ -758,28 +804,50 @@ function iconFor(path: string) {
   return "file-code" as const
 }
 
-/** The run's output in the shared log viewer, with its outcome in the header. */
+/** The run's output in the shared log viewer, plus an active terminal for running commands. */
 function OutputPanel({
   runId,
   logs,
   loading,
   mod,
   entry,
+  termId,
+  terminalLines,
+  terminalActive,
+  termInput,
+  setTermInput,
+  onRunTerminalCommand,
 }: {
   runId: string | null
   logs: ReturnType<typeof useRunLogs>["data"]
   loading: boolean
   mod: string
   entry: string
+  termId: string | null
+  terminalLines: TerminalOutputLine[]
+  terminalActive: boolean
+  termInput: string
+  setTermInput: (v: string) => void
+  onRunTerminalCommand: () => void
 }) {
   const lines: LogLine[] = React.useMemo(() => logs?.lines.map((l) => ({ n: l.n, at: l.at, text: l.text, stream: l.stream })) ?? [], [logs])
   const running = runId != null && !logs?.done
   const outcome = logs?.done ? (logs.exitCode === 0 ? "ok" : "failed") : null
+  const [termMode, setTermMode] = React.useState<boolean>(!!termId)
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
       <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-border/60 px-3 text-xs">
-        <span className="font-medium text-muted-foreground">Output</span>
+          <Segmented
+            label="Output"
+            size="sm"
+            value={termMode ? "terminal" : "run"}
+            onChange={(v) => setTermMode(v === "terminal")}
+            options={[
+              { value: "run", label: "Run output" },
+              { value: "terminal", label: "Terminal" },
+            ]}
+          />
         {running && (
           <span className="flex items-center gap-1.5 text-brand-ink">
             <StatusDot tone="progress" motion="progress" size="sm" /> Running
@@ -796,23 +864,69 @@ function OutputPanel({
           </span>
         )}
       </div>
-      {runId == null ? (
-        <div className="grid flex-1 place-items-center p-4 text-center text-sm text-muted-foreground">
-          <p>
-            Press <span className="font-medium text-foreground">Run</span> ({mod}↵) to run <span className="font-mono text-foreground">{entry}</span>. Output appears here.
-          </p>
+      {termMode ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex-1 overflow-y-auto min-h-0 p-3 font-mono text-xs text-text-muted space-y-1 bg-[#0d1117]">
+            {terminalLines.length === 0 && (
+              <p className="text-text-muted/60">No output yet. Run a command below (e.g. <span className="text-text">npm run start</span>).</p>
+            )}
+            {terminalLines.map((l) => (
+              <div
+                key={l.n}
+                className="flex gap-2 break-all"
+                style={{ color: l.stream === "stderr" ? "#ff7b72" : "#79c0ff" }}
+              >
+                <span className="w-4 text-[#4d5a66]">{l.n}</span>
+                <span>{l.text}</span>
+              </div>
+            ))}
+            {terminalActive && <span className="text-[#4d5a66] animate-pulse">● running…</span>}
+          </div>
+          <div className="border-t border-border/60 bg-card p-2">
+            <div className="flex gap-2">
+              <input
+                value={termInput}
+                onChange={(e) => setTermInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void onRunTerminalCommand()
+                }}
+                placeholder="Run a command (e.g. npm install, npm run start)"
+                className="flex-1 bg-transparent px-2 py-1.5 font-mono text-xs text-foreground outline-none"
+              />
+              <Button
+                type="button"
+                size="xs"
+                onClick={() => void onRunTerminalCommand()}
+                disabled={!termInput.trim() || terminalActive}
+                loading={terminalActive}
+              >
+                Run
+              </Button>
+            </div>
+            <p className="text-[0.6875rem] text-text-muted mt-1">
+              Commands run in the pad's working directory. Avoid destructive commands.
+            </p>
+          </div>
         </div>
       ) : (
-        <LogViewer
-          key={runId}
-          lines={lines}
-          live={running}
-          liveLabel="Running"
-          loading={loading}
-          fileName="codepad-output"
-          height="fill"
-          className="min-h-0 flex-1 rounded-none border-0"
-        />
+        runId == null ? (
+          <div className="grid flex-1 place-items-center p-4 text-center text-sm text-text-muted">
+            <p>
+              Press <span className="font-medium text-foreground">Run</span> ({mod}↵) to run <span className="font-mono text-foreground">{entry}</span>. Output appears here.
+            </p>
+          </div>
+        ) : (
+          <LogViewer
+            key={runId}
+            lines={lines}
+            live={running}
+            liveLabel="Running"
+            loading={loading}
+            fileName="codepad-output"
+            height="fill"
+            className="min-h-0 flex-1 rounded-none border-0"
+          />
+        )
       )}
     </div>
   )

@@ -535,6 +535,7 @@ export class InMemoryDatabase implements Database {
       name: 'Personal',
       kind: 'personal',
       plan: 'free',
+      ownerId: userId,
     };
     this.workspaces.set(workspace.id, workspace);
     this.workspaceOfUser.set(userId, workspace.id);
@@ -651,6 +652,7 @@ export class InMemoryDatabase implements Database {
     update: {
       name?: string;
       branch?: string;
+      target?: { provider: 'nairacloud'; resourceId: string; label: string; tier?: 'free' | 'paid' } | null;
       config?: {
         installCommand?: string | null;
         buildCommand?: string | null;
@@ -665,6 +667,7 @@ export class InMemoryDatabase implements Database {
     if (!project) return undefined;
     if (update.name !== undefined) project.name = update.name;
     if (update.branch !== undefined) project.branch = update.branch;
+    if (update.target !== undefined) project.target = update.target;
     const config = project.config;
     if (update.config) {
       if (update.config.installCommand !== undefined)
@@ -1457,7 +1460,7 @@ export class InMemoryDatabase implements Database {
   async createPad(
     userId: string,
     name: string,
-    template: 'static' | 'node' | 'python',
+    template: string,
   ): Promise<CodePad> {
     const runtime = template;
     const entry = runtime === 'static' ? 'index.html' : runtime === 'node' ? 'index.js' : 'main.py';

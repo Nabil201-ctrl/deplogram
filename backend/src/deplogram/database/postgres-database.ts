@@ -743,17 +743,17 @@ export class PostgresDatabase {
       const now = isoNow();
       await this.pool.query('INSERT INTO workspaces (id, name, kind, plan, owner_id, created_at) VALUES ($1,$2,$3,$4,$5,$6)', [id, 'Personal', 'personal', 'free', userId, now]);
       await this.pool.query('INSERT INTO workspace_members (workspace_id, user_id) VALUES ($1,$2)', [id, userId]);
-      return { id, name: 'Personal', kind: 'personal', plan: 'free' };
+      return { id, name: 'Personal', kind: 'personal', plan: 'free', ownerId: userId };
     }
     const row = rows[0];
-    const { rows: p } = await this.pool.query('SELECT name, kind, plan FROM workspaces WHERE id = $1 LIMIT 1', [row.id]);
-    return { id: row.id, name: p[0].name, kind: p[0].kind, plan: p[0].plan };
+    const { rows: p } = await this.pool.query('SELECT name, kind, plan, owner_id FROM workspaces WHERE id = $1 LIMIT 1', [row.id]);
+    return { id: row.id, name: p[0].name, kind: p[0].kind, plan: p[0].plan, ownerId: p[0].owner_id };
   }
 
   async getWorkspace(id: string): Promise<Workspace | undefined> {
-    const { rows } = await this.pool.query('SELECT name, kind, plan FROM workspaces WHERE id = $1 LIMIT 1', [id]);
+    const { rows } = await this.pool.query('SELECT name, kind, plan, owner_id FROM workspaces WHERE id = $1 LIMIT 1', [id]);
     if (rows.length === 0) return undefined;
-    return { id, name: rows[0].name, kind: rows[0].kind, plan: rows[0].plan };
+    return { id, name: rows[0].name, kind: rows[0].kind, plan: rows[0].plan, ownerId: rows[0].owner_id };
   }
 
   // ── projects ─────────────────────────────────────────────────────────────────
@@ -879,7 +879,7 @@ export class PostgresDatabase {
 
   async updateProject(
     id: string,
-    update: { name?: string; branch?: string; config?: { installCommand?: string | null; buildCommand?: string | null; outputDirectory?: string | null; startCommand?: string | null; port?: number | null; rootDirectory?: string | null } },
+    update: { name?: string; branch?: string; target?: { provider: 'nairacloud'; resourceId: string; label: string; tier?: 'free' | 'paid' } | null; config?: { installCommand?: string | null; buildCommand?: string | null; outputDirectory?: string | null; startCommand?: string | null; port?: number | null; rootDirectory?: string | null } },
   ): Promise<Project | undefined> {
     const project = await this.getProject(id);
     if (!project) return undefined;
@@ -888,6 +888,7 @@ export class PostgresDatabase {
     let i = 1;
     if (update.name !== undefined) { sets.push(`name = $${i++}`); params.push(update.name); }
     if (update.branch !== undefined) { sets.push(`branch = $${i++}`); params.push(update.branch); }
+    if (update.target !== undefined) { sets.push(`target = $${i++}`); params.push(JSON.stringify(update.target)); }
     if (update.config) {
       const config = { ...project.config, ...update.config };
       sets.push(`config = $${i++}`); params.push(JSON.stringify(config));
@@ -1602,7 +1603,7 @@ export class PostgresDatabase {
     return { id: r.id, name: r.name, runtime: r.runtime, entry: r.entry, projectId: r.project_id ?? null, updatedAt: r.updated_at, files: Array.isArray(r.files) ? r.files : [] };
   }
 
-  async createPad(userId: string, name: string, template: 'static' | 'node' | 'python'): Promise<CodePad> {
+  async createPad(userId: string, name: string, template: string): Promise<CodePad> {
     const runtime = template;
     const entry = runtime === 'static' ? 'index.html' : runtime === 'node' ? 'index.js' : 'main.py';
     const files = this.initialPadFiles(runtime, entry);

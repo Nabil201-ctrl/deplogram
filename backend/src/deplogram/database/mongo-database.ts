@@ -707,13 +707,13 @@ export class MongoDatabase implements Database {
   async currentWorkspace(userId: string): Promise<Workspace> {
     const doc = await this.collection('workspaces').findOne({ ownerId: userId });
     if (!doc) throw new Error('Workspace not found');
-    return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any };
+    return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any, ownerId: doc.ownerId };
   }
 
   async getWorkspace(id: string): Promise<Workspace | undefined> {
     const doc = await this.collection('workspaces').findOne({ id });
     if (!doc) return undefined;
-    return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any };
+    return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any, ownerId: doc.ownerId };
   }
 
   private async ensurePersonalWorkspace(userId: string, ownerId: string, now: string): Promise<void> {
@@ -846,6 +846,7 @@ export class MongoDatabase implements Database {
     update: {
       name?: string;
       branch?: string;
+      target?: { provider: 'nairacloud'; resourceId: string; label: string; tier?: 'free' | 'paid' } | null;
       config?: {
         installCommand?: string | null;
         buildCommand?: string | null;
@@ -861,6 +862,7 @@ export class MongoDatabase implements Database {
     const set: Record<string, unknown> = { updatedAt: isoNow() };
     if (update.name !== undefined) set.name = update.name;
     if (update.branch !== undefined) set.branch = update.branch;
+    if (update.target !== undefined) set.target = update.target;
     if (update.config) {
       if (update.config.installCommand !== undefined) set['config.installCommand'] = update.config.installCommand;
       if (update.config.buildCommand !== undefined) set['config.buildCommand'] = update.config.buildCommand;
@@ -1100,6 +1102,18 @@ export class MongoDatabase implements Database {
     deploymentId: string,
     entries: [RuntimeLogLevel, RuntimeLogSource, string][],
   ): Promise<void> {
+    const existing = await this.collection('runtimeLogs').findOne({ deploymentId });
+    const lines: RuntimeLogLine[] = existing ? existing.lines : [];
+    let n = lines.length;
+    for (const [level, source, text] of entries) {
+      lines.push({ n: ++n, at: isoNow(), level, source, text });
+    }
+    if (lines.length > 1000) lines.splice(0, lines.length - 1000);
+    if (existing) {
+      await this.collection('runtimeLogs').updateOne({ deploymentId }, { $set: { lines } });
+    } else {
+      await this.collection('runtimeLogs').insertOne({ _id: newId('runtimeLog'), deploymentId, lines });
+    }
     return;
   }
 
@@ -1116,7 +1130,9 @@ export class MongoDatabase implements Database {
     deploymentId: string,
     after: number,
   ): Promise<{ lines: RuntimeLogLine[]; end: number }> {
-    return { lines: [], end: 0 };
+    const doc = await this.collection('runtimeLogs').findOne({ deploymentId });
+    const lines = doc ? doc.lines.filter((l: RuntimeLogLine) => l.n > after) : [];
+    return { lines, end: doc ? doc.lines.length : 0 };
   }
 
   // ── activity ─────────────────────────────────────────────────────────────────
@@ -1946,7 +1962,7 @@ export class MongoDatabase implements Database {
     return { id: doc.id, name: doc.name, runtime: doc.runtime, entry: doc.entry, projectId: doc.projectId, updatedAt: doc.updatedAt, files: doc.files };
   }
 
-  async createPad(userId: string, name: string, template: 'static' | 'node' | 'python'): Promise<CodePad> {
+  async createPad(userId: string, name: string, template: string): Promise<CodePad> {
     const id = newId('pad');
     const now = isoNow();
     const pad: PadDoc = {
@@ -2023,10 +2039,67 @@ export class MongoDatabase implements Database {
     const padDoc = await this.collection('pads').findOne({ id });
     if (!padDoc) return undefined;
 
+    // A pad's template runtime can disagree with the files it actually holds
+    // (for example a "node" pad whose only file is index.html). Deploy what is
+    // actually there so an HTML pad becomes a static site instead of trying to
+    // run `node index.html`.
+    const padFiles: { path: string }[] = Array.isArray(padDoc.files) ? padDoc.files : [];
+    const hasServerEntry = padFiles.some((file) => {
+      const path = String(file.path);
+      return /\.(?:m?[jt]s|py|go|php)$/i.test(path) && !/\.d\.ts$/i.test(path);
+    });
+    const firstHtml = padFiles.find((file) => /\.html?$/i.test(String(file.path)))?.path;
+    const runtime: 'static' | 'node' | 'python' =
+      padDoc.runtime !== 'static' && padFiles.length > 0 && !hasServerEntry
+        ? 'static'
+        : (padDoc.runtime as 'static' | 'node' | 'python');
+    const entry = runtime === 'static'
+      ? String(firstHtml ?? padDoc.entry ?? 'index.html')
+      : String(padDoc.entry);
+    const config = runtime === 'static'
+      ? {
+          installCommand: null,
+          buildCommand: null,
+          // CodePad archives put their files at the archive root.
+          outputDirectory: '.',
+          startCommand: null,
+          port: null,
+          rootDirectory: null,
+        }
+      : {
+          installCommand: runtime === 'node' ? 'npm install' : null,
+          buildCommand: null,
+          outputDirectory: null,
+          startCommand: runtime === 'node' ? `node ${entry}` : `python ${entry}`,
+          port: runtime === 'node' ? 3000 : 8000,
+          rootDirectory: null,
+        };
+
     // Pad already deployed to a project — create a new deployment for it.
     if (padDoc.projectId) {
-      const project = await this.getProject(padDoc.projectId);
+      let project = await this.getProject(padDoc.projectId);
       if (!project) return undefined;
+      // Reconcile an older project that was created from the pad's template
+      // runtime before the actual files were understood (e.g. node + .html).
+      if (project.runtime !== runtime) {
+        await this.collection('projects').updateOne(
+          { id: project.id },
+          {
+            $set: {
+              runtime,
+              'config.installCommand': config.installCommand,
+              'config.buildCommand': config.buildCommand,
+              'config.outputDirectory': config.outputDirectory,
+              'config.startCommand': config.startCommand,
+              'config.port': config.port,
+              'config.rootDirectory': config.rootDirectory,
+              updatedAt: isoNow(),
+            },
+          },
+        );
+        project = (await this.getProject(project.id)) ?? project;
+      }
+      await this.collection('pads').updateOne({ id }, { $set: { runtime, entry } });
       const latest = await this.latestDeployment(padDoc.projectId);
       if (!latest) return undefined;
       const deployment = await this.createDeployment(padDoc.projectId, {
@@ -2056,21 +2129,13 @@ export class MongoDatabase implements Database {
       }},
       { upsert: true }
     );
-    const config = {
-      installCommand: null,
-      buildCommand: null,
-      outputDirectory: null,
-      startCommand: padDoc.runtime === 'static' ? null : padDoc.runtime === 'node' ? `node ${padDoc.entry}` : `python ${padDoc.entry}`,
-      port: padDoc.runtime === 'static' ? null : padDoc.runtime === 'node' ? 3000 : 8000,
-      rootDirectory: null,
-    };
     const project = await this.createProject(
       padDoc.userId,
       {
         name: padDoc.name,
         repositoryId: repoId,
         branch: 'codepad',
-        runtime: padDoc.runtime,
+        runtime,
         config,
         env: [],
       },
@@ -2082,7 +2147,7 @@ export class MongoDatabase implements Database {
       commitMessage: 'Deployed from CodePad',
       author: { name: 'You', avatarUrl: null },
     });
-    await this.collection('pads').updateOne({ id }, { $set: { projectId: project.id } });
+    await this.collection('pads').updateOne({ id }, { $set: { projectId: project.id, runtime, entry } });
     return {
       project: this.summarizePadProject(project, deployment),
       deployment,

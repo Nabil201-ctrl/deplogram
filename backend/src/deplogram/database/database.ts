@@ -312,6 +312,7 @@ export abstract class Database {
     update: {
       name?: string;
       branch?: string;
+      target?: { provider: 'nairacloud'; resourceId: string; label: string; tier?: 'free' | 'paid' } | null;
       config?: {
         installCommand?: string | null;
         buildCommand?: string | null;
@@ -319,6 +320,8 @@ export abstract class Database {
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
+        healthPath?: string | null;
+        customDomains?: string[] | null;
       };
     },
   ): Promise<Project | undefined>;
@@ -432,7 +435,7 @@ export abstract class Database {
   abstract createPad(
     userId: string,
     name: string,
-    template: 'static' | 'node' | 'python',
+    template: string,
   ): Promise<CodePad>;
   abstract updatePad(id: string, name: string): Promise<CodePad | undefined>;
   abstract deletePad(id: string): Promise<boolean>;

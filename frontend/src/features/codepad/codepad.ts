@@ -26,8 +26,13 @@ import { projectKeys } from "@/features/projects/projects"
 
 export const padTemplates = [
   { id: "static", runtime: "static", label: "Static site", description: "HTML, CSS and JavaScript, with a live preview." },
-  { id: "node", runtime: "node", label: "Node.js", description: "A small HTTP server on Node 22." },
+  { id: "node", runtime: "node", label: "Node.js", description: "A small HTTP server on Node 22. Uses package.json." },
   { id: "python", runtime: "python", label: "Python", description: "A Python 3.12 script." },
+  { id: "java", runtime: "java", label: "Java", description: "A Java program (Main.java)." },
+  { id: "go", runtime: "go", label: "Go", description: "A Go program (main.go)." },
+  { id: "php", runtime: "php", label: "PHP", description: "A PHP page (index.php)." },
+  { id: "ruby", runtime: "ruby", label: "Ruby", description: "A Ruby script (main.rb)." },
+  { id: "rust", runtime: "rust", label: "Rust", description: "A Rust program (main.rs)." },
 ] as const
 export type PadTemplate = (typeof padTemplates)[number]["id"]
 
@@ -213,3 +218,52 @@ export function useRunLogs(runId: string | null) {
 
 /** Monaco language id for a file path (moved to lib/languages). */
 export { languageOf } from "@/lib/languages"
+
+// ── Terminal ──────────────────────────────────────────────────────────────
+
+export const terminalOutputLineSchema = z.object({
+  n: z.number(),
+  at: z.string(),
+  text: z.string(),
+  stream: z.enum(["stdout", "stderr"]),
+})
+export type TerminalOutputLine = z.infer<typeof terminalOutputLineSchema>
+
+export const terminalOutputSchema = z.object({
+  lines: z.array(terminalOutputLineSchema),
+  active: z.boolean(),
+})
+export type TerminalOutput = z.infer<typeof terminalOutputSchema>
+
+/** Send a shell command to run in the pad's working directory. */
+export function useTerminalCommand(padId: string) {
+  return useMutation({
+    mutationFn: (command: string) =>
+      apiFetch(`/v1/pads/${padId}/terminal`, {
+        method: "POST",
+        json: { command },
+        schema: z.object({ id: z.string() }),
+      }),
+  })
+}
+
+/** Poll a terminal session's output lines after a cursor. */
+export function useTerminalOutput(padId: string, termId: string | null) {
+  const queryClient = useQueryClient()
+  const queryKey = [...padKeys.all, "terminal", padId, termId ?? "none"] as const
+  return useQuery({
+    queryKey,
+    enabled: termId != null,
+    queryFn: async (): Promise<TerminalOutput> => {
+      const previous = queryClient.getQueryData<TerminalOutput>(queryKey)
+      const after = previous?.lines.at(-1)?.n ?? 0
+      const next = await apiFetch(
+        `/v1/pads/${padId}/terminal/${termId}/output?after=${after}`,
+        { schema: terminalOutputSchema },
+      )
+      return { ...next, lines: after ? [...previous!.lines, ...next.lines] : next.lines }
+    },
+    refetchInterval: (query) => (query.state.data?.active ? 600 : false),
+    staleTime: 0,
+  })
+}

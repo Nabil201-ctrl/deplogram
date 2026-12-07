@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, IsBoolean } from 'class-validator';
 
 export class PadFileDto {
   @ApiProperty({ example: 'index.html' })
@@ -85,15 +85,36 @@ export class RunLogsDto {
   exitCode: number | null;
 }
 
+export type PadRuntime =
+  | 'static'
+  | 'node'
+  | 'python'
+  | 'java'
+  | 'go'
+  | 'php'
+  | 'ruby'
+  | 'rust';
+
+export const PAD_RUNTIMES: PadRuntime[] = [
+  'static',
+  'node',
+  'python',
+  'java',
+  'go',
+  'php',
+  'ruby',
+  'rust',
+];
+
 export class CreatePadDto {
   @ApiProperty({ example: 'my-pad' })
   @IsString()
   @IsNotEmpty()
   name: string;
 
-  @ApiProperty({ example: 'node', enum: ['static', 'node', 'python'] })
-  @IsEnum(['static', 'node', 'python'])
-  template: 'static' | 'node' | 'python';
+  @ApiProperty({ example: 'node', enum: PAD_RUNTIMES })
+  @IsEnum(PAD_RUNTIMES)
+  template: PadRuntime;
 }
 
 export class UpdatePadDto {
@@ -127,4 +148,42 @@ export class StartRunDto {
   @ApiProperty({ example: 'run_abc' })
   @IsString()
   id: string;
+}
+
+export class TerminalCommandDto {
+  @ApiProperty({ example: 'npm install' })
+  @IsString()
+  @IsNotEmpty()
+  command: string;
+}
+
+export class TerminalOutputLineDto {
+  @ApiProperty({ example: 1 })
+  @IsNumber()
+  n: number;
+
+  @ApiProperty({ example: '2026-12-07T12:00:00.000Z' })
+  @IsString()
+  at: string;
+
+  @ApiProperty({ example: 'added 1 package' })
+  @IsString()
+  text: string;
+
+  @ApiProperty({ example: 'stdout', enum: ['stdout', 'stderr'] })
+  @IsString()
+  stream: 'stdout' | 'stderr';
+}
+
+export class TerminalSessionDto {
+  @ApiProperty({ example: 'term_abc' })
+  @IsString()
+  id: string;
+
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  active: boolean;
+
+  @ApiProperty({ type: [TerminalOutputLineDto] })
+  lines: TerminalOutputLineDto[];
 }
