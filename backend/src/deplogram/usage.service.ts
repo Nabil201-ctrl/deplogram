@@ -126,8 +126,8 @@ export class UsageService {
         { id: 'active_deployments', label: 'Active deployments', limit: 1 },
         { id: 'build_minutes', label: 'Build minutes', limit: 120 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 },
-        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
-        { id: 'object_storage', label: 'Object storage', limit: 1 * 1024 * 1024 * 1024 },
+        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 2 * 1024 * 1024 * 1024 },
+        { id: 'object_storage', label: 'Object storage', limit: 3 * 1024 * 1024 * 1024 },
       ],
       starter: [
         { id: 'active_deployments', label: 'Active deployments', limit: 5 },

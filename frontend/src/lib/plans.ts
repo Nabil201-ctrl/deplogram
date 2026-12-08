@@ -30,9 +30,9 @@ const nairaCloudPrice = (slug: string): number => {
 
 /** Only paid plans carry the setup uplift; Free stays free. */
 export const PLAN_CATALOG = {
-  free: { name: "FREE", priceNgn: 0, cpu: 0.5, ramMb: 512, buildArtifactStorageGb: 1, objectStorageGb: 1, bandwidthGb: 0.5 },
-  starter: { name: "STARTER", priceNgn: nairaCloudPrice("starter") + SETUP_UPLIFT_NGN, cpu: 1, ramMb: 1_024, buildArtifactStorageGb: 3, objectStorageGb: 5, bandwidthGb: 5 },
-  basic: { name: "BASIC", priceNgn: nairaCloudPrice("basic") + SETUP_UPLIFT_NGN, cpu: 2, ramMb: 2_048, buildArtifactStorageGb: 5, objectStorageGb: 10, bandwidthGb: 50 },
+  free: { name: "FREE", priceNgn: 0, cpu: 0.5, ramMb: 512, buildArtifactStorageGb: 2, objectStorageGb: 3, remainingStorageGb: 5, bandwidthGb: 0.5 },
+  starter: { name: "STARTER", priceNgn: nairaCloudPrice("starter") + SETUP_UPLIFT_NGN, cpu: 1, ramMb: 1_024, buildArtifactStorageGb: 3, objectStorageGb: 5, remainingStorageGb: 10, bandwidthGb: 5 },
+  basic: { name: "BASIC", priceNgn: nairaCloudPrice("basic") + SETUP_UPLIFT_NGN, cpu: 2, ramMb: 2_048, buildArtifactStorageGb: 5, objectStorageGb: 10, remainingStorageGb: 20, bandwidthGb: 50 },
 } as const;
 
 export type PlanKey = keyof typeof PLAN_CATALOG;
@@ -48,6 +48,10 @@ export interface Plan {
   buildArtifactStorageGb: number;
   /** Object storage in GB (user uploads, storage page files) */
   objectStorageGb: number;
+  /** Remaining shared storage in GB (can be used for either build artifact or object storage) */
+  remainingStorageGb: number;
+  /** Total storage in GB (build artifact + object storage + remaining) */
+  totalStorageGb: number;
   /** Bandwidth in GB */
   bandwidthGb: number;
   priceNgn: number;
@@ -66,6 +70,8 @@ const planSchema = z.object({
   ramMb: z.number(),
   buildArtifactStorageGb: z.number(),
   objectStorageGb: z.number(),
+  remainingStorageGb: z.number(),
+  totalStorageGb: z.number(),
   bandwidthGb: z.number(),
   priceNgn: z.number(),
 });
@@ -82,10 +88,10 @@ export async function getPlans(): Promise<Plan[] | null> {
   }
 }
 
-export function planSpecLine(plan: Pick<Plan, "cpu" | "ramMb" | "buildArtifactStorageGb" | "objectStorageGb" | "bandwidthGb">): string {
+export function planSpecLine(plan: Pick<Plan, "cpu" | "ramMb" | "buildArtifactStorageGb" | "objectStorageGb" | "remainingStorageGb" | "bandwidthGb">): string {
   const ram = plan.ramMb >= 1_024 ? `${plan.ramMb / 1_024} GB` : `${plan.ramMb} MB`;
   const bw = plan.bandwidthGb >= 1_024 ? `${plan.bandwidthGb / 1_024} TB` : `${plan.bandwidthGb} GB`;
-  return `${plan.cpu} vCPU · ${ram} RAM · ${plan.buildArtifactStorageGb} GB build · ${plan.objectStorageGb} GB object · ${bw} bandwidth`;
+  return `${plan.cpu} vCPU · ${ram} RAM · ${plan.buildArtifactStorageGb} GB build · ${plan.objectStorageGb} GB object · ${plan.remainingStorageGb} GB remaining · ${bw} bandwidth`;
 }
 
 /** `₦3,500.00` — naira formatting for plan cards. */

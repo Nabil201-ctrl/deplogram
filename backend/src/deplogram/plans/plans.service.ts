@@ -41,6 +41,10 @@ export interface PublicPlan {
   buildArtifactStorageGb: number;
   /** Object storage in GB (user uploads, storage page files) */
   objectStorageGb: number;
+  /** Remaining shared storage in GB (can be used for either build artifact or object storage) */
+  remainingStorageGb: number;
+  /** Total storage in GB (build artifact + object storage + remaining) */
+  totalStorageGb: number;
   /** Bandwidth in GB */
   bandwidthGb: number;
   priceNgn: number;
@@ -51,11 +55,12 @@ const PLANS: PublicPlan[] = [
     id: 'plan-free',
     name: 'Free',
     slug: 'free',
-    description: 'All your services on one shared cluster, capped at 0.5 vCPU · 512 MB RAM · 1 GB build artifact storage · 1 GB object storage · 500 MB bandwidth.',
+    description: 'All your services on one shared cluster, capped at 0.5 vCPU · 512 MB RAM · 2 GB build artifact storage · 3 GB object storage · 5 GB remaining storage · 500 MB bandwidth.',
     cpu: 0.5,
     ramMb: 512,
-    buildArtifactStorageGb: 1,
-    objectStorageGb: 1,
+    buildArtifactStorageGb: 2,
+    objectStorageGb: 3,
+    remainingStorageGb: 5,
     bandwidthGb: 0.5,
     priceNgn: planPrice('free'),
   },
@@ -63,11 +68,12 @@ const PLANS: PublicPlan[] = [
     id: 'plan-starter',
     name: 'Starter',
     slug: 'starter',
-    description: 'One shared cluster for all your services, with 1 vCPU · 1 GB RAM · 3 GB build artifact storage · 5 GB object storage · 5 GB bandwidth.',
+    description: 'One shared cluster for all your services, with 1 vCPU · 1 GB RAM · 5 GB build artifact storage · 7 GB object storage · 10 GB remaining storage.',
     cpu: 1,
     ramMb: 1_024,
     buildArtifactStorageGb: 3,
     objectStorageGb: 5,
+    remainingStorageGb: 10,
     bandwidthGb: 5,
     priceNgn: planPrice('starter'),
   },
@@ -75,11 +81,12 @@ const PLANS: PublicPlan[] = [
     id: 'plan-basic',
     name: 'Basic',
     slug: 'basic',
-    description: 'One shared cluster for all your services, with 2 vCPU · 2 GB RAM · 5 GB build artifact storage · 10 GB object storage · 50 GB bandwidth.',
+    description: 'One shared cluster for all your services, with 2 vCPU · 2 GB RAM · 5 GB build artifact storage · 15 GB object storage · 20 GB remaining storage.',
     cpu: 2,
     ramMb: 2_048,
     buildArtifactStorageGb: 5,
     objectStorageGb: 10,
+    remainingStorageGb: 20,
     bandwidthGb: 50,
     priceNgn: planPrice('basic'),
   },
