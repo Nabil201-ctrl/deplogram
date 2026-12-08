@@ -2,7 +2,7 @@ import { apiFetch } from "@/lib/api-client"
 import { z } from "zod"
 
 /**
- * Deplogram plan catalog, priced in naira per month.
+ * Deplogram plan catalog.
  *
  * Prices are anchored to NairaCloud's published monthly naira prices plus a
  * one-time setup uplift of NGN 1,000 on every plan while Deplogram is being
@@ -23,10 +23,6 @@ const nairaCloudPrice = (slug: string): number => {
       return 4_000;
     case "basic":
       return 6_000;
-    case "standard":
-      return 13_000;
-    case "pro":
-      return 19_000;
     default:
       return 0;
   }
@@ -34,11 +30,9 @@ const nairaCloudPrice = (slug: string): number => {
 
 /** Only paid plans carry the setup uplift; Free stays free. */
 export const PLAN_CATALOG = {
-  free: { name: "FREE", priceNgn: 0, cpu: 0.5, ramMb: 512, buildArtifactStorageGb: 1, objectStorageGb: 1 },
-  starter: { name: "STARTER", priceNgn: nairaCloudPrice("starter") + SETUP_UPLIFT_NGN, cpu: 1, ramMb: 1_024, buildArtifactStorageGb: 3, objectStorageGb: 5 },
-  basic: { name: "BASIC", priceNgn: nairaCloudPrice("basic") + SETUP_UPLIFT_NGN, cpu: 2, ramMb: 2_048, buildArtifactStorageGb: 5, objectStorageGb: 10 },
-  standard: { name: "STANDARD", priceNgn: nairaCloudPrice("standard") + SETUP_UPLIFT_NGN, cpu: 4, ramMb: 4_096, buildArtifactStorageGb: 8, objectStorageGb: 20 },
-  pro: { name: "PRO", priceNgn: nairaCloudPrice("pro") + SETUP_UPLIFT_NGN, cpu: 4, ramMb: 8_192, buildArtifactStorageGb: 10, objectStorageGb: 30 },
+  free: { name: "FREE", priceNgn: 0, cpu: 0.5, ramMb: 512, buildArtifactStorageGb: 1, objectStorageGb: 1, bandwidthGb: 0.5 },
+  starter: { name: "STARTER", priceNgn: nairaCloudPrice("starter") + SETUP_UPLIFT_NGN, cpu: 1, ramMb: 1_024, buildArtifactStorageGb: 3, objectStorageGb: 5, bandwidthGb: 5 },
+  basic: { name: "BASIC", priceNgn: nairaCloudPrice("basic") + SETUP_UPLIFT_NGN, cpu: 2, ramMb: 2_048, buildArtifactStorageGb: 5, objectStorageGb: 10, bandwidthGb: 50 },
 } as const;
 
 export type PlanKey = keyof typeof PLAN_CATALOG;
@@ -54,6 +48,8 @@ export interface Plan {
   buildArtifactStorageGb: number;
   /** Object storage in GB (user uploads, storage page files) */
   objectStorageGb: number;
+  /** Bandwidth in GB */
+  bandwidthGb: number;
   priceNgn: number;
 }
 
@@ -70,6 +66,7 @@ const planSchema = z.object({
   ramMb: z.number(),
   buildArtifactStorageGb: z.number(),
   objectStorageGb: z.number(),
+  bandwidthGb: z.number(),
   priceNgn: z.number(),
 });
 
@@ -85,9 +82,10 @@ export async function getPlans(): Promise<Plan[] | null> {
   }
 }
 
-export function planSpecLine(plan: Pick<Plan, "cpu" | "ramMb" | "buildArtifactStorageGb" | "objectStorageGb">): string {
+export function planSpecLine(plan: Pick<Plan, "cpu" | "ramMb" | "buildArtifactStorageGb" | "objectStorageGb" | "bandwidthGb">): string {
   const ram = plan.ramMb >= 1_024 ? `${plan.ramMb / 1_024} GB` : `${plan.ramMb} MB`;
-  return `${plan.cpu} vCPU · ${ram} RAM · ${plan.buildArtifactStorageGb} GB build · ${plan.objectStorageGb} GB object storage`;
+  const bw = plan.bandwidthGb >= 1_024 ? `${plan.bandwidthGb / 1_024} TB` : `${plan.bandwidthGb} GB`;
+  return `${plan.cpu} vCPU · ${ram} RAM · ${plan.buildArtifactStorageGb} GB build · ${plan.objectStorageGb} GB object · ${bw} bandwidth`;
 }
 
 /** `₦3,500.00` — naira formatting for plan cards. */

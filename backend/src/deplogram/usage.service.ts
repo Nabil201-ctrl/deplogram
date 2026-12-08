@@ -143,20 +143,6 @@ export class UsageService {
         { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 5 * 1024 * 1024 * 1024 },
         { id: 'object_storage', label: 'Object storage', limit: 10 * 1024 * 1024 * 1024 },
       ],
-      standard: [
-        { id: 'active_deployments', label: 'Active deployments', limit: 50 },
-        { id: 'build_minutes', label: 'Build minutes', limit: 10000 },
-        { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 * 1024 },
-        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 8 * 1024 * 1024 * 1024 },
-        { id: 'object_storage', label: 'Object storage', limit: 20 * 1024 * 1024 * 1024 },
-      ],
-      pro: [
-        { id: 'active_deployments', label: 'Active deployments', limit: 100 },
-        { id: 'build_minutes', label: 'Build minutes', limit: 20000 },
-        { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 * 1024 },
-        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 10 * 1024 * 1024 * 1024 },
-        { id: 'object_storage', label: 'Object storage', limit: 30 * 1024 * 1024 * 1024 },
-      ],
     };
     return planLimits[plan];
   }

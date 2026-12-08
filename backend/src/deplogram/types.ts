@@ -64,7 +64,7 @@ export const DEPLOYMENT_IN_PROGRESS: readonly DeploymentState[] = [
 
 // ── Accounts, workspace and plans ──────────────────────────────────────────────
 
-export type Plan = 'free' | 'starter' | 'basic' | 'standard' | 'pro';
+export type Plan = 'free' | 'starter' | 'basic';
 
 export type UsageLimitId =
   'active_deployments' | 'build_minutes' | 'bandwidth' | 'build_artifact_storage' | 'object_storage';
