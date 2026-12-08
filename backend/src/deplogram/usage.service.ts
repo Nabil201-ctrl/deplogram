@@ -38,14 +38,16 @@ export class UsageService {
         .filter((d) => d.durationSeconds)
         .reduce((sum, d) => sum + (d.durationSeconds ?? 0), 0) / 60,
     );
-    // Storage usage comes from actual build artifact files in the workspace drive.
-    const storageBytes = await this.db.getStorageUsage(workspace.id);
+    // Storage usage comes from actual files in the workspace drive.
+    const buildArtifactStorageBytes = await this.db.getBuildArtifactStorageUsage(workspace.id);
+    const objectStorageBytes = await this.db.getObjectStorageUsage(workspace.id);
 
     const limits = this.getLimits(plan).map((limit) => {
       const used = this.usedStatic(
         limit.id,
         buildMinutes,
-        storageBytes,
+        buildArtifactStorageBytes,
+        objectStorageBytes,
         projectIds,
         deployments,
       );
@@ -124,31 +126,36 @@ export class UsageService {
         { id: 'active_deployments', label: 'Active deployments', limit: 1 },
         { id: 'build_minutes', label: 'Build minutes', limit: 120 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 },
-        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
+        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
+        { id: 'object_storage', label: 'Object storage', limit: 1 * 1024 * 1024 * 1024 },
       ],
       starter: [
         { id: 'active_deployments', label: 'Active deployments', limit: 5 },
         { id: 'build_minutes', label: 'Build minutes', limit: 1000 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 5 * 1024 * 1024 * 1024 },
-        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
+        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 3 * 1024 * 1024 * 1024 },
+        { id: 'object_storage', label: 'Object storage', limit: 5 * 1024 * 1024 * 1024 },
       ],
       basic: [
         { id: 'active_deployments', label: 'Active deployments', limit: 20 },
         { id: 'build_minutes', label: 'Build minutes', limit: 5000 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 50 * 1024 * 1024 * 1024 },
-        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
+        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 5 * 1024 * 1024 * 1024 },
+        { id: 'object_storage', label: 'Object storage', limit: 10 * 1024 * 1024 * 1024 },
       ],
       standard: [
         { id: 'active_deployments', label: 'Active deployments', limit: 50 },
         { id: 'build_minutes', label: 'Build minutes', limit: 10000 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 * 1024 },
-        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
+        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 8 * 1024 * 1024 * 1024 },
+        { id: 'object_storage', label: 'Object storage', limit: 20 * 1024 * 1024 * 1024 },
       ],
       pro: [
         { id: 'active_deployments', label: 'Active deployments', limit: 100 },
         { id: 'build_minutes', label: 'Build minutes', limit: 20000 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 * 1024 },
-        { id: 'storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
+        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 10 * 1024 * 1024 * 1024 },
+        { id: 'object_storage', label: 'Object storage', limit: 30 * 1024 * 1024 * 1024 },
       ],
     };
     return planLimits[plan];
@@ -157,7 +164,8 @@ export class UsageService {
   private usedStatic(
     limitId: UsageLimitId,
     buildMinutes: number,
-    storageBytes: number,
+    buildArtifactStorageBytes: number,
+    objectStorageBytes: number,
     _projectIds: Set<string>,
     deployments: import('../types.js').Deployment[],
   ): number {
@@ -168,8 +176,10 @@ export class UsageService {
         return buildMinutes;
       case 'bandwidth':
         return 0;
-      case 'storage':
-        return storageBytes;
+      case 'build_artifact_storage':
+        return buildArtifactStorageBytes;
+      case 'object_storage':
+        return objectStorageBytes;
     }
   }
 
@@ -218,7 +228,7 @@ function periodEnd(): number {
 
 function unitFor(limitId: UsageLimitId): UsageLimit['unit'] {
   if (limitId === 'build_minutes') return 'minutes';
-  if (limitId === 'bandwidth' || limitId === 'storage') return 'bytes';
+  if (limitId === 'bandwidth' || limitId === 'build_artifact_storage' || limitId === 'object_storage') return 'bytes';
   return 'count';
 }
 

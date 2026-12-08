@@ -41,7 +41,10 @@ export interface PublicPlan {
   description: string | null;
   cpu: number;
   ramMb: number;
-  storageGb: number;
+  /** Build artifact storage in GB (compiled deploy output) */
+  buildArtifactStorageGb: number;
+  /** Object storage in GB (user uploads, storage page files) */
+  objectStorageGb: number;
   priceNgn: number;
 }
 
@@ -50,50 +53,55 @@ const PLANS: PublicPlan[] = [
     id: 'plan-free',
     name: 'Free',
     slug: 'free',
-    description: 'All your services on one shared cluster, capped at 0.5 vCPU · 512 MB RAM · 1 GB storage.',
+    description: 'All your services on one shared cluster, capped at 0.5 vCPU · 512 MB RAM · 1 GB build artifact storage · 1 GB object storage.',
     cpu: 0.5,
     ramMb: 512,
-    storageGb: 1,
+    buildArtifactStorageGb: 1,
+    objectStorageGb: 1,
     priceNgn: planPrice('free'),
   },
   {
     id: 'plan-starter',
     name: 'Starter',
     slug: 'starter',
-    description: 'One shared cluster for all your services, with 1 vCPU · 1 GB RAM · 1 GB storage.',
+    description: 'One shared cluster for all your services, with 1 vCPU · 1 GB RAM · 3 GB build artifact storage · 5 GB object storage.',
     cpu: 1,
     ramMb: 1_024,
-    storageGb: 1,
+    buildArtifactStorageGb: 3,
+    objectStorageGb: 5,
     priceNgn: planPrice('starter'),
   },
   {
     id: 'plan-basic',
     name: 'Basic',
     slug: 'basic',
-    description: 'One shared cluster for all your services, with 2 vCPU · 2 GB RAM · 1 GB storage.',
+    description: 'One shared cluster for all your services, with 2 vCPU · 2 GB RAM · 5 GB build artifact storage · 10 GB object storage.',
     cpu: 2,
     ramMb: 2_048,
-    storageGb: 1,
+    buildArtifactStorageGb: 5,
+    objectStorageGb: 10,
     priceNgn: planPrice('basic'),
   },
   {
     id: 'plan-standard',
     name: 'Standard',
     slug: 'standard',
-    description: 'One shared cluster for all your services, with 4 vCPU · 4 GB RAM · 1 GB storage.',
+    description: 'One shared cluster for all your services, with 4 vCPU · 4 GB RAM · 8 GB build artifact storage · 20 GB object storage.',
     cpu: 4,
     ramMb: 4_096,
-    storageGb: 1,
+    buildArtifactStorageGb: 8,
+    objectStorageGb: 20,
     priceNgn: planPrice('standard'),
   },
   {
     id: 'plan-pro',
     name: 'Pro',
     slug: 'pro',
-    description: 'One shared cluster for all your services, with 4 vCPU · 8 GB RAM · 1 GB storage.',
+    description: 'One shared cluster for all your services, with 4 vCPU · 8 GB RAM · 10 GB build artifact storage · 30 GB object storage.',
     cpu: 4,
     ramMb: 8_192,
-    storageGb: 1,
+    buildArtifactStorageGb: 10,
+    objectStorageGb: 30,
     priceNgn: planPrice('pro'),
   },
 ];

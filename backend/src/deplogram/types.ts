@@ -67,7 +67,7 @@ export const DEPLOYMENT_IN_PROGRESS: readonly DeploymentState[] = [
 export type Plan = 'free' | 'starter' | 'basic' | 'standard' | 'pro';
 
 export type UsageLimitId =
-  'active_deployments' | 'build_minutes' | 'bandwidth' | 'storage';
+  'active_deployments' | 'build_minutes' | 'bandwidth' | 'build_artifact_storage' | 'object_storage';
 
 export const PLANS: readonly Plan[] = ['free', 'starter', 'basic', 'standard', 'pro'];
 

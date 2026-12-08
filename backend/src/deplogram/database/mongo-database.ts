@@ -1699,6 +1699,26 @@ export class MongoDatabase implements Database {
     return result.length > 0 ? result[0].total : 0;
   }
 
+  async getBuildArtifactStorageUsage(workspaceId: string): Promise<number> {
+    const prefix = `${workspaceId}/`;
+    const result = await this.collection('storage').aggregate([
+      { $match: { path: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } } },
+      { $match: { path: /\/build\// } },
+      { $group: { _id: null, total: { $sum: '$size' } } },
+    ]).toArray();
+    return result.length > 0 ? result[0].total : 0;
+  }
+
+  async getObjectStorageUsage(workspaceId: string): Promise<number> {
+    const prefix = `${workspaceId}/`;
+    const result = await this.collection('storage').aggregate([
+      { $match: { path: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } } },
+      { $match: { path: { $not: /\/build\// } } },
+      { $group: { _id: null, total: { $sum: '$size' } } },
+    ]).toArray();
+    return result.length > 0 ? result[0].total : 0;
+  }
+
   async getWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint | null> {
     return null;
   }
