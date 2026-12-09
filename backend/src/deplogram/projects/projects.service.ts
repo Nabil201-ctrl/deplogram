@@ -1,11 +1,9 @@
 import { Inject, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
+import { FreeTierAllocationService } from '../infrastructure/free-tier-allocation.service.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
-  CustomDomain,
-  CustomDomainStatus,
-  CustomDomainSslStatus,
   Deployment,
   DeploymentState,
   EnvVarRecord,
@@ -32,6 +30,7 @@ export class ProjectsService {
   constructor(
     private readonly db: DatabaseService,
     private readonly nairacloudDeployments: NairaCloudDeploymentService,
+    private readonly freeTier: FreeTierAllocationService,
   ) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
@@ -88,25 +87,17 @@ export class ProjectsService {
       author: { name: '', avatarUrl: null },
     });
 
-    // If a NairaCloud target is specified, provision an instance on NairaCloud.
+    // If a NairaCloud target is specified, allocate a free-tier instance for it.
     if (input.target?.provider === 'nairacloud') {
       try {
-        const instance = await this.nairacloud.createInstance(userId, {
-          planId: 'starter',
-          image: 'ubuntu-24.04',
-          hostname: project.name,
-          env: Object.fromEntries(input.env.map((e) => [e.key, e.value ?? ''])),
+        const allocation = await this.freeTier.allocate(userId, project.name);
+        await this.db.updateProjectTarget(project.id, {
+          provider: 'nairacloud',
+          resourceId: allocation.resource.id,
+          label: allocation.resource.name,
         });
-        await this.nairacloud.recordInfrastructureResource(
-          userId,
-          'instance',
-          instance.id,
-          project.name,
-          null,
-        );
       } catch {
-        // NairaCloud provisioning is best-effort; the project still exists on Deplogram.
-        void this.db.getProject(project.id); // ensure project exists
+        // Free-tier provisioning is best-effort; the project still exists on Deplogram.
       }
     }
 
@@ -160,7 +151,19 @@ export class ProjectsService {
     if (!project) throw new Error('Unknown project');
     const deployment = await this.db.latestDeployment(projectId);
     if (!deployment) throw new Error('Unknown deployment');
-    const { lines } = await this.db.getRuntimeLog(deployment.id, after);
+    let { lines } = await this.db.getRuntimeLog(deployment.id, after);
+
+    // Seed a first line when a deployment has no runtime log yet, so the logs
+    // page has something to show. Only seed on the initial request (after=0)
+    // and only when no lines have ever been stored — otherwise polling would
+    // append a new line forever.
+    if (lines.length === 0 && after === 0) {
+      await this.db.appendRuntimeLog(deployment.id, [
+        ['info', 'app', `${project.name} deployed`],
+      ]);
+      lines = (await this.db.getRuntimeLog(deployment.id, after)).lines;
+    }
+
     return { lines, live: deployment.live };
   }
 

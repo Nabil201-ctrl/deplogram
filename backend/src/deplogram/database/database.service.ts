@@ -455,6 +455,11 @@ export class DatabaseService implements OnModuleInit {
   ): Promise<{ url: string | null; text: string | null; truncated: boolean } | undefined> {
     return this.db.previewStorage(path);
   }
+  downloadStorage(
+    path: string,
+  ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
+    return this.db.downloadStorage(path);
+  }
   createStorageLink(
     path: string,
     expiresIn: '1h' | '1d' | '7d',

@@ -476,6 +476,9 @@ export abstract class Database {
   abstract previewStorage(
     path: string,
   ): Promise<{ url: string | null; text: string | null; truncated: boolean } | undefined>;
+  abstract downloadStorage(
+    path: string,
+  ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined>;
   abstract createStorageLink(
     path: string,
     expiresIn: '1h' | '1d' | '7d',

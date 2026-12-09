@@ -1723,6 +1723,12 @@ export class MongoDatabase implements Database {
     return undefined;
   }
 
+  async downloadStorage(
+    path: string,
+  ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
+    return undefined;
+  }
+
   async createStorageLink(
     path: string,
     expiresIn: '1h' | '1d' | '7d',

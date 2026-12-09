@@ -69,7 +69,7 @@ export type Plan = 'free' | 'starter' | 'basic';
 export type UsageLimitId =
   'active_deployments' | 'build_minutes' | 'bandwidth' | 'build_artifact_storage' | 'object_storage';
 
-export const PLANS: readonly Plan[] = ['free', 'starter', 'basic', 'standard', 'pro'];
+export const PLANS: readonly Plan[] = ['free', 'starter', 'basic'];
 
 export interface User {
   id: string;
@@ -110,10 +110,13 @@ export interface AccountSettings {
 
 export interface ProjectConfig {
   runtimeVersion: string;
+  installCommand?: string | null;
   buildCommand: string | null;
+  outputDirectory?: string | null;
   startCommand: string | null;
   port: number | null;
   rootDirectory: string | null;
+  customDomains?: string[] | null;
 }
 
 export interface ProjectEnvVar {
@@ -199,10 +202,13 @@ export interface ProjectUpdate {
   name?: string;
   branch?: string;
   config?: {
+    installCommand?: string | null;
     buildCommand?: string | null;
+    outputDirectory?: string | null;
     startCommand?: string | null;
     port?: number | null;
     rootDirectory?: string | null;
+    customDomains?: string[] | null;
   };
 }
 
@@ -224,11 +230,14 @@ export interface DeploymentCommit {
 
 export interface DeploymentConfigSnapshot {
   runtimeVersion: string;
+  installCommand?: string | null;
   buildCommand: string | null;
+  outputDirectory?: string | null;
   startCommand: string | null;
   /** null for static sites (served from storage, no container). */
   port: number | null;
   rootDirectory: string | null;
+  customDomains?: string[] | null;
 }
 
 export interface Deployment {
@@ -246,6 +255,8 @@ export interface Deployment {
   durationSeconds: number | null;
   url: string | null;
   config: DeploymentConfigSnapshot;
+  /** The release id assigned by the infrastructure provider, when deployed. */
+  providerReleaseId?: string | null;
   /** The deployment that was live before this one — what a rollback rolls forward to. */
   previousLiveId: string | null;
 }
@@ -334,6 +345,9 @@ export interface GitConnection {
   provider: 'github';
   connected: boolean;
   account: string | null;
+  /** GitHub OAuth token. Only populated internally; never returned to the browser. */
+  accessToken?: string | null;
+  lastSyncedAt?: string | null;
 }
 
 export interface GitRepository {
@@ -345,6 +359,8 @@ export interface GitRepository {
   updatedAt: string;
   /** Already imported as a project — importing again creates a second project. */
   projectId: string | null;
+  /** Subdirectory the project builds from, when set. */
+  rootDirectory?: string | null;
 }
 
 export interface GitBranch {

@@ -41,10 +41,13 @@ async function request(
   return res.json();
 }
 
-@Injectable()
 export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort {
   private readonly logger = new Logger(NairaCloudControlPlaneClient.name);
   private auth: NairaCloudAuth | null = null;
+
+  constructor(auth?: NairaCloudAuth) {
+    if (auth) this.auth = auth;
+  }
 
   setAuth(auth: NairaCloudAuth): void {
     this.auth = auth;
