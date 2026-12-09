@@ -185,7 +185,7 @@ export class UsageService {
         { id: 'object_storage', label: 'Object storage', limit: 30 * 1024 * 1024 * 1024 },
       ],
     };
-    return planLimits[plan];
+    return planLimits[plan] ?? [];
   }
 
   private usedStatic(
