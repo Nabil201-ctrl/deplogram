@@ -1401,18 +1401,18 @@ export class MongoDatabase implements Database {
     const starterFiles: Record<typeof template, { entry: string; files: { path: string; content: string }[] }> = {
       static: {
         entry: 'index.html',
-        files: [{ path: 'index.html', content: '<!doctype html>\\n<html lang="en">\\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hello</title></head>\\n<body><h1>Hello from CodePad</h1></body>\\n</html>' }],
+        files: [{ path: 'index.html', content: '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hello</title></head>\n<body><h1>Hello from CodePad</h1></body>\n</html>' }],
       },
       node: {
         entry: 'index.js',
         files: [
           { path: 'package.json', content: JSON.stringify({ name: 'codepad-app', version: '1.0.0', private: true, type: 'module', scripts: { start: 'node index.js' }, dependencies: { express: '^4.21.2' } }, null, 2) },
-          { path: 'index.js', content: "import express from 'express';\\n\\nconst app = express();\\nconst port = Number(process.env.PORT) || 3000;\\n\\napp.get('/', (_req, res) => {\\n  res.send('Hello from CodePad!');\\n});\\n\\napp.listen(port, '0.0.0.0', () => {\\n  console.log(\x60Server running on port ${port}\x60);\\n});\\n" },
+          { path: 'index.js', content: "import express from 'express';\n\nconst app = express();\nconst port = Number(process.env.PORT) || 3000;\n\napp.get('/', (_req, res) => {\n  res.send('Hello from CodePad!');\n});\n\napp.listen(port, '0.0.0.0', () => {\n  console.log(\x60Server running on port ${port}\x60);\n});\n" },
         ],
       },
       python: {
         entry: 'main.py',
-        files: [{ path: 'main.py', content: "from http.server import BaseHTTPRequestHandler, HTTPServer\\nimport os\\n\\nclass Handler(BaseHTTPRequestHandler):\\n    def do_GET(self):\\n        self.send_response(200)\\n        self.send_header('Content-type', 'text/plain')\\n        self.end_headers()\\n        self.wfile.write(b'Hello from CodePad!')\\n\\nport = int(os.environ.get('PORT', '3000'))\\nHTTPServer(('0.0.0.0', port), Handler).serve_forever()\\n" }],
+        files: [{ path: 'main.py', content: "from http.server import BaseHTTPRequestHandler, HTTPServer\nimport os\n\nclass Handler(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200)\n        self.send_header('Content-type', 'text/plain')\n        self.end_headers()\n        self.wfile.write(b'Hello from CodePad!')\n\nport = int(os.environ.get('PORT', '3000'))\nHTTPServer(('0.0.0.0', port), Handler).serve_forever()\n" }],
       },
     };
     const starter = starterFiles[template];
@@ -1613,9 +1613,9 @@ export class MongoDatabase implements Database {
     const now = isoNow();
 
     const runtimeConfig = pad.runtime === 'node'
-      ? { buildCommand: null, startCommand: 'node index.js', port: 3000, rootDirectory: null }
+      ? { buildCommand: null, startCommand: `npm start --if-present || node ${pad.entry || 'index.js'}`, port: 3000, rootDirectory: null }
       : pad.runtime === 'python'
-        ? { buildCommand: null, startCommand: 'python index.py', port: 8000, rootDirectory: null }
+        ? { buildCommand: null, startCommand: `python ${pad.entry || 'main.py'}`, port: 3000, rootDirectory: null }
         : { buildCommand: null, startCommand: null, port: null, rootDirectory: null };
 
     const projectId = newId('project');
