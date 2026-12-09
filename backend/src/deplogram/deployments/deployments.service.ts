@@ -67,9 +67,15 @@ export class DeploymentService {
     const pageSize = Math.max(1, params.pageSize);
     const start = (page - 1) * pageSize;
     const items = filtered.slice(start, start + pageSize);
-    const reconciled = await Promise.all(items.map((deployment) => this.nairaCloudDeployments.sync(deployment, userId)));
+    const reconciled = await Promise.allSettled(items.map((deployment) => this.nairaCloudDeployments.sync(deployment, userId)));
+    items.forEach((deployment, i) => {
+      const result = reconciled[i];
+      if (result.status === 'rejected') {
+        this.logger.warn(`Deployment sync failed for ${deployment.id}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
+      }
+    });
     return {
-      items: reconciled,
+      items,
       total: filtered.length,
       page,
       pageSize,

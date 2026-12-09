@@ -117,7 +117,7 @@ function Workspace({ pad }: { pad: Pad }) {
   const logs = useRunLogs(runId)
   const [termId, setTermId] = React.useState<string | null>(null)
   const [termInput, setTermInput] = React.useState("")
-  const termCommand = useTerminalCommand(pad.id)
+  const termCommand = useTerminalCommand(pad.id, termId)
   const termOutput = useTerminalOutput(pad.id, termId)
 
   const terminalLines: TerminalOutputLine[] = React.useMemo(

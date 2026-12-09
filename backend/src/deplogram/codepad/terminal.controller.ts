@@ -66,6 +66,46 @@ export class TerminalController {
     await this.terminal.sendInput(sessionId, userId, body.input);
   }
 
+  @Post(':padId/terminal/:sessionId/input')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Send input to a terminal session' })
+  @ApiParam({ name: 'padId', type: String, example: 'pad_1' })
+  @ApiParam({ name: 'sessionId', type: String, example: 'term_abc123' })
+  @ApiBody({ type: SendInputDto })
+  @ApiResponse({ status: 204, description: 'Input sent' })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Terminal session not found or ended' })
+  async sendInputWithPad(
+    @Req() req: Request,
+    @Param('padId') padId: string,
+    @Param('sessionId') sessionId: string,
+    @Body() body: SendInputDto,
+  ): Promise<void> {
+    const userId = requireUser(req).id;
+    await this.terminal.sendInput(sessionId, userId, body.input);
+  }
+
+  @Get(':padId/terminal/:sessionId/output')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Get terminal output lines after the given cursor' })
+  @ApiParam({ name: 'padId', type: String, example: 'pad_1' })
+  @ApiParam({ name: 'sessionId', type: String, example: 'term_abc123' })
+  @ApiQuery({ name: 'after', type: Number, required: false, example: 0 })
+  @ApiResponse({ status: 200, description: 'Terminal log lines', type: TerminalLogsDto })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Terminal session not found' })
+  async getTerminalOutput(
+    @Req() req: Request,
+    @Param('padId') padId: string,
+    @Param('sessionId') sessionId: string,
+    @Query('after') after?: string,
+  ): Promise<TerminalLogsDto> {
+    const userId = requireUser(req).id;
+    const result = this.terminal.getTerminalLogs(sessionId, userId, Number(after ?? 0));
+    if (!result) throw new NotFoundException('That terminal session does not exist.');
+    return result;
+  }
+
   @Get('terminal/:sessionId/logs')
   @HttpCode(200)
   @ApiOperation({ summary: 'Get terminal output lines after the given cursor' })
@@ -93,6 +133,23 @@ export class TerminalController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Terminal session not found' })
   async killTerminal(@Req() req: Request, @Param('sessionId') sessionId: string): Promise<void> {
+    const userId = requireUser(req).id;
+    await this.terminal.killTerminal(sessionId, userId);
+  }
+
+  @Delete(':padId/terminal/:sessionId')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Kill a terminal session' })
+  @ApiParam({ name: 'padId', type: String, example: 'pad_1' })
+  @ApiParam({ name: 'sessionId', type: String, example: 'term_abc123' })
+  @ApiResponse({ status: 204, description: 'Session killed' })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Terminal session not found' })
+  async killTerminalWithPad(
+    @Req() req: Request,
+    @Param('padId') padId: string,
+    @Param('sessionId') sessionId: string,
+  ): Promise<void> {
     const userId = requireUser(req).id;
     await this.terminal.killTerminal(sessionId, userId);
   }

@@ -236,14 +236,19 @@ export const terminalOutputSchema = z.object({
 export type TerminalOutput = z.infer<typeof terminalOutputSchema>
 
 /** Send a shell command to run in the pad's working directory. */
-export function useTerminalCommand(padId: string) {
+export function useTerminalCommand(padId: string, termId: string | null) {
   return useMutation({
     mutationFn: (command: string) =>
-      apiFetch(`/v1/pads/${padId}/terminal`, {
-        method: "POST",
-        json: { command },
-        schema: z.object({ id: z.string() }),
-      }),
+      apiFetch(
+        termId
+          ? `/v1/pads/${padId}/terminal/${termId}/input`
+          : `/v1/pads/${padId}/terminal`,
+        {
+          method: "POST",
+          json: termId ? { input: command + "\n" } : { command },
+          schema: z.object({ id: z.string().optional() }),
+        },
+      ),
   })
 }
 

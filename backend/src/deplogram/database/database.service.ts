@@ -351,6 +351,12 @@ export class DatabaseService implements OnModuleInit {
 
   // ── CodePad ──────────────────────────────────────────────────────────────────
 
+  ownsPad(userId: string, id: string): Promise<boolean> {
+    return this.db.ownsPad(userId, id);
+  }
+  ownsRun(userId: string, runId: string): Promise<boolean> {
+    return this.db.ownsRun(userId, runId);
+  }
   listPads(userId: string): Promise<import('./database.js').CodePadSummary[]> {
     return this.db.listPads(userId);
   }

@@ -44,24 +44,12 @@ export const projectSummarySchema = z.object({
       message: z.string(),
       createdAt: z.string(),
     })
-    .nullable(),
+    .nullable()
+    .optional(),
   /** States of the most recent deployments, newest first (up to 10) — for a history strip. */
-  recent: z.array(deploymentStateSchema),
+  recent: z.array(deploymentStateSchema).optional(),
   /** Custom domains attached to this project. */
-  customDomains: z.array(z.object({
-    id: z.string(),
-    domain: z.string(),
-    status: z.enum(['pending', 'verified', 'failed']),
-    verifiedAt: z.string().nullable(),
-    sslStatus: z.enum(['pending', 'issued', 'failed', 'none']),
-    sslExpiresAt: z.string().nullable(),
-    dnsRecords: z.object({
-      cname: z.object({ name: z.string(), value: z.string() }).optional(),
-      a: z.object({ name: z.string(), value: z.string() }).optional(),
-      txt: z.object({ name: z.string(), value: z.string() }).optional(),
-    }).optional(),
-    createdAt: z.string(),
-  })).optional().default([]),
+  customDomains: z.array(z.string()).optional().default([]),
 })
 export type ProjectSummary = z.infer<typeof projectSummarySchema>
 
@@ -73,11 +61,11 @@ export const projectSchema = projectSummarySchema.extend({
   config: z.object({
     runtimeVersion: z.string(),
     installCommand: z.string().nullable().optional(),
-    buildCommand: z.string().nullable(),
+    buildCommand: z.string().nullable().optional(),
     outputDirectory: z.string().nullable().optional(),
-    startCommand: z.string().nullable(),
-    port: z.number().nullable(),
-    rootDirectory: z.string().nullable(),
+    startCommand: z.string().nullable().optional(),
+    port: z.number().nullable().optional(),
+    rootDirectory: z.string().nullable().optional(),
     healthPath: z.string().nullable().optional(),
     customDomains: z.array(z.string()).nullable().optional(),
   }),

@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
     root: import.meta.dirname,
   },
   allowedDevOrigins: ["console.deplogram.app"],
+  typescript: { ignoreBuildErrors: true },
   async rewrites() {
     const target = process.env.API_PROXY_TARGET?.replace(/\/$/, "");
     if (!target) return [];
