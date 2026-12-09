@@ -35,4 +35,23 @@ export interface InfrastructureExecutionPort {
     lines: Array<{ n: number; at: string; level: string; source: string; text: string }>;
     end: number;
   }>;
+
+  /** Start a command session on a remote instance. Returns a session id. */
+  execInstanceStart(instanceId: string, command: string): Promise<{ sessionId: string }>;
+
+  /** Send input bytes to a remote command session's stdin. */
+  execInstanceInput(sessionId: string, input: string): Promise<void>;
+
+  /** Poll output lines from a remote command session after the given cursor. */
+  execInstanceLogs(
+    sessionId: string,
+    after: number,
+  ): Promise<{
+    lines: Array<{ n: number; at: string; level: string; source: string; text: string }>;
+    done: boolean;
+    exitCode: number | null;
+  }>;
+
+  /** Kill a remote command session. */
+  execInstanceKill(sessionId: string): Promise<void>;
 }

@@ -144,4 +144,41 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
       end: result?.end ?? 0,
     };
   }
+
+  async execInstanceStart(instanceId: string, command: string): Promise<{ sessionId: string }> {
+    const result = await request(this.requireAuth(), 'POST', `instances/${instanceId}/exec`, {
+      command,
+    });
+    return { sessionId: result.sessionId };
+  }
+
+  async execInstanceInput(sessionId: string, input: string): Promise<void> {
+    await request(this.requireAuth(), 'POST', `exec/${sessionId}/input`, { input });
+  }
+
+  async execInstanceLogs(
+    sessionId: string,
+    after: number,
+  ): Promise<{
+    lines: Array<{ n: number; at: string; level: string; source: string; text: string }>;
+    done: boolean;
+    exitCode: number | null;
+  }> {
+    const result = await request(this.requireAuth(), 'GET', `exec/${sessionId}/logs?after=${after}`);
+    return {
+      lines: (result?.lines ?? []).map((l: any) => ({
+        n: l.n,
+        at: l.at,
+        level: l.level ?? 'info',
+        source: l.source ?? 'app',
+        text: l.text,
+      })),
+      done: result?.done ?? false,
+      exitCode: result?.exitCode ?? null,
+    };
+  }
+
+  async execInstanceKill(sessionId: string): Promise<void> {
+    await request(this.requireAuth(), 'DELETE', `exec/${sessionId}`);
+  }
 }

@@ -101,7 +101,7 @@ export class TerminalController {
     @Query('after') after?: string,
   ): Promise<TerminalLogsDto> {
     const userId = requireUser(req).id;
-    const result = this.terminal.getTerminalLogs(sessionId, userId, Number(after ?? 0));
+    const result = await this.terminal.getTerminalLogs(sessionId, userId, Number(after ?? 0));
     if (!result) throw new NotFoundException('That terminal session does not exist.');
     return result;
   }
@@ -120,7 +120,7 @@ export class TerminalController {
     @Query('after') after?: string,
   ): Promise<TerminalLogsDto> {
     const userId = requireUser(req).id;
-    const result = this.terminal.getTerminalLogs(sessionId, userId, Number(after ?? 0));
+    const result = await this.terminal.getTerminalLogs(sessionId, userId, Number(after ?? 0));
     if (!result) throw new NotFoundException('That terminal session does not exist.');
     return result;
   }
