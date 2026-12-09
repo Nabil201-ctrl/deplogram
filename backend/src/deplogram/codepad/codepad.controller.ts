@@ -33,6 +33,7 @@ import {
   RenamePadFileDto,
   RunLogsDto,
   StartRunDto,
+  CodePadMetricsDto,
 } from './dto.js';
 import { requireUser } from '../auth/require-auth.js';
 
@@ -169,6 +170,20 @@ export class CodePadController {
   async deploy(@Req() req: Request, @Param('id') id: string) {
     const userId = requireUser(req).id;
     return this.pads.deployPad(userId, id);
+  }
+
+  @Get(':id/metrics')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Get CodePad resource usage metrics (CPU/memory over time)' })
+  @ApiParam({ name: 'id', type: String, example: 'pad_1' })
+  @ApiQuery({ name: 'range', type: String, required: false, enum: ['1h', '24h', '7d'], example: '24h' })
+  @ApiResponse({ status: 200, description: 'CodePad resource metrics', type: CodePadMetricsDto })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Pad not found' })
+  async getMetrics(@Req() req: Request, @Param('id') id: string, @Query('range') range: string) {
+    const userId = requireUser(req).id;
+    await this.pads.getPad(userId, id);
+    return this.pads.getCodePadMetrics(id, range);
   }
 }
 

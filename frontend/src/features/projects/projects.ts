@@ -101,6 +101,7 @@ export const projectKeys = {
   env: (id: string) => [...projectKeys.all, "env", id] as const,
   logs: (id: string) => [...projectKeys.all, "logs", id] as const,
   metrics: (id: string, range: string) => [...projectKeys.all, "metrics", id, range] as const,
+  codePadMetrics: (padId: string, range: string) => [...projectKeys.all, "codepad-metrics", padId, range] as const,
 }
 
 const isWorking = (state: ProjectSummary["state"]) => ["QUEUED", "BUILDING", "BUILT", "DEPLOYING"].includes(state)
@@ -351,6 +352,37 @@ export function useProjectMetrics(id: string, range: MetricsRange) {
   return useQuery({
     queryKey: projectKeys.metrics(id, range),
     queryFn: () => apiFetch(`/v1/projects/${id}/metrics?range=${range}`, { schema: projectMetricsSchema }),
+    placeholderData: keepPreviousData,
+    refetchInterval: 30_000,
+  })
+}
+
+// ── CodePad metrics ──────────────────────────────────────────────────────────────
+
+export const codePadMetricsSchema = z.object({
+  range: metricsRangeSchema,
+  summary: z.object({
+    avgCpu: z.number(),
+    peakCpu: z.number(),
+    avgMemory: z.number(),
+    peakMemory: z.number(),
+    sampleCount: z.number(),
+  }),
+  series: z.array(
+    z.object({
+      t: z.string(),
+      cpu: z.number(),
+      memory: z.number(),
+    })
+  ),
+})
+export type CodePadMetrics = z.infer<typeof codePadMetricsSchema>
+
+/** GET /v1/pads/:id/metrics?range= — CodePad resource usage (CPU/memory over time). */
+export function useCodePadMetrics(padId: string, range: MetricsRange) {
+  return useQuery({
+    queryKey: projectKeys.codePadMetrics(padId, range),
+    queryFn: () => apiFetch(`/v1/pads/${padId}/metrics?range=${range}`, { schema: codePadMetricsSchema }),
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   })

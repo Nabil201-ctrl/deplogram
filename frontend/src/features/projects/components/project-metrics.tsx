@@ -3,7 +3,7 @@
 import * as React from "react"
 
 import { formatCompact, formatNumber, formatPercent } from "@/lib/format"
-import { useProject, useProjectMetrics, type MetricsRange, type ProjectMetrics as Metrics } from "@/features/projects/projects"
+import { useProject, useProjectMetrics, useCodePadMetrics, type MetricsRange, type ProjectMetrics as Metrics } from "@/features/projects/projects"
 import { ProjectGate } from "@/features/projects/components/project-gate"
 import { PageHeader } from "@/components/app-shell/page"
 import { EmptyState } from "@/components/app-shell/empty-state"
@@ -88,11 +88,48 @@ function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
   )
 }
 
+const codepadCpuSeries: ChartSeries<"cpu">[] = [{ key: "cpu", label: "CPU", color: "chart-5" }]
+const codepadMemorySeries: ChartSeries<"memory">[] = [{ key: "memory", label: "Memory", color: "chart-6" }]
+
+function CodePadCharts({ data, range }: { data: { range: string; summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number }; series: Array<{ t: string; cpu: number; memory: number }> }; range: MetricsRange }) {
+  const series = data.series.map((s) => ({ date: s.t, ...s }))
+  const xFormat = timeOf(range)
+  const latestCpu = data.series.at(-1)?.cpu ?? 0
+  const latestMemory = data.series.at(-1)?.memory ?? 0
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      {data.summary.sampleCount === 0 ? (
+        <EmptyState icon="cpu" title="No CodePad resource samples yet." description="Run the pad to collect CPU and memory metrics." />
+      ) : (
+        <>
+          <StatGroup>
+            <Stat label="Avg CPU" value={data.summary.avgCpu} unit="%" hint={`peak: ${data.summary.peakCpu}%`} />
+            <Stat label="Peak CPU" value={data.summary.peakCpu} unit="%" hint="maximum observed" />
+            <Stat label="Avg Memory" value={formatNumber(data.summary.avgMemory)} unit="MB" hint={`peak: ${data.summary.peakMemory} MB`} />
+            <Stat label="Peak Memory" value={formatNumber(data.summary.peakMemory)} unit="MB" hint="maximum observed" />
+            <Stat label="Samples" value={data.summary.sampleCount} hint="resource readings" />
+          </StatGroup>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <ChartCard title="CodePad CPU" icon="cpu" action={<span className="font-mono text-xs">{latestCpu}%</span>}>
+              <AreaTimeSeries data={series} series={codepadCpuSeries} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
+            </ChartCard>
+            <ChartCard title="CodePad Memory" icon="memory" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} MB</span>}>
+              <TickMeter value={latestMemory / 512} label="Memory used" className="mt-4" />
+              <AreaTimeSeries data={series} series={codepadMemorySeries} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
+            </ChartCard>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 /** Project › Metrics: traffic, latency and resources of the live deployment, over 1h / 24h / 7d. */
-export function ProjectMetrics({ projectId }: { projectId: string }) {
+export function ProjectMetrics({ projectId, padId }: { projectId: string; padId?: string }) {
   const query = useProject(projectId)
   const [range, setRange] = React.useState<MetricsRange>("24h")
   const metrics = useProjectMetrics(projectId, range)
+  const codePad = padId ? useCodePadMetrics(padId, range) : undefined
   return (
     <ProjectGate query={query}>
       {(project) => (
@@ -124,9 +161,27 @@ export function ProjectMetrics({ projectId }: { projectId: string }) {
           ) : metrics.error ? (
             <EmptyState icon="analytics" title="Metrics couldn't be loaded." description="The metrics API returned an error. Check the deployment telemetry connection and retry." />
           ) : metrics.data ? (
-            <div className={metrics.isPlaceholderData ? "opacity-60 transition-opacity" : "transition-opacity"}>
-              <Charts data={metrics.data} range={range} />
-            </div>
+            <>
+              <div className={metrics.isPlaceholderData ? "opacity-60 transition-opacity" : "transition-opacity"}>
+                <Charts data={metrics.data} range={range} />
+              </div>
+              {padId && codePad && (
+                <div className="mt-8">
+                  <h2 className="text-sm font-semibold text-muted-foreground">CodePad Resource Usage</h2>
+                  {codePad.isPending ? (
+                    <div className="grid gap-4 lg:grid-cols-2">
+                      {Array.from({ length: 2 }, (_, i) => (
+                        <ChartCard key={i} title="…" loading skeletonHeight={200} />
+                      ))}
+                    </div>
+                  ) : codePad.error ? (
+                    <EmptyState icon="cpu" title="CodePad metrics couldn't be loaded." description="Run the pad to collect CPU and memory metrics." />
+                  ) : codePad.data ? (
+                    <CodePadCharts data={codePad.data} range={range} />
+                  ) : null}
+                </div>
+              )}
+            </>
           ) : null}
         </div>
       )}

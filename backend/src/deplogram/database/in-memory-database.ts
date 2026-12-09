@@ -175,6 +175,7 @@ export class InMemoryDatabase implements Database {
 
   private readonly buildLog = new Map<string, BuildLogLine[]>();
   private readonly runtimeLog = new Map<string, RuntimeLogLine[]>();
+  private readonly codepadResourceSamples = new Map<string, Array<{ id: string; padId: string; runId: string; cpu: number; memory: number; at: string }>>();
 
   private webhookEndpoint: WebhookEndpoint | null = null;
   private webhookRequests: WebhookRequest[] = [];
@@ -1440,6 +1441,16 @@ export class InMemoryDatabase implements Database {
 
   // ── CodePad ──────────────────────────────────────────────────────────────────
 
+  async ownsPad(userId: string, id: string): Promise<boolean> {
+    const pad = this.pads.get(id);
+    return Boolean(pad && pad.userId === userId);
+  }
+
+  async ownsRun(userId: string, runId: string): Promise<boolean> {
+    const run = this.runs.get(runId);
+    return Boolean(run);
+  }
+
   async listPads(userId: string): Promise<CodePadSummary[]> {
     const workspaceId = this.workspaceOfUser.get(userId);
     return [...this.pads.values()]
@@ -1485,6 +1496,7 @@ export class InMemoryDatabase implements Database {
             ];
     const pad: CodePad = {
       id: newId('pad'),
+      userId,
       name,
       runtime,
       entry,
@@ -1644,6 +1656,59 @@ export class InMemoryDatabase implements Database {
     });
     (this.pads.get(id) as CodePad).projectId = project.id;
     return { project: this.summarizePadProject(project), deployment };
+  }
+
+  async recordCodePadSample(padId: string, runId: string, cpu: number, memory: number, at: string): Promise<void> {
+    const samples = this.codepadResourceSamples.get(padId) ?? [];
+    samples.push({ id: newId('crs'), padId, runId, cpu, memory, at });
+    this.codepadResourceSamples.set(padId, samples);
+  }
+
+  async getCodePadMetrics(padId: string, range: string): Promise<{
+    range: string;
+    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
+    series: Array<{ t: string; cpu: number; memory: number }>;
+  }> {
+    const METRICS_RANGES: readonly string[] = ['1h', '24h', '7d'];
+    const metricsRange = METRICS_RANGES.includes(range) ? range : '24h';
+    const start = Date.now() - (metricsRange === '1h' ? 60 * 60 * 1000 : metricsRange === '24h' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000);
+    const bucketSize = metricsRange === '1h' ? 5 * 60 * 1000 : metricsRange === '24h' ? 60 * 60 * 1000 : 6 * 60 * 60 * 1000;
+    const bucketCount = metricsRange === '1h' ? 12 : metricsRange === '24h' ? 24 : 28;
+
+    const samples = (this.codepadResourceSamples.get(padId) ?? [])
+      .filter((s) => Date.parse(s.at) >= start)
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+    const series = [];
+    for (let index = 0; index < bucketCount; index += 1) {
+      const bucketStart = start + index * bucketSize;
+      const bucketEnd = bucketStart + bucketSize;
+      const bucketSamples = samples.filter((s) => {
+        const t = Date.parse(s.at);
+        return t >= bucketStart && t < bucketEnd;
+      });
+      const avgCpu = bucketSamples.length > 0 ? bucketSamples.reduce((a, b) => a + b.cpu, 0) / bucketSamples.length : 0;
+      const avgMemory = bucketSamples.length > 0 ? bucketSamples.reduce((a, b) => a + b.memory, 0) / bucketSamples.length : 0;
+      series.push({
+        t: new Date(bucketStart).toISOString(),
+        cpu: Math.round(avgCpu),
+        memory: Math.round(avgMemory),
+      });
+    }
+
+    const allCpu = samples.map((s) => s.cpu);
+    const allMemory = samples.map((s) => s.memory);
+    return {
+      range: metricsRange,
+      summary: {
+        avgCpu: allCpu.length > 0 ? Math.round(allCpu.reduce((a, b) => a + b, 0) / allCpu.length) : 0,
+        peakCpu: allCpu.length > 0 ? Math.round(Math.max(...allCpu)) : 0,
+        avgMemory: allMemory.length > 0 ? Math.round(allMemory.reduce((a, b) => a + b, 0) / allMemory.length) : 0,
+        peakMemory: allMemory.length > 0 ? Math.round(Math.max(...allMemory)) : 0,
+        sampleCount: samples.length,
+      },
+      series,
+    };
   }
 
   private summarizePadProject(project: Project): ProjectSummary {

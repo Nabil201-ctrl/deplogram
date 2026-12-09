@@ -411,6 +411,25 @@ export class DatabaseService implements OnModuleInit {
   ): Promise<{ project: import('../types.js').ProjectSummary; deployment: import('../types.js').Deployment } | undefined> {
     return this.db.deployPad(id);
   }
+  recordCodePadSample(
+    padId: string,
+    runId: string,
+    cpu: number,
+    memory: number,
+    at: string,
+  ): Promise<void> {
+    return this.db.recordCodePadSample(padId, runId, cpu, memory, at);
+  }
+  getCodePadMetrics(
+    padId: string,
+    range: string,
+  ): Promise<{
+    range: string;
+    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
+    series: Array<{ t: string; cpu: number; memory: number }>;
+  }> {
+    return this.db.getCodePadMetrics(padId, range);
+  }
 
   // ── storage ──────────────────────────────────────────────────────────────────
 

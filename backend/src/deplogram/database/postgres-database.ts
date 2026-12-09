@@ -324,6 +324,7 @@ CREATE TABLE IF NOT EXISTS storage_links (
 
 CREATE TABLE IF NOT EXISTS codepads (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
   name TEXT NOT NULL,
   runtime TEXT NOT NULL,
   entry TEXT NOT NULL,
@@ -334,9 +335,19 @@ CREATE TABLE IF NOT EXISTS codepads (
 
 CREATE TABLE IF NOT EXISTS codepad_runs (
   id TEXT PRIMARY KEY,
+  pad_id TEXT NOT NULL,
   started_at BIGINT NOT NULL,
   script JSONB NOT NULL DEFAULT '[]',
   exit_code INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS codepad_resource_samples (
+  id TEXT PRIMARY KEY,
+  pad_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  cpu INTEGER NOT NULL,
+  memory INTEGER NOT NULL,
+  at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS webhooks (
@@ -1600,7 +1611,7 @@ export class PostgresDatabase {
     const { rows } = await this.pool.query('SELECT * FROM codepads WHERE id = $1 LIMIT 1', [id]);
     if (rows.length === 0) return undefined;
     const r = rows[0];
-    return { id: r.id, name: r.name, runtime: r.runtime, entry: r.entry, projectId: r.project_id ?? null, updatedAt: r.updated_at, files: Array.isArray(r.files) ? r.files : [] };
+    return { id: r.id, userId: r.user_id, name: r.name, runtime: r.runtime, entry: r.entry, projectId: r.project_id ?? null, updatedAt: r.updated_at, files: Array.isArray(r.files) ? r.files : [] };
   }
 
   async createPad(userId: string, name: string, template: string): Promise<CodePad> {
@@ -1609,8 +1620,8 @@ export class PostgresDatabase {
     const files = this.initialPadFiles(runtime, entry);
     const id = newId('pad');
     const now = isoNow();
-    await this.pool.query('INSERT INTO codepads (id, name, runtime, entry, project_id, updated_at, files) VALUES ($1,$2,$3,$4,NULL,$5,$6)', [id, name, runtime, entry, now, JSON.stringify(files)]);
-    return { id, name, runtime, entry, projectId: null, updatedAt: now, files };
+    await this.pool.query('INSERT INTO codepads (id, user_id, name, runtime, entry, project_id, updated_at, files) VALUES ($1,$2,$3,$4,$5,NULL,$6,$7)', [id, userId, name, runtime, entry, now, JSON.stringify(files)]);
+    return { id, userId, name, runtime, entry, projectId: null, updatedAt: now, files };
   }
 
   private initialPadFiles(runtime: string, entry: string): CodePadFile[] {
@@ -1680,8 +1691,21 @@ export class PostgresDatabase {
     if (!pad) return undefined;
     const runId = newId('run');
     const script = padScript(pad);
-    await this.pool.query('INSERT INTO codepad_runs (id, started_at, script, exit_code) VALUES ($1,$2,$3,$4)', [runId, Date.now(), JSON.stringify(script), 0]);
+    await this.pool.query('INSERT INTO codepad_runs (id, pad_id, started_at, script, exit_code) VALUES ($1,$2,$3,$4,$5)', [runId, id, Date.now(), JSON.stringify(script), 0]);
     return runId;
+  }
+
+  async ownsPad(userId: string, id: string): Promise<boolean> {
+    const { rows } = await this.pool.query('SELECT id FROM codepads WHERE id = $1 AND user_id = $2', [id, userId]);
+    return rows.length > 0;
+  }
+
+  async ownsRun(userId: string, runId: string): Promise<boolean> {
+    const { rows } = await this.pool.query(
+      'SELECT r.id FROM codepad_runs r JOIN codepads p ON r.pad_id = p.id WHERE r.id = $1 AND p.user_id = $2',
+      [runId, userId],
+    );
+    return rows.length > 0;
   }
 
   async getRunLogs(id: string, after: number): Promise<{ lines: CodePadRunLogLine[]; done: boolean; exitCode: number | null } | undefined> {
@@ -1720,6 +1744,63 @@ export class PostgresDatabase {
     const deployment = await this.createDeployment(project.id, { trigger: 'manual', commitSha: Math.random().toString(16).slice(2, 9), commitMessage: 'Deployed from CodePad', author: { name: 'You', avatarUrl: null } });
     await this.pool.query('UPDATE codepads SET project_id = $1 WHERE id = $2', [project.id, id]);
     return { project: this.summarizeProject(project), deployment };
+  }
+
+  async recordCodePadSample(padId: string, runId: string, cpu: number, memory: number, at: string): Promise<void> {
+    await this.pool.query(
+      'INSERT INTO codepad_resource_samples (id, pad_id, run_id, cpu, memory, at) VALUES ($1,$2,$3,$4,$5,$6)',
+      [newId('crs'), padId, runId, cpu, memory, at],
+    );
+  }
+
+  async getCodePadMetrics(padId: string, range: string): Promise<{
+    range: string;
+    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
+    series: Array<{ t: string; cpu: number; memory: number }>;
+  }> {
+    const METRICS_RANGES: readonly string[] = ['1h', '24h', '7d'];
+    const metricsRange = METRICS_RANGES.includes(range) ? range : '24h';
+    const start = Date.now() - (metricsRange === '1h' ? 60 * 60 * 1000 : metricsRange === '24h' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000);
+    const bucketSize = metricsRange === '1h' ? 5 * 60 * 1000 : metricsRange === '24h' ? 60 * 60 * 1000 : 6 * 60 * 60 * 1000;
+    const bucketCount = metricsRange === '1h' ? 12 : metricsRange === '24h' ? 24 : 28;
+
+    const { rows } = await this.pool.query(
+      'SELECT cpu, memory, at FROM codepad_resource_samples WHERE pad_id = $1 AND at >= $2 ORDER BY at ASC',
+      [padId, new Date(start).toISOString()],
+    );
+
+    const samples = rows.map((r: any) => ({ cpu: Number(r.cpu), memory: Number(r.memory), at: r.at }));
+
+    const series = [];
+    for (let index = 0; index < bucketCount; index += 1) {
+      const bucketStart = start + index * bucketSize;
+      const bucketEnd = bucketStart + bucketSize;
+      const bucketSamples = samples.filter((s) => {
+        const t = Date.parse(s.at);
+        return t >= bucketStart && t < bucketEnd;
+      });
+      const avgCpu = bucketSamples.length > 0 ? bucketSamples.reduce((a, b) => a + b.cpu, 0) / bucketSamples.length : 0;
+      const avgMemory = bucketSamples.length > 0 ? bucketSamples.reduce((a, b) => a + b.memory, 0) / bucketSamples.length : 0;
+      series.push({
+        t: new Date(bucketStart).toISOString(),
+        cpu: Math.round(avgCpu),
+        memory: Math.round(avgMemory),
+      });
+    }
+
+    const allCpu = samples.map((s) => s.cpu);
+    const allMemory = samples.map((s) => s.memory);
+    return {
+      range: metricsRange,
+      summary: {
+        avgCpu: allCpu.length > 0 ? Math.round(allCpu.reduce((a, b) => a + b, 0) / allCpu.length) : 0,
+        peakCpu: allCpu.length > 0 ? Math.round(Math.max(...allCpu)) : 0,
+        avgMemory: allMemory.length > 0 ? Math.round(allMemory.reduce((a, b) => a + b, 0) / allMemory.length) : 0,
+        peakMemory: allMemory.length > 0 ? Math.round(Math.max(...allMemory)) : 0,
+        sampleCount: samples.length,
+      },
+      series,
+    };
   }
 
   private summarizeProject(project: Project): ProjectSummary {

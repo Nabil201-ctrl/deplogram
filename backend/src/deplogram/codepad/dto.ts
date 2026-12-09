@@ -174,3 +174,26 @@ export class TerminalLogsDto {
   @IsOptional()
   exitCode: number | null;
 }
+
+export class CodePadMetricsDto {
+  @ApiProperty({ example: '24h' })
+  @IsString()
+  range: string;
+
+  @ApiProperty({
+    example: { avgCpu: 12, peakCpu: 45, avgMemory: 256, peakMemory: 512, sampleCount: 120 },
+  })
+  summary: {
+    avgCpu: number;
+    peakCpu: number;
+    avgMemory: number;
+    peakMemory: number;
+    sampleCount: number;
+  };
+
+  @ApiProperty({
+    type: [Object],
+    example: [{ t: '2026-10-20T03:00:00.000Z', cpu: 10, memory: 200 }],
+  })
+  series: Array<{ t: string; cpu: number; memory: number }>;
+}

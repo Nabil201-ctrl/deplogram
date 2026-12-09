@@ -1402,7 +1402,7 @@ export class MongoDatabase implements Database {
   async getPad(id: string): Promise<CodePad | undefined> {
     const doc = await this.collection('pads').findOne({ id });
     if (!doc) return undefined;
-    return { id: doc.id, name: doc.name, runtime: doc.runtime, entry: doc.entry, projectId: doc.projectId, updatedAt: doc.updatedAt, files: doc.files };
+    return { id: doc.id, userId: doc.userId, name: doc.name, runtime: doc.runtime, entry: doc.entry, projectId: doc.projectId, updatedAt: doc.updatedAt, files: doc.files };
   }
 
   async createPad(userId: string, name: string, template: 'static' | 'node' | 'python'): Promise<CodePad> {
@@ -1438,14 +1438,14 @@ export class MongoDatabase implements Database {
       files: starter.files.map((file) => ({ ...file, updatedAt: now })),
     };
     await this.collection('pads').insertOne(pad);
-    return { id: pad.id, name: pad.name, runtime: pad.runtime, entry: pad.entry, projectId: pad.projectId, updatedAt: pad.updatedAt, files: pad.files };
+    return { id: pad.id, userId: pad.userId, name: pad.name, runtime: pad.runtime, entry: pad.entry, projectId: pad.projectId, updatedAt: pad.updatedAt, files: pad.files };
   }
 
   async updatePad(id: string, name: string): Promise<CodePad | undefined> {
     await this.collection('pads').updateOne({ id }, { $set: { name, updatedAt: isoNow() } });
     const doc = await this.collection('pads').findOne({ id });
     if (!doc) return undefined;
-    return { id: doc.id, name: doc.name, runtime: doc.runtime, entry: doc.entry, projectId: doc.projectId, updatedAt: doc.updatedAt, files: doc.files };
+    return { id: doc.id, userId: doc.userId, name: doc.name, runtime: doc.runtime, entry: doc.entry, projectId: doc.projectId, updatedAt: doc.updatedAt, files: doc.files };
   }
 
   async deletePad(id: string): Promise<boolean> {
@@ -1470,7 +1470,7 @@ export class MongoDatabase implements Database {
     await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
     const updated = await this.collection('pads').findOne({ id });
     if (!updated) return undefined;
-    return { id: updated.id, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
+    return { id: updated.id, userId: updated.userId, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
   }
 
   async deletePadFile(id: string, path: string): Promise<CodePad | undefined> {
@@ -1480,7 +1480,7 @@ export class MongoDatabase implements Database {
     await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
     const updated = await this.collection('pads').findOne({ id });
     if (!updated) return undefined;
-    return { id: updated.id, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
+    return { id: updated.id, userId: updated.userId, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
   }
 
   async startPadRun(id: string): Promise<string | undefined> {
@@ -1560,6 +1560,19 @@ export class MongoDatabase implements Database {
       env: { ...process.env, PORT: '3000' },
     });
 
+    // Sample resource usage every 5 seconds while the run is active.
+    const sampleInterval = setInterval(async () => {
+      try {
+        const usage = process.resourceUsage();
+        const cpu = Math.round(((usage.userCPUTime + usage.systemCPUTime) / 1000) * 100);
+        const memory = Math.round(usage.maxRSS / 1024);
+        await this.recordCodePadSample(id, runId, cpu, memory, isoNow());
+      } catch {
+        // Ignore sampling errors.
+      }
+    }, 5000);
+    child.on('exit', () => clearInterval(sampleInterval));
+
     child.stdout.on('data', (data: Buffer) => {
       const text = data.toString();
       const lines = text.split('\n').filter((l) => l.length > 0);
@@ -1610,6 +1623,65 @@ export class MongoDatabase implements Database {
       lines,
       done: run.status === 'done' || run.status === 'error',
       exitCode: run.exitCode,
+    };
+  }
+
+  async recordCodePadSample(padId: string, runId: string, cpu: number, memory: number, at: string): Promise<void> {
+    await this.collection('codepad_resource_samples').insertOne({
+      id: newId('crs'),
+      padId,
+      runId,
+      cpu,
+      memory,
+      at,
+    });
+  }
+
+  async getCodePadMetrics(padId: string, range: string): Promise<{
+    range: string;
+    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
+    series: Array<{ t: string; cpu: number; memory: number }>;
+  }> {
+    const METRICS_RANGES: readonly string[] = ['1h', '24h', '7d'];
+    const metricsRange = METRICS_RANGES.includes(range) ? range : '24h';
+    const start = Date.now() - (metricsRange === '1h' ? 60 * 60 * 1000 : metricsRange === '24h' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000);
+    const bucketSize = metricsRange === '1h' ? 5 * 60 * 1000 : metricsRange === '24h' ? 60 * 60 * 1000 : 6 * 60 * 60 * 1000;
+    const bucketCount = metricsRange === '1h' ? 12 : metricsRange === '24h' ? 24 : 28;
+
+    const samples = await this.collection('codepad_resource_samples')
+      .find({ padId, at: { $gte: new Date(start).toISOString() } })
+      .sort({ at: 1 })
+      .toArray();
+
+    const series = [];
+    for (let index = 0; index < bucketCount; index += 1) {
+      const bucketStart = start + index * bucketSize;
+      const bucketEnd = bucketStart + bucketSize;
+      const bucketSamples = samples.filter((s: { at: string; cpu: number; memory: number }) => {
+        const t = Date.parse(s.at);
+        return t >= bucketStart && t < bucketEnd;
+      });
+      const avgCpu = bucketSamples.length > 0 ? bucketSamples.reduce((a: number, b: { cpu: number }) => a + b.cpu, 0) / bucketSamples.length : 0;
+      const avgMemory = bucketSamples.length > 0 ? bucketSamples.reduce((a: number, b: { memory: number }) => a + b.memory, 0) / bucketSamples.length : 0;
+      series.push({
+        t: new Date(bucketStart).toISOString(),
+        cpu: Math.round(avgCpu),
+        memory: Math.round(avgMemory),
+      });
+    }
+
+    const allCpu = samples.map((s: { cpu: number }) => s.cpu);
+    const allMemory = samples.map((s: { memory: number }) => s.memory);
+    return {
+      range: metricsRange,
+      summary: {
+        avgCpu: allCpu.length > 0 ? Math.round(allCpu.reduce((a: number, b: number) => a + b, 0) / allCpu.length) : 0,
+        peakCpu: allCpu.length > 0 ? Math.round(Math.max(...allCpu)) : 0,
+        avgMemory: allMemory.length > 0 ? Math.round(allMemory.reduce((a: number, b: number) => a + b, 0) / allMemory.length) : 0,
+        peakMemory: allMemory.length > 0 ? Math.round(Math.max(...allMemory)) : 0,
+        sampleCount: samples.length,
+      },
+      series,
     };
   }
 

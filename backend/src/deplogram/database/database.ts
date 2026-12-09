@@ -62,6 +62,7 @@ export interface CodePadFile {
 
 export interface CodePad {
   id: string;
+  userId: string;
   name: string;
   runtime: string;
   entry: string;
@@ -446,6 +447,25 @@ export abstract class Database {
   abstract deployPad(
     id: string,
   ): Promise<DeployPadResult | undefined>;
+
+  /** Record a CPU/memory sample for a CodePad run. */
+  abstract recordCodePadSample(
+    padId: string,
+    runId: string,
+    cpu: number,
+    memory: number,
+    at: string,
+  ): Promise<void>;
+
+  /** Get aggregated CodePad resource metrics for a pad over a time range. */
+  abstract getCodePadMetrics(
+    padId: string,
+    range: string,
+  ): Promise<{
+    range: string;
+    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
+    series: Array<{ t: string; cpu: number; memory: number }>;
+  }>;
 
   // ── storage ──────────────────────────────────────────────────────────────────
 

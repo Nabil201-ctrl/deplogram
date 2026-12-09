@@ -100,6 +100,14 @@ export class CodePadService {
     return logs;
   }
 
+  async getCodePadMetrics(padId: string, range: string): Promise<{
+    range: string;
+    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
+    series: Array<{ t: string; cpu: number; memory: number }>;
+  }> {
+    return this.store.getCodePadMetrics(padId, range);
+  }
+
   // ── deploy ────────────────────────────────────────────────────────────────────
 
   async deployPad(userId: string, padId: string): Promise<{ project: ProjectSummary; deployment: Deployment }> {
