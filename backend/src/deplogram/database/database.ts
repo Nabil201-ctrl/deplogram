@@ -412,6 +412,8 @@ export abstract class Database {
 
   // ── CodePad ──────────────────────────────────────────────────────────────────
 
+  abstract ownsPad(userId: string, id: string): Promise<boolean>;
+  abstract ownsRun(userId: string, runId: string): Promise<boolean>;
   abstract listPads(userId: string): Promise<CodePadSummary[]>;
   abstract getPad(id: string): Promise<CodePad | undefined>;
   abstract createPad(
