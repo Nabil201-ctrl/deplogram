@@ -27,7 +27,7 @@ export class TerminalService {
   /** Start a bash terminal session for a pad. Returns the session id. */
   async startTerminal(padId: string, userId: string): Promise<string> {
     const pad = await this.db.getPad(padId);
-    if (!pad) throw new NotFoundException('That pad does not exist.');
+    if (!pad || !(await this.db.ownsPad(userId, padId))) throw new NotFoundException('That pad does not exist.');
 
     const id = `term_${randomBytes(16).toString('hex')}`;
     const padDir = `/tmp/deplogram-pads/${padId}`;
@@ -68,9 +68,9 @@ export class TerminalService {
   }
 
   /** Send input bytes to the terminal's stdin. */
-  async sendInput(sessionId: string, input: string): Promise<void> {
+  async sendInput(sessionId: string, userId: string, input: string): Promise<void> {
     const session = this.sessions.get(sessionId);
-    if (!session || session.done) {
+    if (!session || session.userId !== userId || session.done) {
       throw new NotFoundException('Terminal session not found or has ended.');
     }
     session.process.write(input);
@@ -79,17 +79,19 @@ export class TerminalService {
   /** Get terminal output lines after the given cursor. */
   getTerminalLogs(
     sessionId: string,
+    userId: string,
     after: number,
   ): { lines: TerminalLogLine[]; done: boolean; exitCode: number | null } | undefined {
     const session = this.sessions.get(sessionId);
-    if (!session) return undefined;
+    if (!session || session.userId !== userId) return undefined;
     const lines = session.lines.filter((l) => l.n > after);
     return { lines, done: session.done, exitCode: session.exitCode };
   }
 
   /** Kill the terminal session and remove it. */
-  async killTerminal(sessionId: string): Promise<void> {
+  async killTerminal(sessionId: string, userId: string): Promise<void> {
     const session = this.sessions.get(sessionId);
+    if (session && session.userId !== userId) throw new NotFoundException('Terminal session not found.');
     if (session && !session.done) {
       try {
         session.process.kill('SIGTERM');
