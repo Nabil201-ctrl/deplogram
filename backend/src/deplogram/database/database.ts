@@ -556,4 +556,23 @@ export abstract class Database {
   abstract tryApi(
     request: { method: 'GET' | 'POST'; path: string; body?: Record<string, unknown> },
   ): Promise<{ status: number; durationMs: number; body: unknown }>;
+
+  // ── Git repository directory listing ───────────────────────────────────────
+
+  abstract getDirectoryContents(
+    userId: string,
+    repositoryId: string,
+    path: string,
+    branch: string,
+  ): Promise<{
+    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
+    currentPath: string;
+    hasParent: boolean;
+  }>;
+
+  abstract setRepositoryRootDirectory(
+    userId: string,
+    repositoryId: string,
+    directoryPath: string,
+  ): Promise<void>;
 }

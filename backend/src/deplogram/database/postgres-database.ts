@@ -259,7 +259,8 @@ CREATE TABLE IF NOT EXISTS git_repositories (
   private BOOLEAN NOT NULL DEFAULT FALSE,
   default_branch TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  project_id TEXT
+  project_id TEXT,
+  root_directory TEXT
 );
 
 CREATE TABLE IF NOT EXISTS git_branches (
@@ -1433,7 +1434,7 @@ export class PostgresDatabase {
   }
 
   private gitRepositoryRowToDto(row: any): GitRepository {
-    return { id: row.id, fullName: row.full_name, private: Boolean(row.private), defaultBranch: row.default_branch, updatedAt: row.updated_at, projectId: row.project_id ?? null, rootDirectory: null };
+    return { id: row.id, fullName: row.full_name, private: Boolean(row.private), defaultBranch: row.default_branch, updatedAt: row.updated_at, projectId: row.project_id ?? null, rootDirectory: row.root_directory ?? null };
   }
 
   async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
@@ -1463,6 +1464,62 @@ export class PostgresDatabase {
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
     const { rows } = await this.pool.query('SELECT name, commit_sha, commit_message FROM git_branches WHERE repository_id = $1 ORDER BY name', [repositoryId]);
     return rows.map((r) => ({ name: r.name, commit: { sha: r.commit_sha, message: r.commit_message } }));
+  }
+
+  async getDirectoryContents(
+    userId: string,
+    repositoryId: string,
+    path: string,
+    branch: string,
+  ): Promise<{
+    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
+    currentPath: string;
+    hasParent: boolean;
+  }> {
+    const { rows: repositories } = await this.pool.query(
+      'SELECT full_name FROM git_repositories WHERE id = $1 AND user_id = $2 LIMIT 1',
+      [repositoryId, userId],
+    );
+    const fullName = repositories[0]?.full_name;
+    if (!fullName) throw new Error('Repository not found');
+    const { rows: connections } = await this.pool.query(
+      'SELECT access_token FROM git_connections WHERE user_id = $1 AND connected = TRUE LIMIT 1',
+      [userId],
+    );
+    const accessToken = connections[0]?.access_token;
+    if (!accessToken) throw new Error('GitHub access token not found. Please reconnect GitHub.');
+    const [owner, name] = String(fullName).split('/');
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(path)}`;
+    const params = new URLSearchParams();
+    if (branch) params.set('ref', branch);
+    const response = await fetch(`${url}?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(30_000),
+      redirect: 'follow',
+    });
+    if (!response.ok) throw new Error(`GitHub could not list directory contents (HTTP ${response.status})`);
+    const entries: any[] = await response.json();
+    const items = entries.map((e: any): { path: string; type: 'directory' | 'file'; size: number | null } => ({
+      path: e.path,
+      type: e.type === 'dir' ? 'directory' : 'file',
+      size: e.size ?? null,
+    }));
+    return {
+      items,
+      currentPath: path,
+      hasParent: path.length > 0,
+    };
+  }
+
+  async setRepositoryRootDirectory(
+    userId: string,
+    repositoryId: string,
+    directoryPath: string,
+  ): Promise<void> {
+    await this.pool.query(
+      'UPDATE git_repositories SET root_directory = $1, updated_at = $2 WHERE id = $3 AND user_id = $4',
+      [directoryPath, isoNow(), repositoryId, userId],
+    );
   }
 
   async detect(repositoryId: string, _branch: string): Promise<GitDetection> {

@@ -1247,12 +1247,58 @@ export class MongoDatabase implements Database {
     const filter: Record<string, unknown> = { userId };
     if (q) filter.fullName = { $regex: q, $options: 'i' };
     const docs = await this.collection('repositories').find(filter).toArray();
-    return docs.map((d: any) => ({ id: d.id, fullName: d.fullName, private: d.private, defaultBranch: d.defaultBranch, updatedAt: d.updatedAt, projectId: d.projectId }));
+    return docs.map((d: any) => ({ id: d.id, fullName: d.fullName, private: d.private, defaultBranch: d.defaultBranch, updatedAt: d.updatedAt, projectId: d.projectId, rootDirectory: d.rootDirectory ?? null }));
   }
 
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
     const docs = await this.collection('branches').find({ repositoryId }).toArray();
     return docs.map((d: any) => ({ name: d.name, commit: d.commit }));
+  }
+
+  async getDirectoryContents(
+    userId: string,
+    repositoryId: string,
+    path: string,
+    branch: string,
+  ): Promise<{
+    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
+    currentPath: string;
+    hasParent: boolean;
+  }> {
+    const repo = await this.collection('repositories').findOne({ id: repositoryId, userId });
+    if (!repo) throw new Error('Repository not found');
+    const connection = await this.collection('gitConnections').findOne({ userId });
+    if (!connection?.accessToken) throw new Error('GitHub access token not found. Please reconnect GitHub.');
+    const [owner, name] = String(repo.fullName).split('/');
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(path)}`;
+    const params = new URLSearchParams();
+    if (branch) params.set('ref', branch);
+    const response = await fetch(`${url}?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${connection.accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+    });
+    if (!response.ok) throw new Error(`GitHub could not list directory contents (HTTP ${response.status})`);
+    const entries: any[] = await response.json();
+    const items = entries.map((e: any): { path: string; type: 'directory' | 'file'; size: number | null } => ({
+      path: e.path,
+      type: e.type === 'dir' ? 'directory' : 'file',
+      size: e.size ?? null,
+    }));
+    return {
+      items,
+      currentPath: path,
+      hasParent: path.length > 0,
+    };
+  }
+
+  async setRepositoryRootDirectory(
+    userId: string,
+    repositoryId: string,
+    directoryPath: string,
+  ): Promise<void> {
+    await this.collection('repositories').updateOne(
+      { id: repositoryId, userId },
+      { $set: { rootDirectory: directoryPath, updatedAt: isoNow() } },
+    );
   }
 
   async detect(repositoryId: string, branch: string): Promise<GitDetection> {

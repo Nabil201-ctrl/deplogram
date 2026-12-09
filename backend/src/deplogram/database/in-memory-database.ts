@@ -1242,6 +1242,53 @@ export class InMemoryDatabase implements Database {
     return this.branches.get(repositoryId) ?? [];
   }
 
+  async getDirectoryContents(
+    userId: string,
+    repositoryId: string,
+    path: string,
+    branch: string,
+  ): Promise<{
+    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
+    currentPath: string;
+    hasParent: boolean;
+  }> {
+    const repository = this.repositories.get(repositoryId);
+    const connection = this.gitConnections.get(userId);
+    if (!repository || repository.userId !== userId) throw new Error('Repository not found');
+    if (!connection?.accessToken) throw new Error('GitHub access token is not available in the in-memory adapter');
+    const [owner, name] = repository.fullName.split('/');
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(path)}`;
+    const params = new URLSearchParams();
+    if (branch) params.set('ref', branch);
+    const response = await fetch(`${url}?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${connection.accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+    });
+    if (!response.ok) throw new Error(`GitHub could not list directory contents (HTTP ${response.status})`);
+    const entries: any[] = await response.json();
+    const items = entries.map((e: any): { path: string; type: 'directory' | 'file'; size: number | null } => ({
+      path: e.path,
+      type: e.type === 'dir' ? 'directory' : 'file',
+      size: e.size ?? null,
+    }));
+    return {
+      items,
+      currentPath: path,
+      hasParent: path.length > 0,
+    };
+  }
+
+  async setRepositoryRootDirectory(
+    userId: string,
+    repositoryId: string,
+    directoryPath: string,
+  ): Promise<void> {
+    const repository = this.repositories.get(repositoryId);
+    if (!repository || repository.userId !== userId) throw new Error('Repository not found');
+    repository.rootDirectory = directoryPath;
+    repository.updatedAt = isoNow();
+    this.repositories.set(repositoryId, repository);
+  }
+
   async detect(repositoryId: string, _branch: string): Promise<GitDetection> {
     const detectionFor: Record<string, GitDetection | null> = {
       repo_storefront: {

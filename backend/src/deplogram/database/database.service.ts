@@ -595,4 +595,27 @@ export class DatabaseService implements OnModuleInit {
   ): Promise<{ status: number; durationMs: number; body: unknown }> {
     return this.db.tryApi(request);
   }
+
+  // ── Git repository directory listing ───────────────────────────────────────
+
+  getDirectoryContents(
+    userId: string,
+    repositoryId: string,
+    path: string,
+    branch: string,
+  ): Promise<{
+    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
+    currentPath: string;
+    hasParent: boolean;
+  }> {
+    return this.db.getDirectoryContents(userId, repositoryId, path, branch);
+  }
+
+  setRepositoryRootDirectory(
+    userId: string,
+    repositoryId: string,
+    directoryPath: string,
+  ): Promise<void> {
+    return this.db.setRepositoryRootDirectory(userId, repositoryId, directoryPath);
+  }
 }
