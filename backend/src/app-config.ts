@@ -42,6 +42,7 @@ export function configureApp(app: INestApplication): void {
     'https://www.deplogram.app',
     'https://console.deplogram.app',
     'https://deplogram.onrender.com',
+    'http://localhost:3000',
   ];
   app.enableCors({
     origin: allowedOrigins.length
