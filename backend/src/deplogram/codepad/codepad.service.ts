@@ -15,6 +15,7 @@ export class CodePadService {
   }
 
   async getPad(userId: string, id: string): Promise<CodePad> {
+    if (!(await this.store.ownsPad(userId, id))) throw new NotFoundException('That pad does not exist.');
     const pad = await this.store.getPad(id);
     if (!pad) throw new NotFoundException('That pad does not exist.');
     return pad;
@@ -29,12 +30,14 @@ export class CodePadService {
   }
 
   async updatePad(userId: string, id: string, name: string): Promise<CodePad> {
+    await this.getPad(userId, id);
     const pad = await this.store.updatePad(id, name);
     if (!pad) throw new NotFoundException('That pad does not exist.');
     return pad;
   }
 
   async deletePad(userId: string, id: string): Promise<void> {
+    await this.getPad(userId, id);
     const deleted = await this.store.deletePad(id);
     if (!deleted) throw new NotFoundException('That pad does not exist.');
   }
@@ -45,6 +48,7 @@ export class CodePadService {
     path: string,
     content: string,
   ): Promise<CodePadFile> {
+    await this.getPad(userId, id);
     const saved = await this.store.savePadFile(id, path, content);
     if (!saved) throw new NotFoundException('That pad does not exist.');
     return saved;
@@ -56,6 +60,7 @@ export class CodePadService {
     from: string,
     to: string,
   ): Promise<CodePad> {
+    await this.getPad(userId, id);
     const result = await this.store.renamePadFile(id, from, to);
     if (result === 'exists') {
       throw new ConflictException(`There's already a file called ${to}.`);
@@ -65,6 +70,7 @@ export class CodePadService {
   }
 
   async deletePadFile(userId: string, id: string, path: string): Promise<CodePad> {
+    await this.getPad(userId, id);
     const pad = await this.store.deletePadFile(id, path);
     if (!pad) throw new NotFoundException('That pad does not exist.');
     return pad;
@@ -73,6 +79,7 @@ export class CodePadService {
   // ── runs ──────────────────────────────────────────────────────────────────────
 
   async startRun(userId: string, padId: string): Promise<{ id: string }> {
+    await this.getPad(userId, padId);
     const id = await this.store.startPadRun(padId);
     if (!id) throw new NotFoundException('That pad does not exist.');
     return { id };
@@ -87,6 +94,7 @@ export class CodePadService {
     done: boolean;
     exitCode: number | null;
   }> {
+    if (!(await this.store.ownsRun(userId, runId))) throw new NotFoundException('That run does not exist.');
     const logs = await this.store.getRunLogs(runId, after);
     if (!logs) throw new NotFoundException('That run does not exist.');
     return logs;
@@ -95,6 +103,7 @@ export class CodePadService {
   // ── deploy ────────────────────────────────────────────────────────────────────
 
   async deployPad(userId: string, padId: string): Promise<{ project: ProjectSummary; deployment: Deployment }> {
+    await this.getPad(userId, padId);
     const result = await this.store.deployPad(padId);
     if (!result) throw new NotFoundException('That pad does not exist.');
     return result;
