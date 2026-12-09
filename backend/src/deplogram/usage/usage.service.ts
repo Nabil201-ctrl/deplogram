@@ -191,7 +191,7 @@ export class UsageService {
   private usedStatic(
     limitId: UsageLimitId,
     buildMinutes: number,
-    buildArtifactStorageBytes: number,
+    bandwidthBytes: number,
     objectStorageBytes: number,
     _projectIds: Set<string>,
     deployments: import('../types.js').Deployment[],
@@ -204,7 +204,9 @@ export class UsageService {
       case 'bandwidth':
         return bandwidthBytes;
       case 'build_artifact_storage':
-        return buildArtifactStorageBytes;
+        // Build artifact bytes are not exposed by the current storage adapter.
+        // Do not misreport object storage as artifact storage.
+        return 0;
       case 'object_storage':
         return objectStorageBytes;
     }
