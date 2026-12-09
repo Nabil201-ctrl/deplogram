@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 
 import { cn } from "@/lib/utils"
-import { formatRelativeTime } from "@/lib/format"
+import { formatRelativeTime, shortSha } from "@/lib/format"
 import type { ActivityEvent, ActivityType } from "@/features/activity/activity"
 import { deploymentHref } from "@/features/deployments/components/use-deployment-actions"
 import { Icon, type IconName } from "@/components/shared/icon"
@@ -109,7 +109,7 @@ export function ActivityItem({ event, compact = false, className }: { event: Act
             href={event.project?.id ? deploymentHref({ id: d.id, projectId: event.project.id }) : "#"}
             className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
           >
-            <span className="font-mono text-foreground/80">{d.sha}</span>
+            <span className="shrink-0 font-mono text-foreground/80" title={d.sha}>{shortSha(d.sha)}</span>
             <span className="truncate">{d.message}</span>
           </Link>
         )}

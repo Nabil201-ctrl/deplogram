@@ -2,7 +2,7 @@
 
 import * as React from "react"
 
-import { formatRelativeTime } from "@/lib/format"
+import { formatRelativeTime, shortSha } from "@/lib/format"
 import { runtimes } from "@/content/runtimes"
 import { useDeployments, type Deployment, type DeploymentTrigger } from "@/features/deployments/deployments"
 import { useProjects } from "@/features/projects/projects"
@@ -131,7 +131,7 @@ export function DeploymentsTable({ projectId }: { projectId?: string }) {
             {/* On small screens the hidden columns' essentials fold in here. */}
             <span className="truncate font-mono text-xs text-muted-foreground md:hidden">
               {!projectId && <span className="font-sans sm:hidden">{d.projectName} · </span>}
-              {d.commit.sha} · {d.commit.branch}
+              {shortSha(d.commit.sha)} · {d.commit.branch}
             </span>
           </span>
         ),
@@ -169,7 +169,7 @@ export function DeploymentsTable({ projectId }: { projectId?: string }) {
         hideBelow: "md",
         className: "w-28",
         skeleton: "w-16",
-        cell: (d) => <span className="font-mono text-xs">{d.commit.sha}</span>,
+        cell: (d) => <span className="font-mono text-xs" title={d.commit.sha}>{shortSha(d.commit.sha)}</span>,
       },
       {
         id: "branch",

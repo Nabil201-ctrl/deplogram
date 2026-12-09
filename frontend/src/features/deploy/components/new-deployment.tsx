@@ -13,6 +13,7 @@ import { DeployConfig } from "@/features/deploy/components/deploy-config"
 import { deploymentHref } from "@/features/deployments/components/use-deployment-actions"
 import { notify } from "@/components/feedback"
 import { Form, UnsavedChangesGuard, useFormDraft, useZodForm } from "@/components/forms"
+import { Skeleton } from "@/components/ui/skeleton"
 
 /** A runtime's documented defaults, minus placeholders like "—" or "CMD from Dockerfile". */
 function runtimeDefaults(runtimeId: string) {
@@ -21,24 +22,35 @@ function runtimeDefaults(runtimeId: string) {
   return { build: real(runtime?.buildCommand), start: real(runtime?.startCommand), port: /^\d+$/.test(runtime?.port ?? "") ? runtime!.port : "" }
 }
 
-function EmptyPane() {
+function ConfigSkeleton() {
   return (
-    <div className="relative flex min-h-[28rem] flex-1 items-center justify-center overflow-hidden">
-      <div aria-hidden className="pointer-events-none absolute inset-0 bg-dot-grid opacity-60 mask-fade-edges" />
-      <div className="relative grid justify-items-center gap-2 text-center">
-        <p className="text-sm font-medium">Choose a repository</p>
-        <p className="max-w-64 text-sm text-muted-foreground">Its branch, detected runtime and settings open here, ready to deploy.</p>
-        <p className="mt-2 font-mono text-[0.6875rem] text-muted-foreground">↑ ↓ to move · Enter to open</p>
+    <div className="overflow-hidden rounded-2xl border border-border/70 bg-card">
+      <div className="flex items-center justify-between border-b border-border/60 px-4 py-3 sm:px-6">
+        <div className="flex items-center gap-3">
+          <Skeleton className="h-8 w-28 rounded-full" />
+          <Skeleton className="h-9 w-52 rounded-lg" />
+        </div>
+        <Skeleton className="h-4 w-36" />
+      </div>
+      <div className="grid gap-6 p-4 sm:p-6">
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} className="h-[4.25rem] rounded-xl" />
+          ))}
+        </div>
+        <Skeleton className="h-10 w-full rounded-xl" />
+        <Skeleton className="h-64 w-full rounded-xl" />
       </div>
     </div>
   )
 }
 
 /**
- * New deployment, as one screen: repositories on the left, the chosen one's deployment on the
- * right — facts, runtime, settings, environment — and Deploy. Detection pre-fills the runtime and
- * its commands without overwriting edits; the chosen repository is in the URL; a draft (minus
- * secret values) survives refreshes; leaving with unsaved input asks first.
+ * New deployment, adaptive single-screen flow:
+ * - No repository chosen yet: full-width repository picker (no dead empty pane).
+ * - Repository chosen (?repo=): focused single-screen configuration with an inline repository
+ *   switcher and sticky Deploy bar. Detection pre-fills without clobbering edits; drafts survive
+ *   refreshes (minus secret values); leaving with unsaved input asks first.
  */
 export function NewDeployment() {
   const router = useRouter()
@@ -52,13 +64,14 @@ export function NewDeployment() {
   })
 
   const values = useWatch({ control: form.control }) as NewDeploymentValues
-  const { data: repositories } = useRepositories("")
+  const reposQuery = useRepositories("")
+  const repositories = reposQuery.data
   const repository = repositories?.find((r) => r.id === values.repositoryId)
   const branches = useBranches(values.repositoryId || undefined)
   const detection = useDetection(values.repositoryId || undefined, values.branch || undefined, values.rootDirectory || "")
   const create = useCreateProject()
 
-  // ── Choosing a repository ─────────────────────────────────────────────────────────
+  // ── Choosing / clearing a repository ──────────────────────────────────────────────
   const autoName = React.useRef("")
   const autoRuntime = React.useRef("")
   const lastFill = React.useRef<{ build: string; start: string; port: string } | null>(null)
@@ -81,7 +94,16 @@ export function NewDeployment() {
     [form, pathname, router]
   )
 
-  // Arriving with ?repo= (a shared link, a refresh without a draft).
+  const clearSelection = React.useCallback(() => {
+    draft.clear()
+    form.reset(newDeploymentDefaults)
+    autoName.current = ""
+    autoRuntime.current = ""
+    lastFill.current = null
+    router.replace(pathname, { scroll: false })
+  }, [draft, form, pathname, router])
+
+  // Arriving with ?repo= (a shared link or refresh without a draft).
   const fromUrl = searchParams.get("repo")
   React.useEffect(() => {
     if (!fromUrl || form.getValues("repositoryId")) return
@@ -155,26 +177,34 @@ export function NewDeployment() {
     router.push(deploymentHref(result.deployment))
   }
 
-  return (
-    <Form form={form} onSubmit={onSubmit} className="grid gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:items-start xl:grid-cols-[22rem_minmax(0,1fr)]">
-      <RepoList selectedId={values.repositoryId} onSelect={choose} className="max-h-[26rem] lg:sticky lg:top-20 lg:max-h-[calc(100dvh-7rem)]" />
+  const awaitingSelectedRepo = Boolean((fromUrl || values.repositoryId) && reposQuery.isPending && !repository)
 
-      <section aria-label="Deployment settings" className="flex min-h-[28rem] flex-col overflow-clip rounded-2xl border border-border/70 bg-card">
-        {repository ? (
+  return (
+    <Form form={form} onSubmit={onSubmit} className="grid gap-4">
+      {awaitingSelectedRepo ? (
+        <ConfigSkeleton />
+      ) : repository ? (
+        <section
+          aria-label="Deployment settings"
+          className="animate-in flex flex-col overflow-clip rounded-2xl border border-border/70 bg-card duration-500 fade-in slide-in-from-bottom-1 ease-out-expo motion-reduce:animate-none"
+        >
           <DeployConfig
             key={repository.id}
             repository={repository}
+            repositories={repositories}
+            onSelectRepository={choose}
+            onBack={clearSelection}
             branches={branches.data}
             branchesLoading={branches.isPending}
             detection={detection.data}
             detecting={detection.isFetching && !detection.data}
             submitting={form.formState.isSubmitting}
           />
-        ) : (
-          <EmptyPane />
-        )}
-      </section>
-      <UnsavedChangesGuard when={form.formState.isDirty && !form.formState.isSubmitSuccessful} />
+        </section>
+      ) : (
+        <RepoList onSelect={choose} />
+      )}
+      <UnsavedChangesGuard when={Boolean(repository) && form.formState.isDirty && !form.formState.isSubmitSuccessful} />
     </Form>
   )
 }

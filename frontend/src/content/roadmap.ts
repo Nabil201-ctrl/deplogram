@@ -1,10 +1,10 @@
 export type RoadmapStatus = "done" | "now" | "next" | "later"
 
 export const roadmapStatusLabel: Record<RoadmapStatus, string> = {
-  done: "Complete",
-  now: "In progress",
+  done: "Shipped",
+  now: "Live now",
   next: "Up next",
-  later: "Later",
+  later: "Planned",
 }
 
 export type RoadmapPhase = {
@@ -16,51 +16,61 @@ export type RoadmapPhase = {
   items: readonly string[]
 }
 
-// Honest status only. Brief: frontend largely established; backend/infrastructure being aligned.
-// TODO: update statuses as work lands — never publish dates the team hasn't committed to.
 export const roadmap: readonly RoadmapPhase[] = [
   {
     phase: "01",
-    name: "Foundation",
-    title: "Product direction & design",
+    name: "Core Engine",
+    title: "Deployment pipeline & eight runtimes",
     status: "done",
-    description: "The MVP scope is defined and the core experience is designed.",
-    items: ["Scope: deployment, Galley, CodePad, storage, 6 utilities, 4 APIs", "Deploy flow and workspace designed", "Eight supported runtimes selected"],
+    description: "GitHub repo import, monorepo root picking, runtime auto-detection, live build logs, and explicit deployment lifecycle states.",
+    items: [
+      "Vite, Next.js, Node.js, Python, PHP, Go, Static Sites & Docker",
+      "Explicit lifecycle (QUEUED → BUILDING → BUILT → DEPLOYING → RUNNING)",
+      "Managed free-tier compute auto-allocation & instant HTTPS routing",
+    ],
   },
   {
     phase: "02",
-    name: "Platform",
-    title: "Building the platform",
-    status: "now",
-    description: "The deployment infrastructure: builders, containers, routing, logs and health checks behind a simple deploy flow.",
+    name: "Your Galley",
+    title: "Unified developer workspace",
+    status: "done",
+    description: "Everything developers reach for daily, sitting directly beside their live projects and deployments.",
     items: [
-      "Deploy engine and lifecycle (QUEUED → RUNNING)",
-      "Reliable builds and runs for all eight runtimes",
-      "Your Galley, CodePad and storage",
-      "Infrastructure alignment",
+      "CodePad in-browser editor with Run, Preview & Deploy",
+      "Workspace Storage with folders, uploads & usage meters",
+      "Encrypted environment variables with .env drag-and-drop import",
+      "Six browser utilities & four workspace APIs on one key",
     ],
   },
   {
     phase: "03",
-    name: "Early access",
-    title: "Private early access",
-    status: "next",
-    description: "Accounts are open — create one and start deploying on a stable platform.",
-    items: ["Create an account and deploy", "Usage limits in place", "Direct feedback from early users"],
+    name: "Launch v1.0",
+    title: "Official public launch",
+    status: "now",
+    description: "Open sign-ups with GitHub & Google authentication, real-time traffic and compute telemetry, and production stability.",
+    items: [
+      "Open account creation — no waitlist",
+      "Live traffic overview, activity feed & compute telemetry",
+      "Instant redeploy and build-artifact preservation",
+    ],
   },
   {
     phase: "04",
-    name: "Launch",
-    title: "Public launch",
-    status: "later",
-    description: "Open sign-ups once the platform has proven itself with early users.",
-    items: ["Open sign-ups", "Full documentation", "Status page"],
+    name: "Scale",
+    title: "Teams, custom domains & multi-region",
+    status: "next",
+    description: "Expanding collaboration and edge reach while keeping the interface calm and fast.",
+    items: [
+      "Team workspaces with role-based permissions",
+      "Custom domains with automated TLS renewal",
+      "Multi-region compute targets & preview deployments per PR",
+    ],
   },
 ]
 
-/** Not in the first release — stated plainly. */
+/** Transparent scope boundaries as of v1.0 launch. */
 export const notYet: readonly string[] = [
-  "Custom domains",
-  "Runtimes beyond the supported eight",
-  "General-purpose website hosting (cPanel, WordPress)",
+  "Team workspaces & RBAC (shipping in Phase 04)",
+  "Automated custom domain TLS provisioning",
+  "Legacy shared hosting (cPanel, WordPress)",
 ]

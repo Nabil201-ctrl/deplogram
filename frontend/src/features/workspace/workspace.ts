@@ -35,3 +35,25 @@ export const currentWorkspaceQuery = () =>
 export function useCurrentWorkspace() {
   return useQuery(currentWorkspaceQuery())
 }
+
+const isGeneratedIdName = (name: string, viewerId?: string) => {
+  const trimmed = name.trim()
+  if (!trimmed) return true
+  if (/^(user|usr|ws|workspace)_[a-z0-9]+/i.test(trimmed)) return true
+  if (viewerId && trimmed.startsWith(viewerId)) return true
+  return false
+}
+
+/** Human-friendly workspace label; replaces leaked raw ID slugs (e.g. "user_..."). */
+export function workspaceDisplayName(
+  workspace?: Pick<Workspace, "name" | "kind"> | null,
+  viewer?: { id?: string; name?: string | null; email?: string | null } | null,
+): string {
+  const raw = workspace?.name?.trim()
+  if (raw && !isGeneratedIdName(raw, viewer?.id)) return raw
+  const viewerName = viewer?.name?.trim()
+  if (viewerName) return viewerName
+  const emailPrefix = viewer?.email?.split("@")[0]?.trim()
+  if (emailPrefix) return emailPrefix
+  return "Your Galley"
+}

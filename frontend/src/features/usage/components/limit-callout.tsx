@@ -26,6 +26,14 @@ const consequence: Record<UsageLimit["id"], { reached: string; near: string }> =
     reached: "Uploads are paused. Delete files you no longer need to make room.",
     near: "Uploads pause when you reach the limit.",
   },
+  build_artifact_storage: {
+    reached: "New builds are paused until old build artifacts are cleared or your plan is upgraded.",
+    near: "Build artifact storage is nearly full.",
+  },
+  object_storage: {
+    reached: "File uploads are paused. Delete files you no longer need to make room.",
+    near: "File uploads pause once you reach the object storage limit.",
+  },
 }
 
 /**

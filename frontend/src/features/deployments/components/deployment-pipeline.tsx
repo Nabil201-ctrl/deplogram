@@ -3,7 +3,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
-import { formatRelativeTime } from "@/lib/format"
+import { formatRelativeTime, shortSha } from "@/lib/format"
 import type { BuildStep, Deployment } from "@/features/deployments/deployments"
 import { Icon, type IconName } from "@/components/shared/icon"
 import { StatusDot, type StatusMotion, type StatusTone } from "@/components/shared/status-dot"
@@ -101,7 +101,7 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
       ),
       detail: (
         <>
-          <span className="text-foreground">{commit.sha}</span> <span className="text-muted-foreground">{commit.message}</span>
+          <span className="text-foreground" title={commit.sha}>{shortSha(commit.sha)}</span> <span className="text-muted-foreground">{commit.message}</span>
         </>
       ),
       detailMono: true,
@@ -116,7 +116,7 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
       detail: `$ ${config.buildCommand ?? "no build command"}`,
       detailMono: true,
       status: rollback
-        ? `Reused the build of ${commit.sha}`
+        ? `Reused the build of ${shortSha(commit.sha)}`
         : { done: "Built", current: "Building…", failed: "Build failed", pending: state === "QUEUED" ? "Queued — waiting for a builder" : "Waiting", skipped: "Skipped", live: "Built" }[buildState],
       state: buildState,
       since: build.since,

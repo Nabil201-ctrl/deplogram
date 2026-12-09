@@ -5,8 +5,8 @@ import { cn } from "@/lib/utils"
 export type SegmentedOption<T extends string> = { value: T; label: React.ReactNode; count?: number }
 
 /**
- * A segmented control: options on a sunken track, the selected one raised. For switching a view
- * (range, filter) — not for navigation. Counts show as "Label · 3".
+ * A segmented control: options on a sunken pill track, the selected one raised.
+ * Explicitly matches Button height (h-9 default, h-8 sm) and full pill radius.
  */
 export function Segmented<T extends string>({
   value,
@@ -25,7 +25,15 @@ export function Segmented<T extends string>({
   className?: string
 }) {
   return (
-    <div role="tablist" aria-label={label} className={cn("surface-sunken inline-flex gap-0.5 rounded-xl p-1", size === "sm" ? "text-xs" : "text-sm", className)}>
+    <div
+      role="tablist"
+      aria-label={label}
+      className={cn(
+        "surface-sunken inline-flex items-center gap-0.5 rounded-full p-1",
+        size === "sm" ? "h-8 text-xs" : "h-9 text-sm",
+        className,
+      )}
+    >
       {options.map((option) => {
         const selected = option.value === value
         return (
@@ -36,9 +44,9 @@ export function Segmented<T extends string>({
             aria-selected={selected}
             onClick={() => onChange(option.value)}
             className={cn(
-              "rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-              size === "sm" ? "px-2.5 py-1" : "px-3 py-1.5",
-              selected ? "surface-raised text-foreground" : "border border-transparent text-muted-foreground hover:text-foreground"
+              "inline-flex h-full items-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+              size === "sm" ? "px-3" : "px-3.5",
+              selected ? "surface-raised text-foreground" : "border border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             {option.label}

@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 
 import { cn } from "@/lib/utils"
-import { formatRelativeTime } from "@/lib/format"
+import { formatRelativeTime, shortSha } from "@/lib/format"
 import { runtimes } from "@/content/runtimes"
 import { useProjects, type ProjectSummary } from "@/features/projects/projects"
 import { DeploymentStatus } from "@/features/deployments/components/deployment-status"
@@ -83,7 +83,7 @@ function ProjectCard({ project, index }: { project: ProjectSummary; index: numbe
             <span className="text-[0.6875rem] tracking-wide text-muted-foreground uppercase">Latest</span>
             {project.latest ? (
               <p className="truncate text-sm">
-                <span className="font-mono text-[0.8rem]">{project.latest.sha}</span> <span className="text-muted-foreground">{project.latest.message}</span>
+                <span className="font-mono text-[0.8rem]" title={project.latest.sha}>{shortSha(project.latest.sha)}</span> <span className="text-muted-foreground">{project.latest.message}</span>
               </p>
             ) : (
               <p className="text-sm text-muted-foreground">No deployments yet</p>
@@ -158,7 +158,7 @@ export function ProjectsList() {
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Filter projects" className="surface-sunken flex gap-0.5 rounded-xl p-1 text-sm">
+        <div role="tablist" aria-label="Filter projects" className="surface-sunken inline-flex h-9 items-center gap-0.5 rounded-full p-1 text-sm">
           {tabs.map(([id, label]) => (
             <button
               key={id}
@@ -166,20 +166,20 @@ export function ProjectsList() {
               role="tab"
               aria-selected={filter === id}
               onClick={() => setFilter(id)}
-              className={cn("rounded-lg px-3 py-1.5 transition-colors", filter === id ? "surface-raised text-foreground" : "border border-transparent text-muted-foreground hover:text-foreground")}
+              className={cn("inline-flex h-full items-center rounded-full px-3.5 transition-colors", filter === id ? "surface-raised text-foreground" : "border border-transparent text-muted-foreground hover:text-foreground")}
             >
               {label} <span className="text-muted-foreground tabular-nums">· {isPending ? "–" : projects.filter(matches[id]).length}</span>
             </button>
           ))}
         </div>
         <label className="relative ml-auto flex w-full items-center sm:w-64">
-          <Icon name="search" size="xs" className="pointer-events-none absolute left-3 text-muted-foreground" />
+          <Icon name="search" size="xs" className="pointer-events-none absolute left-3.5 text-muted-foreground" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search projects"
             aria-label="Search projects"
-            className="surface-sunken h-9 w-full rounded-lg pr-3 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="surface-sunken h-9 w-full rounded-full pr-4 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
           />
         </label>
       </div>

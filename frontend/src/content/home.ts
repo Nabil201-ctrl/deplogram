@@ -1,80 +1,150 @@
+import type { IconName } from "@/content/types"
+
 /**
- * Homepage section copy. Lists (runtimes, tools, roadmap…) live in their own content files.
- * Section titles for Deploy, CodePad, Storage and Utilities & APIs, and the hero line, are the brand
- * lines defined in the product brief §2 — everything else stays plain and technical.
- * `*word*` in a title renders in the brand ink.
+ * Official-launch homepage and marketing copy.
+ * Visual-first: short, scannable headlines and labels that pair with live animated illustrations.
+ * `*word*` in a title renders in the brand ink (`--brand-ink`).
  */
 export const homeCopy = {
   hero: {
-    announcement: {
-      label: "NairaCloud is open — create an account",
-      cta: "Join the space",
-      href: "/signup",
+    headline: "Deploy production apps.\nZero cloud clutter.",
+    description:
+      "Connect GitHub, pick a runtime, and ship to a live HTTPS URL in seconds.",
+    primaryCta: "Start deploying",
+    secondaryCta: "Explore Deploy",
+  },
+  trust: {
+    lead: "Ship on",
+    highlight: "8 production runtimes.",
+    tail: "From a solo weekend project to a full production stack.",
+    includedLabel: "Included underneath:",
+    capabilities: [
+      { label: "Zero-config", icon: "scan-search" as IconName },
+      { label: "Live logs", icon: "scroll-text" as IconName },
+      { label: "TLS routing", icon: "shield" as IconName },
+      { label: "CodePad", icon: "code" as IconName },
+      { label: "Storage", icon: "database" as IconName },
+      { label: "One-key APIs", icon: "plug" as IconName },
+    ],
+  },
+  bento: {
+    title: "More than *deployment.*",
+    description:
+      "Every stage from commit to live traffic is observable, animated in real time, and wired into one cohesive platform.",
+    cta: { label: "Explore Deploy", href: "/deploy" },
+    cards: {
+      pipeline: {
+        title: "Explicit Build Pipeline",
+        description: "Watch commits move through QUEUED, BUILDING, BUILT, DEPLOYING and RUNNING — zero guesswork.",
+        meta: "5 lifecycle states",
+        href: "/deploy",
+      },
+      telemetry: {
+        title: "Live Traffic & Telemetry",
+        description: "Per-second request bars, latency, error rates, and container CPU/RAM right beside every project.",
+        meta: "Real-time stream",
+        href: "/deploy",
+      },
+      detect: {
+        title: "Zero-Config Detection",
+        description: "Point at any repository or monorepo folder — we detect your runtime, commands, and .env keys.",
+        meta: "Instant inspect",
+        href: "/runtimes",
+      },
+      runtimes: {
+        title: "Eight Production Runtimes",
+        description: "Vite, Next.js, Node.js, Python, PHP, Go, Static Sites, and Docker — dependable out of the box.",
+        meta: "8 runtimes",
+        href: "/runtimes",
+      },
+      routing: {
+        title: "Instant HTTPS & Edge Routing",
+        description: "Every live deployment automatically receives a routed TLS endpoint on *.deplogram.app.",
+        meta: "TLS included",
+        href: "/deploy",
+      },
     },
-    headline: "Build, deploy and run your apps on one lightweight developer cloud.",
-    description:
-      "Connect a GitHub repository, choose from eight runtimes and get a live URL in minutes — with a workspace, code editor, storage, utilities and APIs in the same place.",
-    points: ["8 runtimes", "One workspace", "Early access"],
   },
-  runtimes: {
-    eyebrow:
-      "Vite · Next.js · Node.js · Python · PHP · Go · Static Sites · Docker",
-  },
-  console: {
-    eyebrow: "Deployment",
-    title: "From push to *Running.*",
+  ship: {
+    title: "Built for *how you ship.*",
     description:
-      "Every deployment moves through explicit states, with build and runtime logs alongside and a deployment URL at the end.",
-  },
-  /** The case for NairaCloud over a big cloud — DRAFT, to be agreed with product. */
-  why: {
-    eyebrow: "Why NairaCloud",
-    title: "A developer cloud that stays *out of your way.*",
-    description:
-      "Big clouds give you everything and ask you to configure all of it. NairaCloud does fewer things, and makes each one straightforward.",
-    points: [
+      "Push from GitHub, write directly inside CodePad, or bring a Dockerfile — every path runs on the same reliable engine.",
+    workflows: [
       {
-        title: "Lightweight by design",
-        description: "A focused set of products instead of a catalogue of cloud services. Less to learn, less to configure.",
-        icon: "feather",
+        id: "git" as const,
+        eyebrow: "GitHub Integration",
+        title: "Push to deploy",
+        description: "Connect public or private repos. Pick a branch or subdirectory, and every push ships automatically.",
+        href: "/deploy",
       },
       {
-        title: "Eight runtimes, made reliable",
-        description: "Vite, Next.js, Node.js, Python, PHP, Go, Static Sites and Docker — dependable before we add a ninth.",
-        icon: "layers",
+        id: "codepad" as const,
+        eyebrow: "CodePad Editor",
+        title: "Write & ship in browser",
+        description: "Prototype an API or landing page in a full Monaco editor with Run, Preview, and one-click Deploy.",
+        href: "/codepad",
       },
       {
-        title: "Deployments you can read",
-        description: "Every deploy moves through clear states with build and runtime logs, so you know what failed and why.",
-        icon: "activity",
+        id: "docker" as const,
+        eyebrow: "Container Native",
+        title: "Bring any Dockerfile",
+        description: "Custom binaries, background workers, or niche stacks — if it runs in a container, it runs here.",
+        href: "/runtimes#docker",
+      },
+    ],
+    deepDives: {
+      secrets: {
+        title: "Encrypted secrets & one-key APIs",
+        description:
+          "Import an entire .env file with live diff preview, and call OTP, Email, Image, and QR APIs with a single workspace key.",
+        href: "/tools",
+      },
+      rollbacks: {
+        title: "Safe rollouts & instant rollbacks",
+        description:
+          "Every build artifact is preserved. If a release misbehaves, roll back to a proven deployment in one click.",
+        href: "/deploy",
+      },
+    },
+  },
+  suite: {
+    title: "Everything in *Your Galley.*",
+    description: "Your deployments sit front and centre — backed by the everyday tools developers actually open.",
+    items: [
+      {
+        id: "codepad" as const,
+        title: "CodePad",
+        description: "In-browser editor with live Run, Preview, and Deploy.",
+        href: "/codepad",
       },
       {
-        title: "Everything in one place",
-        description: "Write code, keep files and call APIs next to the projects they belong to — no extra accounts to stitch together.",
-        icon: "layout",
+        id: "storage" as const,
+        title: "Storage",
+        description: "Folders, instant uploads, and usage meters beside your apps.",
+        href: "/storage",
+      },
+      {
+        id: "utilities" as const,
+        title: "Developer Utilities",
+        description: "JSON, JWT, Base64, Regex, Cron, and Webhook inspector.",
+        href: "/tools#utilities",
+      },
+      {
+        id: "apis" as const,
+        title: "Platform APIs",
+        description: "OTP, transactional Email, Image transform, and QR codes.",
+        href: "/tools#apis",
       },
     ],
   },
-  /** Your Galley, explained in words — the areas of the workspace. */
-  workspace: [
-    { title: "Projects", description: "Every project with its runtime, state and live URL at a glance.", icon: "folder" },
-    { title: "Deployments", description: "History, logs and redeploys for each project.", icon: "rocket" },
-    { title: "CodePad", description: "A familiar in-browser editor with Run, Save, Preview and Deploy.", icon: "code" },
-    { title: "Storage", description: "Files and folders with clear usage, beside your projects.", icon: "database" },
-    { title: "Utilities", description: "Six everyday developer tools, no install needed.", icon: "wrench" },
-    { title: "APIs", description: "OTP, email, image transform and QR codes with one key.", icon: "plug" },
-  ],
-  platform: {
-    eyebrow: "The platform",
-    title: "Deployment at the core. *A focused toolkit around it.*",
-    description:
-      "NairaCloud is deliberately lightweight: a small set of dependable products instead of a long catalogue of cloud services.",
+  runtimes: {
+    eyebrow: "Vite · Next.js · Node.js · Python · PHP · Go · Static Sites · Docker",
   },
   deploy: {
     eyebrow: "Deploy",
-    title: "Serve and test your work *seamlessly.*",
+    title: "From repository to *live URL* in seconds.",
     description:
-      "Source, runtime, configuration, deployment, live. The interface stays simple while the platform handles builds, containers, routing and health checks.",
+      "Connect GitHub, verify the detected runtime and settings, and watch your deployment stream live with full logs and health checks.",
   },
   lifecycle: {
     eyebrow: "Deployment lifecycle",
@@ -86,45 +156,45 @@ export const homeCopy = {
     eyebrow: "Your Galley",
     title: "One workspace for every project.",
     description:
-      "Projects, deployments, CodePad, storage, utilities, APIs and settings — with projects and deployments first.",
+      "Projects, deployments, CodePad, storage, utilities, APIs and settings — engineered for speed and clarity.",
   },
   codepad: {
     eyebrow: "CodePad",
-    title: "Your exquisite code utensil for your *craftsmanship.*",
+    title: "Write, run, and deploy *without leaving the browser.*",
     description:
-      "An in-browser editor built on an open-source editor foundation. Run, save, preview and deploy without leaving your workspace.",
+      "A serious in-browser editor built on Monaco. Run code, preview live output, save snapshots, and deploy straight to production.",
   },
   storage: {
     eyebrow: "Storage",
-    title: "Finished your craft? Now *refrigerate.*",
+    title: "Object & file storage *beside your projects.*",
     description:
-      "Developer-oriented file and object storage beside your projects: usage, folders, upload, search, sort and deletion.",
+      "Upload assets, organise folders, search instantly, and track workspace storage usage without spinning up a separate cloud bucket.",
   },
   tools: {
     eyebrow: "Utilities & APIs",
-    title: "The right condiments for your *code recipe.*",
+    title: "Six utilities and four APIs, *ready on day one.*",
     description:
-      "Six developer utilities and four APIs that complement your projects. A small set, chosen for everyday use.",
+      "Everyday developer utilities in your browser and production OTP, Email, Image, and QR APIs behind a single workspace key.",
   },
   principles: {
     eyebrow: "Principles",
     title: "Built to be dependable.",
-    description:
-      "The decisions behind the product — and the things we deliberately left out.",
+    description: "The architectural decisions behind Deplogram — and the cloud complexity we deliberately keep out of your way.",
   },
   roadmap: {
     eyebrow: "Roadmap",
-    title: "Where NairaCloud is today.",
-    description:
-      "NairaCloud is an MVP in active development. Here's the current status, without dates we haven't committed to.",
+    title: "Shipped in v1.0, and *what comes next.*",
+    description: "Deplogram is live. Here is everything available today and what we are building next.",
   },
   cta: {
-    title: "Get early access to NairaCloud.",
+    title: "Deploy your first app today.",
     description:
-      "Create an account and start deploying. Your workspace, code editor, storage, utilities and APIs are ready when you are.",
+      "Create a free account, connect your GitHub repository, and go from commit to a live HTTPS URL in under a minute.",
+    primary: "Start deploying",
+    secondary: "Explore Deploy",
   },
   faq: {
     eyebrow: "FAQ",
-    title: "Frequently asked questions",
+    title: "Questions before you deploy.",
   },
-} as const;
+} as const

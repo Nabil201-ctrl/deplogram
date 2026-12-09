@@ -44,7 +44,7 @@ export function SectionHeader({
         <AccentText text={title} />
       </Heading>
       {description && (
-        <p className="font-heading mt-4 max-w-2xl text-lead text-pretty text-muted-foreground">
+        <p className="mt-4 max-w-2xl font-sans text-lead tracking-tight text-pretty text-muted-foreground">
           {description}
         </p>
       )}

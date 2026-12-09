@@ -25,7 +25,7 @@ export const metadata = createMetadata({
 export default function ToolsPage() {
   return (
     <>
-      <SimpleHero title={homeCopy.tools.title} primary={{ label: "Join the space", href: "/signup" }} secondary={{ label: "Try the utilities", href: "#utilities" }} />
+      <SimpleHero title={homeCopy.tools.title} primary={{ label: "Start deploying", href: "/signup" }} secondary={{ label: "Try the utilities", href: "#utilities" }} />
 
       <SectionWrapper spacing="compact" className="pt-0">
         <Container>
@@ -54,7 +54,7 @@ export default function ToolsPage() {
           <SectionHeader
             eyebrow="4 APIs"
             title="Four APIs, *one key.*"
-            description="Create a key in your Galley and call any of them. Requests and responses below are illustrative — the reference ships with early access."
+            description="Create a workspace API key in Your Galley and call any of them straight from your apps."
           />
           <div className="mt-12 sm:mt-16">
             <ScreenSwitch

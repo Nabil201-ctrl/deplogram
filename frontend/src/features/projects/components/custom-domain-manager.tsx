@@ -3,49 +3,49 @@
 import * as React from "react"
 import { z } from "zod"
 
-import { apiFetch } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
-import { notify } from "@/components/feedback"
+import { errorMessage, notify, useConfirm } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
-import { Separator } from "@/components/ui/separator"
+import { CopyButton } from "@/components/shared/copy-button"
 import { Icon } from "@/components/shared/icon"
+import { StatusDot } from "@/components/shared/status-dot"
 import { Form, useZodForm } from "@/components/forms"
+import { useRemoveCustomDomain, useSetCustomDomains, useVerifyCustomDomains } from "@/features/projects/projects"
 
 const domainSchema = z.object({
-  domain: z.string().min(1, "Enter a domain name").refine(
-    (d) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(d),
-    "Enter a valid domain (e.g. example.com or www.example.com)"
-  ),
+  domain: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(1, "Enter a domain name")
+    .refine(
+      (d) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d),
+      "Enter a valid domain (e.g. shop.example.com)",
+    ),
 })
 
-function DomainBadge({ status }: { status: "pending" | "verified" | "failed" }) {
-  const config: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
-    pending: { label: "Pending", variant: "outline" },
-    verified: { label: "Verified", variant: "secondary" },
-    failed: { label: "Failed", variant: "destructive" },
-  }
-  const cfg = config[status]
+function DomainStatus({ status }: { status: "pending" | "verified" | "failed" }) {
+  const tone = status === "verified" ? "success" : status === "failed" ? "danger" : "muted"
+  const label = status === "verified" ? "Verified" : status === "failed" ? "Failed" : "Pending DNS"
   return (
-    <Badge variant={cfg.variant} className="text-xs">
-      <span className="flex items-center gap-1.5">
-        {status === "verified" ? <Icon name="check" size="xs" /> : status === "failed" ? <Icon name="circle-alert" size="xs" /> : null}
-        {cfg.label}
-      </span>
-    </Badge>
+    <span className="surface-sunken inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs text-muted-foreground">
+      <StatusDot tone={tone} motion={status === "verified" ? "live" : "still"} size="sm" />
+      <span>{label}</span>
+    </span>
   )
 }
 
-function DnsRecord({ label, name, value }: { label: string; name: string | undefined; value: string | undefined }) {
-  if (!name || !value) return null
+function DnsRecordRow({ type, name, value }: { type: string; name: string; value: string }) {
   return (
-    <div className="flex items-start gap-3 p-3 rounded-lg border border-border/60 bg-muted/40 text-sm">
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      <div className="flex-1 min-w-0">
-        <span className="block text-xs font-mono text-muted-foreground">{name}</span>
-        <span className="block text-xs font-mono">{value}</span>
-      </div>
+    <div className="surface-sunken flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-xs">
+      <span className="surface-band rounded-md px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-muted-foreground">{type}</span>
+      <span className="font-mono text-muted-foreground">{name}</span>
+      <span className="text-muted-foreground/50">→</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-foreground" title={value}>
+        {value}
+      </span>
+      <CopyButton value={value} label="Copy" />
     </div>
   )
 }
@@ -53,132 +53,120 @@ function DnsRecord({ label, name, value }: { label: string; name: string | undef
 export function CustomDomainManager({ project }: { project: { id: string; name: string; customDomains?: string[] | null } }) {
   const form = useZodForm(domainSchema, { defaultValues: { domain: "" } })
   const { register, formState } = form
+  const setDomains = useSetCustomDomains(project.id)
+  const removeDomainMutation = useRemoveCustomDomain(project.id)
+  const verifyDomainsMutation = useVerifyCustomDomains(project.id)
+  const confirm = useConfirm()
 
   const domains: string[] = project.customDomains ?? []
-  const [inputDomain, setInputDomain] = React.useState("")
 
-  const addDomain = async () => {
-    const value = inputDomain.trim().toLowerCase()
+  const addDomain = async ({ domain }: { domain: string }) => {
+    const value = domain.trim().toLowerCase()
     if (!value) return
+    if (domains.includes(value)) {
+      form.setError("domain", { message: `${value} is already attached to this project.` })
+      return
+    }
     try {
-      await apiFetch(`/v1/projects/${project.id}/custom-domains`, {
-        method: "PUT",
-        json: { domains: [...domains, value] },
-        schema: z.object({ id: z.string() }),
-      })
-      setInputDomain("")
-      notify.success(`Added ${value}`, { description: "Configure your DNS records, then click Verify." })
-    } catch {
-      notify.error(`Failed to add ${value}`)
+      await setDomains.mutateAsync([...domains, value])
+      form.reset({ domain: "" })
+      notify.success(`Added ${value}`, { description: "Add the DNS records below, then click Verify DNS." })
+    } catch (caught) {
+      notify.error(caught instanceof Error ? caught : new Error(errorMessage(caught)), { title: `Failed to add ${value}` })
     }
   }
 
-  const removeDomain = async (domain: string) => {
-    try {
-      await apiFetch(`/v1/projects/${project.id}/custom-domains/${encodeURIComponent(domain)}`, {
-        method: "DELETE",
-        schema: z.object({ id: z.string() }),
-      })
-      notify.success(`Removed ${domain}`)
-    } catch {
-      notify.error(`Failed to remove ${domain}`)
-    }
+  const removeDomain = (domain: string) => {
+    void confirm({
+      tone: "destructive",
+      title: `Remove ${domain}?`,
+      description: "Traffic for this domain will stop routing to this project.",
+      confirmLabel: "Remove domain",
+      action: async () => {
+        await removeDomainMutation.mutateAsync(domain)
+        notify.success(`Removed ${domain}`)
+      },
+    })
   }
 
   const verifyDomains = async () => {
     try {
-      await apiFetch(`/v1/projects/${project.id}/custom-domains/verify`, {
-        method: "POST",
-        schema: z.object({ id: z.string() }),
-      })
-      notify.success("Verified domains")
-    } catch {
-      notify.error("Verification failed")
+      await verifyDomainsMutation.mutateAsync()
+      notify.success("DNS verification checked")
+    } catch (caught) {
+      notify.error(caught instanceof Error ? caught : new Error(errorMessage(caught)), { title: "Verification failed" })
     }
   }
 
   return (
-    <section className="grid gap-4">
-      <section className="border border-border/60 rounded-xl bg-card p-4">
-        <div className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium">Custom domains</h2>
-          <p className="text-xs text-muted-foreground">
-            Add your own domain (e.g. shop.example.com). Point its DNS at your project, then verify.
-          </p>
-        </div>
+    <section className="grid gap-3">
+      <div className="grid gap-0.5">
+        <h2 className="text-sm font-medium">Custom domains</h2>
+        <p className="text-xs text-muted-foreground">Attach your own domain, add the DNS records at your registrar, then verify.</p>
+      </div>
 
-        <Form form={form} onSubmit={async (values) => { await addDomain(); }} className="gap-3">
-          <div className="flex items-center gap-2">
-            <input
+      <div className="grid gap-3 rounded-2xl border border-border/70 bg-card p-4">
+        <Form form={form} onSubmit={addDomain} className="gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Input
               {...register("domain")}
               placeholder="shop.example.com"
-              className={settingInputClass("flex-1 rounded-l-none")}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={Boolean(formState.errors.domain)}
+              className="flex-1 font-mono"
             />
-            <Button type="submit" disabled={formState.isSubmitting}>
-              Add domain
+            <Button type="submit" variant="outline" loading={setDomains.isPending || formState.isSubmitting}>
+              <Icon name="plus" /> Add domain
             </Button>
           </div>
+          {formState.errors.domain?.message && <p className="px-2 text-xs text-destructive">{formState.errors.domain.message}</p>}
         </Form>
 
         {domains.length > 0 && (
-          <div className="mt-4 border-t border-border/60 pt-4">
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <h3 className="text-sm font-medium">Your domains</h3>
-              <Button variant="outline" size="sm" onClick={verifyDomains} disabled={false}>
-                Verify DNS
+          <div className="grid gap-3 border-t border-border/50 pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Configured domains</h3>
+              <Button variant="outline" size="sm" loading={verifyDomainsMutation.isPending} onClick={() => void verifyDomains()}>
+                <Icon name="refresh" /> Verify DNS
               </Button>
             </div>
-            <div className="space-y-2">
-              {domains.map((d) => (
-                <div key={d} className="flex items-center justify-between gap-4 p-2 rounded-lg border border-border/60 bg-muted/10">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="text-sm font-medium truncate">{d}</span>
-                    <DomainBadge status="pending" />
-                  </div>
-                  <Button variant="destructive" size="sm" onClick={() => void removeDomain(d)}>
-                    Remove
-                  </Button>
-                </div>
-              ))}
-            </div>
+
+            <ul className="grid gap-2.5">
+              {domains.map((d) => {
+                const parts = d.split(".")
+                const isRoot = parts.length === 2
+                return (
+                  <li key={d} className={cn("surface-raised grid gap-3 rounded-xl p-3.5")}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="truncate font-mono text-sm font-medium">{d}</span>
+                        <DomainStatus status="pending" />
+                      </div>
+                      <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" onClick={() => removeDomain(d)}>
+                        <Icon name="trash" size="xs" /> Remove
+                      </Button>
+                    </div>
+                    <div className="grid gap-1.5">
+                      {isRoot ? (
+                        <>
+                          <DnsRecordRow type="A" name="@" value="1.2.3.4" />
+                          <DnsRecordRow type="TXT" name="@" value={`deplogram-domain-verification=${d}`} />
+                        </>
+                      ) : (
+                        <>
+                          <DnsRecordRow type="CNAME" name={parts[0]} value="app.deplogram.app" />
+                          <DnsRecordRow type="TXT" name={`_deplogram.${parts[0]}`} value={`deplogram-domain-verification=${d}`} />
+                        </>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
           </div>
         )}
-      </section>
-
-      {domains.length > 0 && (
-        <section className="border border-border/60 rounded-xl bg-card p-4">
-          <h2 className="text-sm font-medium mb-3">DNS setup</h2>
-          <p className="text-xs text-muted-foreground mb-4">
-            Add the following DNS records at your domain registrar. Verification may take a few minutes after DNS propagates.
-          </p>
-          {domains.map((d) => {
-            const parts = d.split(".")
-            const isRoot = parts.length === 2
-            return (
-              <div key={d} className="mb-4 border border-border/60 rounded-lg p-3">
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="text-sm font-medium">{d}</span>
-                </div>
-                {isRoot ? (
-                  <div className="space-y-1">
-                    <DnsRecord label="A Record" name="@" value="1.2.3.4" />
-                    <DnsRecord label="TXT Record" name="@" value={`deplogram-domain-verification=${d}`} />
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    <DnsRecord label="CNAME Record" name={parts[0]} value="app.deplogram.app" />
-                    <DnsRecord label="TXT Record" name={`_deplogram.${parts[0]}`} value={`deplogram-domain-verification=${d}`} />
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </section>
-      )}
+      </div>
     </section>
   )
-}
-
-function settingInputClass(extra: string = "") {
-  return cn("flex-1 bg-background border border-input rounded-md px-3 py-2 text-sm ring-offset-background file:border-0 file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50", extra)
 }

@@ -28,7 +28,7 @@ export const metadata = createMetadata({
 export default function DeployPage() {
   return (
     <>
-      <SimpleHero title="Serve and test your work seamlessly." primary={{ label: "Join the space", href: "/signup" }} secondary={{ label: "See the runtimes", href: "/runtimes" }} />
+      <SimpleHero title={homeCopy.deploy.title} primary={{ label: "Start deploying", href: "/signup" }} secondary={{ label: "See the runtimes", href: "/runtimes" }} />
 
       <SectionWrapper spacing="compact" className="pt-0">
         <Container>

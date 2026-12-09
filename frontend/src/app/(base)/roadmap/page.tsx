@@ -14,7 +14,7 @@ import { SectionHeader } from "@/components/marketing/section-header"
 
 export const metadata = createMetadata({
   title: "Product roadmap",
-  description: "Where NairaCloud is right now: what's done, what's being built, and what comes with early access and launch.",
+  description: "What shipped in Deplogram v1.0 and what is coming next for teams, custom domains, and multi-region compute.",
   path: "/roadmap",
 })
 
@@ -22,7 +22,7 @@ export const metadata = createMetadata({
 export default function RoadmapPage() {
   return (
     <>
-      <SimpleHero title={homeCopy.roadmap.title} primary={{ label: "Join the space", href: "/signup" }} secondary={{ label: "Contact us", href: "/contact" }} />
+      <SimpleHero title={homeCopy.roadmap.title} primary={{ label: "Start deploying", href: "/signup" }} secondary={{ label: "Contact us", href: "/contact" }} />
 
       <SectionWrapper spacing="compact" className="pt-0">
         <Container>

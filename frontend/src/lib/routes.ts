@@ -4,7 +4,6 @@ import { posts } from "@/content/blog"
 export function publicRoutes(): { path: string; lastModified?: string; priority: number }[] {
   return [
     { path: "/", priority: 1 },
-    { path: "/waitlist", priority: 0.9 },
     { path: "/deploy", priority: 0.9 },
     { path: "/runtimes", priority: 0.8 },
     { path: "/codepad", priority: 0.8 },

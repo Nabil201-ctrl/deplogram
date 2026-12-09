@@ -1,7 +1,8 @@
 import type { Metadata } from "next"
 
-import { Page, PageHeader } from "@/components/app-shell/page"
-import { InfrastructureSshKeysManager } from "@/features/infrastructure/components/ssh-keys-manager"
+import { Page, PageHeader, PageSection } from "@/components/app-shell/page"
+import { Callout } from "@/components/feedback"
+import { AddSshKeyButton, InfrastructureSshKeysManager } from "@/features/infrastructure/components/ssh-keys-manager"
 
 export const metadata: Metadata = {
   title: "Infrastructure SSH keys",
@@ -9,12 +10,18 @@ export const metadata: Metadata = {
 
 export default function InfrastructureSshKeysPage() {
   return (
-    <Page width="narrow">
+    <Page>
       <PageHeader
         title="Infrastructure SSH keys"
-        description="Manage the public keys used to access compute resources across this workspace."
+        description="Public keys authorised on servers provisioned in this workspace."
+        actions={<AddSshKeyButton />}
       />
       <InfrastructureSshKeysManager />
+      <PageSection>
+        <Callout tone="info" icon="lock" title="Public keys only">
+          Register your OpenSSH public key once and attach it to new instances automatically. Never paste a private key — supports Ed25519, RSA, ECDSA, and security-key formats.
+        </Callout>
+      </PageSection>
     </Page>
   )
 }

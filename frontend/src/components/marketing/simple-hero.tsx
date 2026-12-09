@@ -1,43 +1,43 @@
-import Link from "next/link";
+import Link from "next/link"
 
-import { cn } from "@/lib/utils";
-import { buttonVariants } from "@/components/ui/button";
-import { Container } from "@/components/shared/container";
-import { Icon } from "@/components/shared/icon";
-import { FadeInUp } from "@/components/shared/motion/fade-in-up";
-import { TextReveal } from "@/components/shared/motion/text-reveal";
+import { cn } from "@/lib/utils"
+import { buttonVariants } from "@/components/ui/button"
+import { Container } from "@/components/shared/container"
+import { Icon } from "@/components/shared/icon"
+import { FadeInUp } from "@/components/shared/motion/fade-in-up"
+import { TextReveal } from "@/components/shared/motion/text-reveal"
+import { EmberShader } from "@/components/marketing/ember-shader"
 
-type HeroAction = { label: string; href?: string; onClick?: () => void };
+type HeroAction = { label: string; href?: string; onClick?: () => void }
 
 type SimpleHeroProps = {
   /** Headline; `*highlight*` markers are ignored here — this hero stays plain. */
-  title: string;
-  primary: HeroAction;
-  secondary?: HeroAction;
-};
+  title: string
+  primary: HeroAction
+  secondary?: HeroAction
+}
 
-/** Minimal centred page opener: one big headline, two pill buttons, nothing else. */
+/** Subpage opener backed by the Deplogram ember silk shader, one headline and two pill buttons. */
 export function SimpleHero({ title, primary, secondary }: SimpleHeroProps) {
   return (
-    <header className="relative overflow-hidden pt-40 pb-24 sm:pt-48 sm:pb-32">
-      <Container className="flex flex-col items-center text-center">
+    <header className="relative -mt-14 overflow-hidden pt-36 pb-20 sm:pt-44 sm:pb-28">
+      <EmberShader speed={0.7} fade="bottom" className="absolute inset-0 opacity-75" />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-linear-to-b from-background/70 via-background/25 to-transparent"
+      />
+      <Container className="relative flex flex-col items-center text-center">
         <TextReveal
           as="h1"
           immediate
           text={title.replaceAll("*", "")}
           className="max-w-4xl font-heading text-display font-medium text-balance"
         />
-        <FadeInUp
-          delay={0.3}
-          className="mt-10 flex flex-wrap items-center justify-center gap-3"
-        >
+        <FadeInUp delay={0.28} className="mt-8 flex flex-wrap items-center justify-center gap-2.5">
           {primary.href ? (
             <Link
-              href={primary.href!}
-              className={cn(
-                buttonVariants({ variant: "inverted", size: "lg" }),
-                "group h-11 px-6 text-base",
-              )}
+              href={primary.href}
+              className={cn(buttonVariants({ variant: "default", size: "sm" }), "group px-4 text-[0.8125rem]")}
             >
               {primary.label}
               <Icon
@@ -47,11 +47,9 @@ export function SimpleHero({ title, primary, secondary }: SimpleHeroProps) {
             </Link>
           ) : (
             <button
+              type="button"
               onClick={primary.onClick}
-              className={cn(
-                buttonVariants({ variant: "inverted", size: "lg" }),
-                "group h-11 px-6 text-base",
-              )}
+              className={cn(buttonVariants({ variant: "default", size: "sm" }), "group px-4 text-[0.8125rem]")}
             >
               {primary.label}
               <Icon
@@ -60,12 +58,12 @@ export function SimpleHero({ title, primary, secondary }: SimpleHeroProps) {
               />
             </button>
           )}
-          {secondary && (
+          {secondary && secondary.href && (
             <Link
-              href={secondary.href!}
+              href={secondary.href}
               className={cn(
-                buttonVariants({ variant: "secondary", size: "lg" }),
-                "h-11 px-6 text-base",
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "bg-card/65 px-4 text-[0.8125rem] backdrop-blur-md",
               )}
             >
               {secondary.label}
@@ -74,5 +72,5 @@ export function SimpleHero({ title, primary, secondary }: SimpleHeroProps) {
         </FadeInUp>
       </Container>
     </header>
-  );
+  )
 }

@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 
 import { cn } from "@/lib/utils"
-import { formatCompact, formatDuration, formatPercent, formatRelativeTime } from "@/lib/format"
+import { formatCompact, formatDuration, formatPercent, formatRelativeTime, shortSha } from "@/lib/format"
 import { siteConfig } from "@/lib/site"
 import { useProject, useProjectMetrics, type Project } from "@/features/projects/projects"
 import { useDeployment, useDeployments, type Deployment } from "@/features/deployments/deployments"
@@ -64,8 +64,8 @@ function CurrentDeployment({ project }: { project: Project }) {
         <>
           <div className="grid gap-1">
             <p className="line-clamp-2 text-sm font-medium">{d.commit.message}</p>
-            <p className="truncate font-mono text-xs text-muted-foreground">
-              {d.commit.sha} · {d.commit.branch} · {d.commit.author.name}
+            <p className="truncate font-mono text-xs text-muted-foreground" title={d.commit.sha}>
+              {shortSha(d.commit.sha)} · {d.commit.branch} · {d.commit.author.name}
             </p>
           </div>
           <dl className="surface-sunken grid grid-cols-2 divide-x divide-border/50 rounded-xl text-xs">
@@ -184,9 +184,9 @@ function Frame({ d, index }: { d: Deployment; index: number }) {
           <span className="text-muted-foreground">{formatRelativeTime(d.createdAt)}</span>
         </span>
         <span className="line-clamp-2 min-h-10 text-sm">{d.commit.message}</span>
-        <span className="flex items-center justify-between gap-2 font-mono text-[0.6875rem] text-muted-foreground">
-          <span>{d.commit.sha}</span>
-          <span className="truncate">{d.commit.branch}</span>
+        <span className="flex min-w-0 items-center justify-between gap-2 font-mono text-[0.6875rem] text-muted-foreground">
+          <span className="shrink-0" title={d.commit.sha}>{shortSha(d.commit.sha)}</span>
+          <span className="min-w-0 truncate">{d.commit.branch}</span>
         </span>
       </Link>
       {/* Where this frame sits on the rail. */}

@@ -61,7 +61,7 @@ export const projectSummarySchema = z.object({
       txt: z.object({ name: z.string(), value: z.string() }).optional(),
     }).optional(),
     createdAt: z.string(),
-  })),
+  })).optional().default([]),
 })
 export type ProjectSummary = z.infer<typeof projectSummarySchema>
 
@@ -392,25 +392,27 @@ export function useWorkspaceTraffic() {
 
 
 /** DELETE /v1/projects/:id - delete a project and free its instance capacity */
-export const deleteProjectMutation = () =>
-  useMutation({
+export const deleteProjectMutation = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
     mutationFn: (id: string) =>
       apiFetch(`/v1/projects/${id}`, {
-        method: 'DELETE',
-        schema: z.object({ id: z.string() }),
+        method: "DELETE",
+        schema: z.object({ id: z.string() }).nullable(),
       }),
+    onSuccess: (_result, id) => {
+      queryClient.removeQueries({ queryKey: projectKeys.detail(id) })
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: projectKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ["usage"] }),
+        queryClient.invalidateQueries({ queryKey: ["git"] }),
+      ])
+    },
   })
+}
 
 export function useDeleteProject() {
-  const queryClient = useQueryClient()
   const mutation = deleteProjectMutation()
-  const deleteProject = async (id: string) => {
-    const result = await mutation.mutateAsync(id)
-    // Remove from project lists
-    queryClient.removeQueries({ queryKey: projectKeys.list() })
-    queryClient.removeQueries({ queryKey: projectKeys.detail(id) })
-    queryClient.invalidateQueries({ queryKey: projectKeys.all })
-    return result
-  }
+  const deleteProject = (id: string) => mutation.mutateAsync(id)
   return { deleteProject, mutateAsync: mutation.mutateAsync, pending: mutation.isPending }
 }

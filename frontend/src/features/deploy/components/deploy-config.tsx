@@ -2,14 +2,14 @@
 
 import * as React from "react"
 import { useFormContext, useFormState, useWatch } from "react-hook-form"
+import { z } from "zod"
 
 import { cn } from "@/lib/utils"
-import { formatRelativeTime } from "@/lib/format"
+import { formatRelativeTime, shortSha } from "@/lib/format"
 import { siteConfig } from "@/lib/site"
 import { runtimes } from "@/content/runtimes"
-import { staticRuntimes, useNameAvailability, type Branch, type Detection, type Repository } from "@/features/deploy/deploy"
 import { apiFetch } from "@/lib/api-client"
-import { z } from "zod"
+import { staticRuntimes, useNameAvailability, type Branch, type Detection, type Repository } from "@/features/deploy/deploy"
 import { projectNameSchema, type NewDeploymentValues } from "@/features/deploy/components/schema"
 import { EnvTable } from "@/features/deploy/components/env-table"
 import { RootDirectoryPicker } from "@/features/deploy/components/root-directory-picker"
@@ -20,6 +20,83 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { FormRootError } from "@/components/forms"
 import { SettingRow, SettingsTable, settingInputClass } from "@/components/shared/settings-table"
+
+// ── Repository switcher in config header ───────────────────────────────────────────
+
+function RepoSwitcher({
+  repository,
+  repositories,
+  onSelect,
+}: {
+  repository: Repository
+  repositories?: Repository[]
+  onSelect: (repo: Repository) => void
+}) {
+  const [filter, setFilter] = React.useState("")
+  const [owner, name] = repository.fullName.split("/")
+  const list = repositories ?? []
+  const q = filter.trim().toLowerCase()
+  const filtered = q ? list.filter((r) => r.fullName.toLowerCase().includes(q)) : list
+
+  return (
+    <DropdownMenu onOpenChange={(open) => !open && setFilter("")}>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`Repository: ${repository.fullName}`}
+            className="surface-raised inline-flex h-9 max-w-full min-w-0 items-center gap-2 rounded-lg px-3 text-left text-sm transition-colors outline-none hover:bg-[color-mix(in_oklab,var(--surface-raised),var(--foreground)_5%)] focus-visible:ring-2 focus-visible:ring-ring/50"
+          />
+        }
+      >
+        <Icon name={repository.private ? "shield" : "github"} size="xs" className="shrink-0 text-muted-foreground" />
+        <span className="min-w-0 truncate">
+          {owner && <span className="text-muted-foreground">{owner}/</span>}
+          <span className="font-medium text-foreground">{name ?? repository.fullName}</span>
+        </span>
+        <Icon name="chevrons-up-down" size="xs" className="shrink-0 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-80 p-1.5">
+        {list.length > 6 && (
+          <div className="mb-1.5 px-0.5">
+            <label className="relative flex items-center">
+              <Icon name="search" size="xs" className="pointer-events-none absolute left-2.5 text-muted-foreground" />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                placeholder="Switch repository"
+                aria-label="Filter repositories"
+                className="surface-sunken h-8 w-full rounded-full pr-3 pl-8 text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+              />
+            </label>
+          </div>
+        )}
+        <div className="max-h-64 overflow-y-auto">
+          {filtered.length === 0 ? (
+            <p className="px-2.5 py-4 text-center text-xs text-muted-foreground">No repositories match.</p>
+          ) : (
+            filtered.map((r) => {
+              const [rOwner, rName] = r.fullName.split("/")
+              const active = r.id === repository.id
+              return (
+                <DropdownMenuItem key={r.id} onClick={() => onSelect(r)}>
+                  <Icon name={r.private ? "shield" : "github"} size="xs" className="shrink-0 text-muted-foreground" />
+                  <span className="grid min-w-0 flex-1">
+                    <span className="truncate text-xs font-medium">{rName ?? r.fullName}</span>
+                    {rOwner && <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">{rOwner}</span>}
+                  </span>
+                  {r.projectId && <span className="size-1.5 shrink-0 rounded-full bg-success" title="Already deployed" />}
+                  {active && <Icon name="check" size="xs" className="shrink-0" />}
+                </DropdownMenuItem>
+              )
+            })
+          )}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 // ── Fact tiles ─────────────────────────────────────────────────────────────────────
 
@@ -144,87 +221,111 @@ const workspaceComputeResourceSchema = z.object({
   region: z.string().nullable(),
 })
 
-function DeploymentTargetSelector() {
+function ComputeTargetRow() {
   const { control, register, setValue } = useFormContext<NewDeploymentValues>()
   const selectedId = useWatch({ control, name: "targetInstanceId" })
   const [instances, setInstances] = React.useState<z.infer<typeof workspaceComputeResourceSchema>[]>([])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState(false)
-  const running = instances.filter((instance) => instance.status === "running")
+  const running = React.useMemo(() => instances.filter((instance) => instance.status === "running"), [instances])
   const isAuto = !selectedId || selectedId === "auto"
+  const activeInstance = running.find((instance) => instance.id === selectedId)
 
   React.useEffect(() => {
     let active = true
     setLoading(true)
     apiFetch("/v1/infrastructure/resources?kind=instance", {
       schema: z.array(workspaceComputeResourceSchema),
-    }).then((items) => {
-      if (active) {
-        setInstances(items)
-        setError(false)
-      }
-    }).catch(() => {
-      if (active) setError(true)
-    }).finally(() => {
-      if (active) setLoading(false)
     })
-    return () => { active = false }
+      .then((items) => {
+        if (active) {
+          setInstances(items)
+          setError(false)
+        }
+      })
+      .catch(() => {
+        if (active) setError(true)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [])
 
-  // Default to automatic free-tier allocation. Only keep a chosen instance if
-  // it is still running in this workspace.
+  // Default to automatic free-tier allocation. Only keep a chosen instance if still running.
   React.useEffect(() => {
-    if (!selectedId || selectedId === "auto") return
+    if (loading || !selectedId || selectedId === "auto") return
     if (running.some((instance) => instance.id === selectedId)) return
     setValue("targetInstanceId", "auto", { shouldDirty: true, shouldValidate: true })
-  }, [selectedId, running, setValue])
+  }, [loading, selectedId, running, setValue])
+
+  const label = isAuto
+    ? "Free tier · auto-allocate"
+    : activeInstance
+      ? `${activeInstance.name} · ${activeInstance.provider}${activeInstance.region ? ` · ${activeInstance.region}` : ""}`
+      : "Free tier · auto-allocate"
 
   return (
-    <div className="grid gap-3">
-      <input type="hidden" {...register("targetInstanceId")} />
-      <div className="surface-raised grid gap-2 rounded-xl border border-border/60 p-3.5">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <Icon name="server" size="sm" />
-          Managed compute
-          <span className="ml-auto rounded-full border border-border px-2 py-px text-[0.6875rem]">Workspace</span>
-        </div>
-        {loading ? (
-          <p className="text-xs text-muted-foreground">Loading workspace compute instances…</p>
+    <SettingRow
+      label="Compute"
+      error={error ? "Couldn't load workspace instances — free-tier auto-allocation will be used." : undefined}
+      aside={
+        loading ? (
+          <Spinner className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : isAuto ? (
+          <span className="shrink-0 font-mono text-[0.6875rem] text-success">auto</span>
         ) : (
-          <label className="grid gap-1.5 text-xs text-muted-foreground">
-            Deploy to
-            <select
-              value={isAuto ? "auto" : selectedId}
-              onChange={(event) => setValue("targetInstanceId", event.target.value, { shouldDirty: true, shouldValidate: true })}
-              className="h-10 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
-            >
-              <option value="auto">Free tier — allocate automatically</option>
-              {running.map((instance) => (
-                <option key={instance.id} value={instance.id}>
-                  {instance.name} · {instance.provider}{instance.region ? ` · ${instance.region}` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {error && (
-          <p className="text-xs text-destructive">Couldn't load existing instances — free-tier allocation still works.</p>
-        )}
-        {isAuto && (
-          <p className="flex items-start gap-1.5 rounded-lg bg-success/[0.06] px-2.5 py-2 text-xs text-success">
-            <Icon name="sparkles" size="xs" className="mt-0.5 shrink-0" />
-            <span>
-              You&apos;re on the free tier. We&apos;ll allocate a free compute instance for this app automatically — no server setup needed.
+          <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">instance</span>
+        )
+      }
+    >
+      <input type="hidden" {...register("targetInstanceId")} />
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              disabled={loading}
+              className={cn(inlineInput, "flex items-center justify-between gap-2 text-left")}
+            />
+          }
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Icon name="server" size="xs" className="shrink-0 text-muted-foreground" />
+            <span className="truncate">{loading ? "Loading compute targets…" : label}</span>
+          </span>
+          <Icon name="chevrons-up-down" size="xs" className="shrink-0 text-muted-foreground" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-80">
+          <DropdownMenuItem onClick={() => setValue("targetInstanceId", "auto", { shouldDirty: true, shouldValidate: true })}>
+            <Icon name="sparkles" size="xs" className="text-muted-foreground" />
+            <span className="grid min-w-0 flex-1">
+              <span className="truncate text-xs font-medium">Free tier — auto-allocate</span>
+              <span className="truncate text-[0.6875rem] text-muted-foreground">Provision managed compute automatically</span>
             </span>
-          </p>
-        )}
-      </div>
-      <div className="flex items-center gap-2 rounded-xl border border-dashed border-border/70 px-3.5 py-3 text-sm text-muted-foreground">
-        <Icon name="terminal" size="sm" />
-        External server (SSH)
-        <span className="ml-auto rounded-full border border-border px-2 py-px text-[0.6875rem]">Not ready</span>
-      </div>
-    </div>
+            {isAuto && <Icon name="check" size="xs" className="shrink-0" />}
+          </DropdownMenuItem>
+          {running.map((instance) => (
+            <DropdownMenuItem
+              key={instance.id}
+              onClick={() => setValue("targetInstanceId", instance.id, { shouldDirty: true, shouldValidate: true })}
+            >
+              <Icon name="server" size="xs" className="text-muted-foreground" />
+              <span className="grid min-w-0 flex-1">
+                <span className="truncate font-mono text-xs">{instance.name}</span>
+                <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">
+                  {instance.provider}
+                  {instance.region ? ` · ${instance.region}` : ""}
+                </span>
+              </span>
+              {selectedId === instance.id && <Icon name="check" size="xs" className="shrink-0" />}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SettingRow>
   )
 }
 
@@ -238,9 +339,10 @@ function ConfigSettings({ repositoryId, branch }: { repositoryId: string; branch
       <SettingRow label="Project name" htmlFor="cfg-name" error={errors.name?.message} aside={<NameStatus />}>
         <span className="flex min-w-0 flex-1 items-center">
           <input id="cfg-name" {...register("name")} aria-invalid={Boolean(errors.name)} autoComplete="off" spellCheck={false} placeholder="my-project" className={cn(inlineInput, "rounded-r-none")} />
-          <span className="surface-band flex h-8 items-center rounded-r-md px-2 font-mono text-[0.8125rem] text-muted-foreground">.{siteConfig.deployDomain}</span>
+          <span className="surface-band flex h-8 shrink-0 items-center rounded-r-md px-2 font-mono text-[0.8125rem] text-muted-foreground">.{siteConfig.deployDomain}</span>
         </span>
       </SettingRow>
+      <ComputeTargetRow />
       <SettingRow label="Install" htmlFor="cfg-install">
         <input id="cfg-install" {...register("installCommand")} spellCheck={false} placeholder="npm ci" className={inlineInput} />
       </SettingRow>
@@ -284,7 +386,7 @@ function ConfigSettings({ repositoryId, branch }: { repositoryId: string; branch
 function Section({ title, meta, children }: { title: string; meta?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="grid gap-2.5">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-medium">{title}</h3>
         {meta && <span className="font-mono text-[0.6875rem] text-muted-foreground">{meta}</span>}
       </div>
@@ -301,7 +403,7 @@ function DeployBar({ submitting }: { submitting: boolean }) {
   const full = live ? live.used >= live.limit : false
   const emptyValues = (useWatch({ control, name: "env" }) ?? []).filter((row) => row?.key && !row.value).length
   return (
-    <div className="surface-sunken sticky bottom-0 z-10 border-t border-border/60 px-4 py-3 sm:px-5">
+    <div className="surface-sunken sticky bottom-0 z-10 border-t border-border/60 px-4 py-3 sm:px-6">
       <FormRootError className="mb-3" />
       {full && <p className="mb-2 text-xs text-destructive">All {live!.limit} live deployments on your plan are in use. Take a project offline to deploy another.</p>}
       {emptyValues > 0 && (
@@ -330,12 +432,15 @@ function DeployBar({ submitting }: { submitting: boolean }) {
 }
 
 /**
- * The detail pane for the chosen repository: facts first (branch, commit, detected runtime),
- * then the runtime, the settings as an editable table, the environment, and a sticky bar with
- * the URL and Deploy. Compact on purpose — every value is visible and editable in place.
+ * Single-screen deployment configuration for the chosen repository: header with back + repo
+ * switcher, fact tiles (branch, commit, detected runtime, env), runtime chips, unified settings
+ * table (including compute target), environment table, and sticky Deploy bar.
  */
 export function DeployConfig({
   repository,
+  repositories,
+  onSelectRepository,
+  onBack,
   branches,
   branchesLoading,
   detection,
@@ -343,6 +448,9 @@ export function DeployConfig({
   submitting,
 }: {
   repository: Repository
+  repositories?: Repository[]
+  onSelectRepository: (repo: Repository) => void
+  onBack: () => void
   branches?: Branch[]
   branchesLoading: boolean
   detection?: Detection
@@ -353,29 +461,39 @@ export function DeployConfig({
   const branchName = useWatch({ control, name: "branch" })
   const head = branches?.find((b) => b.name === branchName)
   const detectedRuntime = runtimes.find((r) => r.id === detection?.runtime)
-  const [owner, name] = repository.fullName.split("/")
 
   return (
     <div className="flex min-h-full flex-col">
-      <div className="grid gap-6 p-4 sm:p-5">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="grid gap-0.5">
-            <h2 className="text-xl font-medium tracking-tight">{name}</h2>
-            <p className="font-mono text-xs text-muted-foreground">
-              {owner}/{name} · {repository.private ? "private" : "public"} · updated {formatRelativeTime(repository.updatedAt)}
-            </p>
-          </div>
-          {repository.projectId && (
-            <span className="rounded-md border border-border/70 px-2 py-1 text-xs text-muted-foreground">Already deployed — this creates a second project</span>
-          )}
-        </header>
+      {/* Top context strip: return to list or switch repository inline */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3 sm:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button type="button" variant="ghost" size="sm" onClick={onBack} className="-ml-1.5 px-2.5 text-muted-foreground hover:text-foreground">
+            <Icon name="arrow-left" size="xs" />
+            Repositories
+          </Button>
+          <span aria-hidden className="text-muted-foreground/40">/</span>
+          <RepoSwitcher repository={repository} repositories={repositories} onSelect={onSelectRepository} />
+        </div>
 
-        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
+          <span>{repository.private ? "private" : "public"}</span>
+          <span aria-hidden>·</span>
+          <span>updated {formatRelativeTime(repository.pushedAt ?? repository.updatedAt)}</span>
+          {repository.projectId && (
+            <span className="rounded-full border border-border/70 px-2 py-0.5 font-sans text-[0.6875rem] text-muted-foreground">
+              Already deployed — creates a second project
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="grid gap-6 p-4 sm:p-6">
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <BranchTile branches={branches} loading={branchesLoading} />
           <Tile label="Commit" icon="git-commit">
             {head ? (
               <>
-                {head.commit.sha} <span className="font-sans text-muted-foreground">{head.commit.message}</span>
+                <span title={head.commit.sha}>{shortSha(head.commit.sha)}</span> <span className="font-sans text-muted-foreground">{head.commit.message}</span>
               </>
             ) : (
               "…"
@@ -398,10 +516,6 @@ export function DeployConfig({
             {detecting ? "…" : detection?.envExample.length ? `${detection.envExample.length} variables` : <span className="font-sans text-muted-foreground">None</span>}
           </Tile>
         </div>
-
-        <Section title="Deployment target">
-          <DeploymentTargetSelector />
-        </Section>
 
         <Section title="Runtime" meta={detectedRuntime ? `detected from ${detection?.evidence}` : undefined}>
           <RuntimeSegment detected={detection?.runtime} />

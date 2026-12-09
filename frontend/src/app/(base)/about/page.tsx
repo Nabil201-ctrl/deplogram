@@ -10,8 +10,8 @@ import { SectionHeader } from "@/components/marketing/section-header"
 import { StoryBlock } from "@/components/marketing/story-block"
 
 export const metadata = createMetadata({
-  title: "About NairaCloud",
-  description: "NairaCloud is a lightweight developer cloud, operated by NairaCloud — deployment at the core, a compact kit around it.",
+  title: "About Deplogram",
+  description: "Deplogram is a lightweight developer cloud built by NairaCloud — deployment at the core, with a focused toolkit around it.",
   path: "/about",
 })
 
@@ -19,7 +19,7 @@ export default function AboutPage() {
   const { hero, story, quote } = aboutCopy
   return (
     <>
-      <SimpleHero title={hero.title} primary={{ label: "Join the space", href: "/signup" }} secondary={{ label: "Contact us", href: "/contact" }} />
+      <SimpleHero title={hero.title} primary={{ label: "Start deploying", href: "/signup" }} secondary={{ label: "Contact us", href: "/contact" }} />
       <StoryBlock eyebrow="Our story" title={story.title} paragraphs={story.paragraphs} mission={quote} />
       <SectionWrapper>
         <Container>

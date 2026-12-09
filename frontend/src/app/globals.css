@@ -325,10 +325,16 @@
 :root {
   --app-frame: oklch(0.955 0 0);
   --app-panel: oklch(1 0 0);
+  --mkt-card: oklch(0.99 0 0);
+  --mkt-stage: oklch(0.955 0 0);
+  --mkt-elevated: oklch(1 0 0);
 }
 .dark {
   --app-frame: oklch(0.15 0 0);
   --app-panel: oklch(0.225 0 0);
+  --mkt-card: oklch(0.185 0 0);
+  --mkt-stage: oklch(0.105 0 0);
+  --mkt-elevated: oklch(0.24 0 0);
 }
 html:has([data-app]) {
   --sidebar: var(--app-frame);
@@ -432,6 +438,23 @@ html.dark:has([data-app]) {
 }
 @utility surface-band {
   background-color: color-mix(in oklab, var(--surface-raised), var(--surface-sunken) 55%);
+}
+
+/* Marketing depth ladder (21st.dev-style): pure canvas → mkt-card → recessed mkt-stage → lifted mkt-tile. */
+@utility mkt-card {
+  background-color: var(--mkt-card);
+  border: 1px solid color-mix(in oklab, var(--foreground) 11%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+@utility mkt-stage {
+  background-color: var(--mkt-stage);
+  border: 1px solid color-mix(in oklab, var(--foreground) 8%, transparent);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.35);
+}
+@utility mkt-tile {
+  background-color: var(--mkt-elevated);
+  border: 1px solid color-mix(in oklab, var(--foreground) 11%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 7%, transparent);
 }
 
 /* The same metal as text — for a single key figure or word. */

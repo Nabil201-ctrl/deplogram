@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 
 import { cn } from "@/lib/utils"
-import { formatDuration, formatRelativeTime } from "@/lib/format"
+import { formatDuration, formatRelativeTime, shortSha } from "@/lib/format"
 import { ApiError } from "@/lib/api-client"
 import { isInProgress, useDeployment, useDeploymentLogs, type Deployment } from "@/features/deployments/deployments"
 import { DeploymentStatus, ElapsedTime, deploymentStatusMeta } from "@/features/deployments/components/deployment-status"
@@ -97,7 +97,7 @@ export function DeploymentDetail({ deploymentId }: { deploymentId: string }) {
         }
         description={
           <>
-            {deployment.projectName} · <span className="font-mono">{deployment.commit.sha}</span> · {formatRelativeTime(deployment.createdAt)}
+            {deployment.projectName} · <span className="font-mono" title={deployment.commit.sha}>{shortSha(deployment.commit.sha)}</span> · {formatRelativeTime(deployment.createdAt)}
           </>
         }
         actions={

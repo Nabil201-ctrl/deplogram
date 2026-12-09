@@ -25,7 +25,7 @@ export const metadata = createMetadata({
 export default function RuntimesPage() {
   return (
     <>
-      <SimpleHero title="Your stack, your choice." primary={{ label: "Join the space", href: "/signup" }} secondary={{ label: "How deployment works", href: "/deploy" }} />
+      <SimpleHero title="Your stack, your choice." primary={{ label: "Start deploying", href: "/signup" }} secondary={{ label: "How deployment works", href: "/deploy" }} />
 
       <SectionWrapper spacing="compact" className="pt-0">
         <Container>
@@ -72,7 +72,7 @@ export default function RuntimesPage() {
           <SectionHeader
             eyebrow="Configure"
             title="Five settings. *Every* runtime."
-            description="Runtime configuration exposes only what developers need. Exact supported versions are published at launch."
+            description="Runtime configuration exposes only what developers need, with sensible defaults auto-detected from your repository."
           />
           <SpecRows rows={runtimeConfigFields} />
         </Container>

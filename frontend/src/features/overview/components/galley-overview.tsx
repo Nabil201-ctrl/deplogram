@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 
 import { cn } from "@/lib/utils"
-import { formatBytes, formatCompact, formatNumber, formatRelativeTime } from "@/lib/format"
+import { formatBytes, formatCompact, formatNumber, formatRelativeTime, shortSha } from "@/lib/format"
 import { runtimes } from "@/content/runtimes"
 import { useViewer } from "@/features/auth/session"
 import { useGitConnection } from "@/features/deploy/deploy"
@@ -232,9 +232,9 @@ function ProjectTile({ project, beats }: { project: ProjectSummary; beats: numbe
   return (
     <Link
       href={`/dashboard/projects/${project.id}`}
-      className="surface-raised group grid gap-3 rounded-xl p-3.5 transition-transform duration-300 ease-out-expo hover:-translate-y-0.5"
+      className="surface-raised group flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl p-3.5 transition-transform duration-300 ease-out-expo hover:-translate-y-0.5"
     >
-      <span className="flex items-center gap-2.5">
+      <span className="flex min-w-0 items-center gap-2.5">
         <span className="surface-sunken flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground">
           <Icon name={runtime?.icon ?? "package"} size="sm" />
         </span>
@@ -245,7 +245,7 @@ function ProjectTile({ project, beats }: { project: ProjectSummary; beats: numbe
         <StatusDot tone={isFailed ? "danger" : isWorking ? "progress" : project.url ? "success" : "muted"} motion={isWorking ? "progress" : project.url && !isFailed ? "live" : "still"} size="sm" />
       </span>
       {/* Heartbeat. */}
-      <span aria-hidden className="flex h-7 items-end gap-[2px]">
+      <span aria-hidden className="flex h-7 w-full min-w-0 items-end gap-[2px]">
         {beats.map((n, i) => (
           <span
             key={i}
@@ -254,9 +254,11 @@ function ProjectTile({ project, beats }: { project: ProjectSummary; beats: numbe
           />
         ))}
       </span>
-      <span className="flex items-center justify-between gap-2 text-[0.6875rem] text-muted-foreground">
-        <span className="truncate">{project.latest ? `${project.latest.sha} · ${formatRelativeTime(project.latest.createdAt)}` : "no deployments"}</span>
-        <span className="font-mono tabular-nums">{beats.reduce((a, b) => a + b, 0)} req/30s</span>
+      <span className="flex min-w-0 items-center justify-between gap-2 text-[0.6875rem] text-muted-foreground">
+        <span className="min-w-0 truncate" title={project.latest?.sha}>
+          {project.latest ? `${shortSha(project.latest.sha)} · ${formatRelativeTime(project.latest.createdAt)}` : "no deployments"}
+        </span>
+        <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">{beats.reduce((a, b) => a + b, 0)} req/30s</span>
       </span>
     </Link>
   )

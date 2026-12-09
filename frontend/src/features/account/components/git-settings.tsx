@@ -13,6 +13,7 @@ import { StatusDot } from "@/components/shared/status-dot"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/app-shell/error-state"
+import { EmptyState } from "@/components/app-shell/empty-state"
 import { PageSection } from "@/components/app-shell/page"
 
 /** Settings › Git connections: the GitHub account, where the app is installed, and what deploys from it. */
@@ -22,7 +23,7 @@ export function GitSettings() {
 
   return (
     <>
-      <PageSection title="GitHub" description="Pushes to a project's branch deploy it. NairaCloud only reads code and posts deploy statuses.">
+      <PageSection title="GitHub" description="Pushes to a project's branch deploy it. Deplogram only reads code and posts deploy statuses.">
         {connection.isPending ? (
           <Skeleton className="h-14 rounded-xl" />
         ) : connection.isError ? (
@@ -34,15 +35,17 @@ export function GitSettings() {
       {connected && <Installations />}
       {connected && <LinkedProjects />}
       <PageSection title="Other providers">
-        <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
-          {["GitLab", "Bitbucket"].map((name) => (
-            <li key={name} className="flex items-center gap-3 px-4 py-3 text-sm text-muted-foreground">
-              <Icon name="git-branch" size="sm" />
-              {name}
-              <span className="ml-auto rounded-full border border-border px-2 py-px text-[0.6875rem]">Soon</span>
-            </li>
-          ))}
-        </ul>
+        <div className="rounded-2xl border border-border/70 bg-card p-1.5">
+          <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
+            {["GitLab", "Bitbucket"].map((name) => (
+              <li key={name} className="flex items-center gap-3 px-4 py-3 text-sm text-muted-foreground">
+                <Icon name="git-branch" size="sm" />
+                {name}
+                <span className="ml-auto rounded-full border border-border px-2 py-px text-[0.6875rem]">Soon</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       </PageSection>
     </>
   )
@@ -115,7 +118,7 @@ function Installations() {
   return (
     <PageSection
       title="Where the app is installed"
-      description="Which accounts and organisations NairaCloud can see. Pick repositories on GitHub."
+      description="Which accounts and organisations Deplogram can see. Pick repositories on GitHub."
       actions={
         <a href={GITHUB_APP_INSTALL_URL} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
           <Icon name="plus" /> Add an organisation
@@ -123,15 +126,29 @@ function Installations() {
       }
     >
       {isPending ? (
-        <Skeleton className="h-32 rounded-xl" />
+        <Skeleton className="h-32 rounded-2xl" />
       ) : isError ? (
         <ErrorState size="compact" title="Installations didn't load." onRetry={() => refetch()} />
+      ) : data.items.length === 0 ? (
+        <EmptyState
+          size="compact"
+          icon="github"
+          title="No GitHub installations yet."
+          description="Install the Deplogram GitHub App on your account or an organisation to pick repositories."
+          actions={
+            <a href={GITHUB_APP_INSTALL_URL} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
+              <Icon name="plus" /> Install GitHub App
+            </a>
+          }
+        />
       ) : (
-        <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
-          {data.items.map((installation) => (
-            <InstallationRow key={installation.id} installation={installation} />
-          ))}
-        </ul>
+        <div className="rounded-2xl border border-border/70 bg-card p-1.5">
+          <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
+            {data.items.map((installation) => (
+              <InstallationRow key={installation.id} installation={installation} />
+            ))}
+          </ul>
+        </div>
       )}
     </PageSection>
   )
@@ -152,7 +169,7 @@ function InstallationRow({ installation }: { installation: Installation }) {
         </p>
       </div>
       <a href={installation.settingsUrl} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "ghost", size: "sm" })}>
-        Configure <Icon name="external-link" size="xs" />
+        Configure <Icon name="arrow-up-right" size="xs" />
       </a>
     </li>
   )
@@ -164,21 +181,23 @@ function LinkedProjects() {
   if (!data?.length) return null
   return (
     <PageSection title="Deploying from GitHub" description={`${data.length} ${data.length === 1 ? "project" : "projects"} redeploy when their branch changes.`}>
-      <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
-        {data.map((project) => (
-          <li key={project.id}>
-            <Link href={`/dashboard/projects/${project.id}/settings`} className="flex items-center gap-3 px-4 py-2.5 text-sm outline-none hover:bg-muted/40 focus-visible:bg-muted/40">
-              <span className="w-40 shrink-0 truncate font-medium">{project.name}</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[0.8125rem] text-muted-foreground">
-                {project.repository}
-                <span className="text-muted-foreground/60"> @ </span>
-                {project.branch}
-              </span>
-              <Icon name="chevron-right" size="xs" className="text-muted-foreground" />
-            </Link>
-          </li>
-        ))}
-      </ul>
+      <div className="rounded-2xl border border-border/70 bg-card p-1.5">
+        <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
+          {data.map((project) => (
+            <li key={project.id}>
+              <Link href={`/dashboard/projects/${project.id}/settings`} className="flex items-center gap-3 px-4 py-2.5 text-sm outline-none hover:bg-muted/40 focus-visible:bg-muted/40">
+                <span className="w-40 shrink-0 truncate font-medium">{project.name}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-[0.8125rem] text-muted-foreground">
+                  {project.repository}
+                  <span className="text-muted-foreground/60"> @ </span>
+                  {project.branch}
+                </span>
+                <Icon name="chevron-right" size="xs" className="text-muted-foreground" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
     </PageSection>
   )
 }

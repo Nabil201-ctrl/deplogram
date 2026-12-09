@@ -9,7 +9,7 @@ import { PageHeader } from "@/components/marketing/page-header"
 
 export const metadata = createMetadata({
   title: "Contact",
-  description: "Talk to the NairaCloud team about early access, enterprise, partnerships or press.",
+  description: "Talk to the Deplogram team about support, enterprise infrastructure, partnerships, or press.",
   path: "/contact",
 })
 
@@ -22,7 +22,7 @@ export default async function ContactPage(props: PageProps<"/contact">) {
       <PageHeader
         eyebrow="Contact"
         title="Let's *talk.*"
-        description="Questions about early access, enterprise or partnerships — send a note and a person will reply."
+        description="Questions about deployments, enterprise compute, or partnerships — send a note and a person will reply."
       />
       <SectionWrapper spacing="compact" className="pb-20 sm:pb-24">
         <Container className="grid gap-8 lg:grid-cols-[1.6fr_1fr]">

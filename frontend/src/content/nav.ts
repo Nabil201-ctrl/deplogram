@@ -4,7 +4,7 @@ export const productMenu: readonly NavLink[] = [
   {
     label: "Deploy",
     href: "/deploy",
-    description: "Source → runtime → configure → deploy → live.",
+    description: "GitHub push to live HTTPS URL with real-time logs.",
     icon: "rocket",
   },
   {
@@ -14,33 +14,28 @@ export const productMenu: readonly NavLink[] = [
     icon: "layers",
   },
   {
-    label: "Your Galley",
-    href: "/#galley",
-    description: "One workspace for projects and deployments.",
-    icon: "layout",
-  },
-  {
     label: "CodePad",
     href: "/codepad",
-    description: "A familiar editor. Run, save, preview, deploy.",
+    description: "In-browser editor with Run, Save, Preview and Deploy.",
     icon: "code",
   },
   {
     label: "Storage",
     href: "/storage",
-    description: "Files and folders, right beside your projects.",
+    description: "Workspace file & object storage right beside your apps.",
     icon: "database",
   },
   {
     label: "Utilities & APIs",
     href: "/tools",
-    description: "Six utilities and four APIs, one key.",
+    description: "Six everyday browser utilities and four APIs on one key.",
     icon: "wrench",
   },
 ]
 
 export const mainNav: readonly NavLink[] = [
   { label: "Pricing", href: "/pricing" },
+  { label: "Runtimes", href: "/runtimes" },
   { label: "Roadmap", href: "/roadmap" },
   { label: "Blog", href: "/blog" },
 ]
@@ -58,9 +53,10 @@ export const footerNav: readonly NavGroup[] = [
     ],
   },
   {
-    title: "Early access",
+    title: "Platform",
     links: [
-      { label: "Join the space", href: "/signup" },
+      { label: "Create account", href: "/signup" },
+      { label: "Sign in", href: "/signin" },
       { label: "Roadmap", href: "/roadmap" },
     ],
   },

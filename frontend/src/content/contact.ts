@@ -3,8 +3,8 @@ import type { IconName } from "@/content/types"
 
 export const contactTopics = [
   { value: "general", label: "General question" },
-  { value: "early-access", label: "Early access" },
-  { value: "enterprise", label: "Enterprise" },
+  { value: "support", label: "Technical support" },
+  { value: "enterprise", label: "Enterprise & custom limits" },
   { value: "partnership", label: "Partnership" },
   { value: "press", label: "Press" },
 ] as const
@@ -17,14 +17,14 @@ export function isContactTopic(value: unknown): value is ContactTopic {
 
 export const contactChannels: readonly { title: string; description: string; email: string; icon: IconName }[] = [
   {
-    title: "Hello",
-    description: "Questions about NairaCloud or early access.",
+    title: "Hello & Support",
+    description: "Questions about Deplogram, workspaces, or deployments.",
     email: siteConfig.emails.hello,
     icon: "mail",
   },
   {
     title: "Enterprise & partnerships",
-    description: "Custom resources, limits and infrastructure.",
+    description: "Dedicated compute, higher limits, and custom infrastructure.",
     email: siteConfig.emails.sales,
     icon: "handshake",
   },

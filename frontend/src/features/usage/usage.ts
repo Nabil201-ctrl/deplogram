@@ -8,7 +8,7 @@ import { apiFetch } from "@/lib/api-client"
  * activity behind it. Proposed contract (to agree with the backend); limits, never prices.
  */
 export const usageLimitSchema = z.object({
-  id: z.enum(["active_deployments", "build_minutes", "bandwidth", "storage"]),
+  id: z.enum(["active_deployments", "build_minutes", "bandwidth", "storage", "build_artifact_storage", "object_storage"]),
   label: z.string(),
   used: z.number(),
   limit: z.number(),

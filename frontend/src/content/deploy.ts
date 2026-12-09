@@ -73,7 +73,7 @@ export const backendResponsibilities: readonly FeatureItem[] = [
   { title: "Build engine", description: "Run default or custom build commands, within limits.", icon: "hammer" },
   { title: "Artifact handling", description: "Package and preserve exactly what the deployment needs.", icon: "archive" },
   { title: "Runtime orchestration", description: "Start, monitor, restart and stop deployed workloads.", icon: "workflow" },
-  { title: "Ports & routing", description: "Expose your app through its NairaCloud deployment URL.", icon: "network" },
+  { title: "Ports & routing", description: "Expose your app through its live Deplogram HTTPS URL.", icon: "network" },
   { title: "Environment variables", description: "Inject configuration securely into builds and runtimes.", icon: "variable" },
   { title: "Logs", description: "Build and runtime logs, in the same place you deployed from.", icon: "scroll-text" },
   { title: "Health checks", description: "Detect unhealthy or crashed applications.", icon: "heart-pulse" },
@@ -89,5 +89,5 @@ export const deployLog: readonly { at: string; text: string; tone?: "muted" | "b
   { at: "00:31", text: "BUILT · artifact packaged", tone: "brand" },
   { at: "00:32", text: "DEPLOYING · starting on port 8080" },
   { at: "00:35", text: "health check passed", tone: "muted" },
-  { at: "00:36", text: "RUNNING · orders-api.dpl.app", tone: "success" },
+  { at: "00:36", text: "RUNNING · orders-api.deplogram.app", tone: "success" },
 ]

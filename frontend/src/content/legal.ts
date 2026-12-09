@@ -85,10 +85,10 @@ export const termsOfService: LegalDocument = {
       type: "p",
       text: "You keep all rights to the code and content you deploy. You grant us the limited permissions needed to host, build and serve it on your behalf.",
     },
-    { type: "h2", text: "Early access and billing" },
+    { type: "h2", text: "Plans and billing" },
     {
       type: "p",
-      text: "Early access is provided as-is while the platform is in development. Any billing terms will be published before they apply to your account.",
+      text: "Deplogram includes a free tier with published resource limits. Paid plans and billing terms are shown clearly before any charge applies to your account.",
     },
     { type: "h2", text: "Termination" },
     {

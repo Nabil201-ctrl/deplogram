@@ -1,53 +1,52 @@
 import type { FeatureItem } from "@/content/types"
 
-// TODO: the story copy is a draft — replace with the founders' own words.
 export const aboutCopy = {
   hero: {
-    title: "About *NairaCloud.*",
+    title: "About *Deplogram.*",
     description:
-      "NairaCloud is a lightweight developer cloud operated by NairaCloud, built for developers who want to go from code to a working deployment without unnecessary complexity.",
+      "Deplogram is a lightweight developer cloud built by NairaCloud for builders who want to move from commit to production without wrestling a sprawling cloud console.",
   },
   story: {
     title: "A focused developer cloud.",
     paragraphs: [
-      "Getting a project into production often means learning a large cloud platform first — consoles, configuration and a catalogue of services most projects never use.",
-      "NairaCloud takes a narrower approach. Deployment is the core product: connect a repository, choose one of eight supported runtimes, configure only what the deployment needs and watch it go live. Around it sits a compact set of tools — a workspace, an editor, storage, six utilities and four APIs.",
-      "The platform is open — create an account and start deploying on stable infrastructure.",
+      "Shipping an app shouldn't require learning dozens of IAM policies, VPC settings, and unrelated cloud services before your first endpoint answers a request.",
+      "Deplogram keeps deployment at the centre: connect GitHub, pick one of eight battle-tested runtimes, review the detected configuration, and watch your build stream to a live HTTPS URL. Right beside your projects sit CodePad, Storage, six daily utilities, and four ready-to-call APIs.",
+      "Deplogram v1.0 is officially live — create your account and start shipping on reliable, managed infrastructure today.",
     ],
   },
-  quote: "A simple experience on the surface, backed by reliable deployment infrastructure underneath.",
+  quote: "A calm, visual experience on the surface — backed by dependable deployment infrastructure underneath.",
 } as const
 
-/** Product principles (brief §7), written for the public. */
+/** Product principles, written for developers. */
 export const principles: readonly FeatureItem[] = [
   {
     title: "Lightweight over bloated",
-    description: "A few dependable products instead of a long catalogue of cloud services.",
+    description: "A focused set of cohesive tools instead of a sprawling catalogue of cloud services.",
     icon: "feather",
   },
   {
     title: "Developer clarity",
-    description: "Technical controls use familiar, conventional language.",
+    description: "Every control uses direct, technical language — mono for machine values, plain English for everything else.",
     icon: "terminal",
   },
   {
     title: "Eight reliable runtimes",
-    description: "The supported runtimes are made dependable before coverage is expanded.",
+    description: "Vite, Next.js, Node.js, Python, PHP, Go, Static Sites, and Docker — engineered for rock-solid builds.",
     icon: "layers",
   },
   {
     title: "Complexity stays underneath",
-    description: "Builds, containers, routing, logs and health checks are handled by the platform.",
+    description: "Builds, container orchestration, TLS routing, logs, and health checks are handled automatically.",
     icon: "server",
   },
   {
     title: "Explicit states",
-    description: "A successful build is not reported as a successful deployment. Failures say where they happened.",
+    description: "A passing build is never disguised as a healthy rollout. Every failure tells you exactly where it happened.",
     icon: "activity",
   },
   {
-    title: "Isolated deployments",
-    description: "Every deployment is kept separate and controlled at the infrastructure level.",
+    title: "Isolated workloads",
+    description: "Every deployment runs isolated with encrypted secrets and preserved artifacts for instant rollbacks.",
     icon: "container",
   },
 ]

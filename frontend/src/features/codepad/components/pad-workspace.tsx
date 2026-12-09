@@ -866,24 +866,30 @@ function OutputPanel({
       </div>
       {termMode ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 overflow-y-auto min-h-0 p-3 font-mono text-xs text-text-muted space-y-1 bg-[#0d1117]">
+          <div className="surface-sunken min-h-0 flex-1 space-y-1 overflow-y-auto p-3 font-mono text-xs text-muted-foreground">
             {terminalLines.length === 0 && (
-              <p className="text-text-muted/60">No output yet. Run a command below (e.g. <span className="text-text">npm run start</span>).</p>
+              <p className="text-muted-foreground/75">
+                No output yet. Run a command below (e.g. <span className="text-foreground">npm run start</span>).
+              </p>
             )}
             {terminalLines.map((l) => (
               <div
                 key={l.n}
-                className="flex gap-2 break-all"
-                style={{ color: l.stream === "stderr" ? "#ff7b72" : "#79c0ff" }}
+                className={cn("flex gap-2.5 break-all", l.stream === "stderr" ? "text-destructive" : "text-foreground")}
               >
-                <span className="w-4 text-[#4d5a66]">{l.n}</span>
+                <span className="w-5 shrink-0 text-right text-muted-foreground/50 tabular-nums select-none">{l.n}</span>
                 <span>{l.text}</span>
               </div>
             ))}
-            {terminalActive && <span className="text-[#4d5a66] animate-pulse">● running…</span>}
+            {terminalActive && (
+              <span className="inline-flex items-center gap-1.5 text-brand-ink">
+                <StatusDot tone="progress" motion="progress" size="sm" /> running…
+              </span>
+            )}
           </div>
           <div className="border-t border-border/60 bg-card p-2">
-            <div className="flex gap-2">
+            <div className="surface-sunken flex items-center gap-2 rounded-full pr-1.5 pl-3">
+              <span className="font-mono text-xs text-muted-foreground">$</span>
               <input
                 value={termInput}
                 onChange={(e) => setTermInput(e.target.value)}
@@ -891,7 +897,7 @@ function OutputPanel({
                   if (e.key === "Enter") void onRunTerminalCommand()
                 }}
                 placeholder="Run a command (e.g. npm install, npm run start)"
-                className="flex-1 bg-transparent px-2 py-1.5 font-mono text-xs text-foreground outline-none"
+                className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
               />
               <Button
                 type="button"
@@ -903,14 +909,14 @@ function OutputPanel({
                 Run
               </Button>
             </div>
-            <p className="text-[0.6875rem] text-text-muted mt-1">
-              Commands run in the pad's working directory. Avoid destructive commands.
+            <p className="mt-1.5 px-2 text-[0.6875rem] text-muted-foreground">
+              Commands run in the pad&apos;s working directory.
             </p>
           </div>
         </div>
       ) : (
         runId == null ? (
-          <div className="grid flex-1 place-items-center p-4 text-center text-sm text-text-muted">
+          <div className="grid flex-1 place-items-center p-4 text-center text-sm text-muted-foreground">
             <p>
               Press <span className="font-medium text-foreground">Run</span> ({mod}↵) to run <span className="font-mono text-foreground">{entry}</span>. Output appears here.
             </p>

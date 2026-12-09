@@ -555,7 +555,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (value: strin
     return () => window.clearTimeout(id)
   }, [draft, value, onChange])
   return (
-    <label className="surface-sunken relative flex h-8 w-full items-center gap-2 rounded-lg px-2.5 sm:w-56">
+    <label className="surface-sunken relative flex h-8 w-full items-center gap-2 rounded-full px-3 sm:w-56">
       <Icon name="search" size="xs" className="shrink-0 text-muted-foreground" />
       <input
         value={draft}

@@ -113,7 +113,7 @@ export function useInstanceStart() {
         schema: actionSchema,
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: instanceKeys.list() })
+      void queryClient.invalidateQueries({ queryKey: instanceKeys.all })
       notify.success("Instance starting")
     },
   })
@@ -129,7 +129,7 @@ export function useInstanceStop() {
         schema: actionSchema,
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: instanceKeys.list() })
+      void queryClient.invalidateQueries({ queryKey: instanceKeys.all })
       notify.success("Instance stopping")
     },
   })
@@ -145,7 +145,7 @@ export function useInstanceRestart() {
         schema: actionSchema,
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: instanceKeys.list() })
+      void queryClient.invalidateQueries({ queryKey: instanceKeys.all })
       notify.success("Instance restarting")
     },
   })
@@ -160,7 +160,7 @@ export function useDeleteInstance() {
         schema: z.unknown(),
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: instanceKeys.list() })
+      void queryClient.invalidateQueries({ queryKey: instanceKeys.all })
       notify.success("Instance deletion queued")
     },
   })

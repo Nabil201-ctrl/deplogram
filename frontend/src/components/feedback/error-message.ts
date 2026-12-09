@@ -1,3 +1,5 @@
+import { ZodError } from "zod"
+
 import { ApiError } from "@/lib/api-client"
 
 type ErrorBody = { message?: string; error?: { message?: string } | string }
@@ -7,6 +9,7 @@ type ErrorBody = { message?: string; error?: { message?: string } | string }
  * (`{ error: { message } }` or `{ message }`); otherwise a sensible line for the status.
  */
 export function errorMessage(error: unknown, fallback = "Something went wrong. Try again."): string {
+  if (error instanceof ZodError) return "Received an unexpected response from the server. Try again."
   if (error instanceof ApiError) {
     const body = (error.body ?? {}) as ErrorBody
     const message = typeof body.error === "object" ? body.error?.message : body.message

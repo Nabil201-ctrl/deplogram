@@ -1,349 +1,307 @@
 "use client"
 
 import * as React from "react"
-import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 
-import { Page, PageHeader } from "@/components/app-shell/page"
+import { cn } from "@/lib/utils"
+import { ngn } from "@/lib/plans"
+import { useCreateInstance, useInstancePlans, type Plan } from "@/features/instances/instances"
+import { Page, PageHeader, PageSection } from "@/components/app-shell/page"
+import { EmptyState } from "@/components/app-shell/empty-state"
+import { ErrorState } from "@/components/app-shell/error-state"
+import { notify } from "@/components/feedback"
+import { Icon } from "@/components/shared/icon"
+import { Segmented } from "@/components/shared/segmented"
+import { SettingRow, SettingsTable, settingInputClass } from "@/components/shared/settings-table"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Icon } from "@/components/shared/icon"
-import { cn } from "@/lib/utils"
-import { useInstancePlans, useCreateInstance } from "@/features/instances/instances"
-import { notify } from "@/components/feedback"
 
 const IMAGES = [
-  { value: "ubuntu-24.04", label: "Ubuntu 24.04", desc: "LTS release, recommended", icon: "server" },
-  { value: "ubuntu-22.04", label: "Ubuntu 22.04", desc: "Stable LTS", icon: "server" },
-  { value: "debian-12", label: "Debian 12", desc: "Rock solid", icon: "server" },
+  { value: "ubuntu-24.04", label: "Ubuntu 24.04 LTS", desc: "Recommended" },
+  { value: "ubuntu-22.04", label: "Ubuntu 22.04 LTS", desc: "Stable LTS" },
+  { value: "debian-12", label: "Debian 12", desc: "Bookworm" },
 ] as const
 
+function formatRam(mb: number): string {
+  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
+}
+
+function PlanTile({ plan, selected, disabled, onSelect }: { plan: Plan; selected: boolean; disabled: boolean; onSelect: () => void }) {
+  const isFree = plan.priceNgn === 0
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={cn(
+        "surface-raised relative flex h-full flex-col gap-3 overflow-hidden rounded-xl p-4 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-60",
+        selected ? "ring-1 ring-brand/70" : "hover:bg-foreground/[0.02]",
+      )}
+    >
+      {selected && <span aria-hidden className="metal-brand absolute inset-x-0 top-0 h-[3px]" />}
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <span className="truncate text-sm font-medium text-foreground" title={plan.name}>
+          {plan.name}
+        </span>
+        {!plan.dedicated && (
+          <span className="shrink-0 font-mono text-sm font-medium tabular-nums text-foreground">
+            {isFree ? "Free" : ngn(plan.priceNgn)}
+            {!isFree && <span className="font-sans text-xs font-normal text-muted-foreground">/mo</span>}
+          </span>
+        )}
+      </div>
+
+      <dl className="grid gap-1.5 border-t border-border/50 pt-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-muted-foreground">CPU</dt>
+          <dd className="font-mono tabular-nums text-foreground">{plan.cpu} vCPU</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-muted-foreground">Memory</dt>
+          <dd className="font-mono tabular-nums text-foreground">{formatRam(plan.ramMb)}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-muted-foreground">Storage</dt>
+          <dd className="font-mono tabular-nums text-foreground">{plan.storageGb} GB</dd>
+        </div>
+      </dl>
+    </button>
+  )
+}
+
 export default function NewInstancePage() {
-  const { data: plans, isPending: plansPending } = useInstancePlans()
+  const { data: plans, isPending: plansPending, error: plansError, refetch } = useInstancePlans()
   const createInstance = useCreateInstance()
   const router = useRouter()
 
-  const [planId, setPlanId] = useState("")
-  const [image, setImage] = useState("ubuntu-24.04")
-  const [hostname, setHostname] = useState("")
-  const [rootPassword, setRootPassword] = useState("")
-  const [authMethod, setAuthMethod] = useState<"ssh-key" | "password">("ssh-key")
+  const [planId, setPlanId] = React.useState("")
+  const [image, setImage] = React.useState<string>("ubuntu-24.04")
+  const [hostname, setHostname] = React.useState("")
+  const [rootPassword, setRootPassword] = React.useState("")
+  const [authMethod, setAuthMethod] = React.useState<"ssh-key" | "password">("ssh-key")
+  const [hostnameError, setHostnameError] = React.useState<string | null>(null)
 
   const availablePlans = plans ?? []
 
-  const create = async (event: React.FormEvent<HTMLFormElement>) => {
+  React.useEffect(() => {
+    if (!planId && availablePlans.length > 0) {
+      setPlanId(availablePlans[0]._id)
+    }
+  }, [planId, availablePlans])
+
+  const selectedPlan = availablePlans.find((p) => p._id === planId)
+  const selectedImage = IMAGES.find((i) => i.value === image)
+  const isSshKey = authMethod === "ssh-key"
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    setHostnameError(null)
     if (!planId) {
-      notify.error("Please select a plan")
+      notify.error("Select a plan before creating an instance.")
       return
     }
-    if (!hostname || hostname.trim().length < 3) {
-      notify.error("Please enter a valid hostname (at least 3 characters)")
+    const cleanHost = hostname.trim()
+    if (cleanHost && cleanHost.length < 3) {
+      setHostnameError("Enter at least 3 characters, or leave blank to auto-generate.")
       return
     }
     try {
       const created = await createInstance.mutateAsync({
         planId,
         image,
-        ...(hostname.trim() ? { hostname: hostname.trim() } : {}),
-        ...(rootPassword ? { rootPassword } : {}),
+        ...(cleanHost ? { hostname: cleanHost } : {}),
+        ...(!isSshKey && rootPassword ? { rootPassword } : {}),
       })
       const instanceId = created?.instance?.id || created?.id
-      if (instanceId) {
-        notify.success("Instance provisioning started")
-        router.push(`/dashboard/instances/${instanceId}`)
-      } else {
-        notify.success("Instance provisioning started")
-        router.push("/dashboard/instances")
-      }
-    } catch (err) {
-      notify.error(err instanceof Error ? err : new Error(String(err)), {
+      router.push(instanceId ? `/dashboard/instances/${instanceId}` : "/dashboard/instances")
+    } catch (caught) {
+      notify.error(caught instanceof Error ? caught : new Error(String(caught)), {
         title: "Couldn't provision this instance.",
       })
     }
   }
 
-  const selectedPlan = availablePlans.find((p) => p._id === planId)
-  const isSshKey = authMethod === "ssh-key"
-
-  if (plansPending) {
-    return (
-      <Page width="wide">
-        <PageHeader
-          title="Create instance"
-          description="Provision a new virtual private server in your workspace."
-        />
-        <Skeleton className="h-[600px] rounded-xl" />
-      </Page>
-    )
-  }
-
   return (
     <Page width="wide">
       <PageHeader
+        back={{ label: "Instances", href: "/dashboard/instances" }}
         title="Create instance"
-        description="Provision a new virtual private server in your workspace."
-        actions={
-          <Link href="/dashboard/instances" className="text-sm font-medium underline underline-offset-4 hover:text-foreground">
-            Back to instances
-          </Link>
-        }
+        description="Pick a size, choose an OS image, and provision a virtual private server in your workspace."
       />
 
-      <form onSubmit={create} className="grid gap-6 md:gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)] lg:items-start lg:gap-10 xl:gap-14">
-        <div className="flex min-w-0 flex-col gap-6 lg:order-1">
-
-          {/* Hostname */}
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-text">Hostname</label>
-            <Input
-              value={hostname}
-              onChange={(e) => setHostname(e.target.value)}
-              disabled={createInstance.isPending}
-              minLength={3}
-              maxLength={32}
-              placeholder="web-01"
-              className="h-10 rounded-lg border border-border bg-background px-3 font-normal"
-            />
-            <span className="text-xs text-muted-foreground">
-              Leave blank and we’ll generate one for you.
-            </span>
+      {plansPending ? (
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="grid gap-4">
+            <Skeleton className="h-56 rounded-2xl" />
+            <Skeleton className="h-48 rounded-2xl" />
           </div>
-
-          {/* Authentication */}
-          <div className="flex flex-col gap-3">
-            <label className="text-sm font-medium text-text">Authentication</label>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Card
-                onClick={() => setAuthMethod("ssh-key")}
-                className={cn(
-                  "cursor-pointer transition-colors",
-                  isSshKey
-                    ? "ring-2 ring-brand border-brand bg-card/50"
-                    : "border-border-subtle hover:border-border/60 hover:bg-surface/50",
-                )}
-              >
-                <CardContent className="flex items-center gap-3 p-3.5 sm:p-4">
-                  <Icon name="key-round" size="sm" className="shrink-0 text-text-muted" />
-                  <div className="min-w-0 flex flex-col gap-0.5">
-                    <span className="text-sm font-medium text-text">SSH key</span>
-                    <span className="text-xs text-text-muted">Connect with your SSH key</span>
-                  </div>
-                </CardContent>
-              </Card>
-              <Card
-                onClick={() => setAuthMethod("password")}
-                className={cn(
-                  "cursor-pointer transition-colors",
-                  !isSshKey
-                    ? "ring-2 ring-brand border-brand bg-card/50"
-                    : "border-border-subtle hover:border-border/60 hover:bg-surface/50",
-                )}
-              >
-                <CardContent className="flex items-center gap-3 p-3.5 sm:p-4">
-                  <Icon name="shield" size="sm" className="shrink-0 text-text-muted" />
-                  <div className="min-w-0 flex flex-col gap-0.5">
-                    <span className="text-sm font-medium text-text">Root password</span>
-                    <span className="text-xs text-text-muted">Set or generate a root password</span>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-          </div>
-
-          {/* Plan selection cards */}
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-                <label className="text-sm font-medium text-text">Plan</label>
-                {selectedPlan && (
-                  <span className="text-xs text-text-muted">
-                    {selectedPlan.cpu} vCPU · {selectedPlan.ramMb} MB · {selectedPlan.storageGb} GB
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className="grid auto-rows-fr gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {availablePlans.map((p) => {
-                const selected = planId === p._id
-                return (
-                  <Card
-                    key={p._id}
-                    onClick={() => setPlanId(p._id)}
-                    aria-disabled={createInstance.isPending}
-                    className={cn(
-                      "h-full transition-colors",
-                      createInstance.isPending
-                        ? "cursor-not-allowed opacity-75"
-                        : "cursor-pointer",
-                      selected
-                        ? "ring-2 ring-brand border-brand bg-card/50"
-                        : "border-border-subtle hover:border-border/60 hover:bg-surface/50",
-                    )}
-                  >
-                    <CardContent className="flex h-full flex-col gap-3 p-3.5 sm:p-4">
-                      <div className="flex min-w-0 items-start justify-between gap-2">
-                        <CardTitle className="min-w-0 truncate text-sm font-medium text-text" title={p.name}>
-                          {p.name}
-                        </CardTitle>
-                        {!p.dedicated && (
-                          <span className="shrink-0 text-sm font-medium tabular-nums text-text">
-                            NGN {p.priceNgn}<span className="text-xs font-normal text-text-muted">/mo</span>
-                          </span>
-                        )}
-                      </div>
-                      <div className="grid gap-1.5 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-text-muted">CPU</span>
-                          <span className="tabular-nums text-text">{p.cpu} vCPU</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-text-muted">RAM</span>
-                          <span className="tabular-nums text-text">{p.ramMb} MB</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-text-muted">Storage</span>
-                          <span className="tabular-nums text-text">{p.storageGb} GB</span>
-                        </div>
-                      </div>
-                      <div className="mt-auto pt-1">
-                        <span className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium bg-surface text-text-muted">
-                          No Docker
-                        </span>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )
-              })}
-              {!planId && (
-                <span className="text-xs text-destructive">Select a plan</span>
-              )}
-            </div>
-          </div>
-
-          {/* Image selection */}
-          <div className="flex flex-col gap-3">
-            <label className="grid gap-1.5 text-sm font-medium">
-              Operating system image
-              <Select value={image} onValueChange={(value) => setImage(value ?? "")} disabled={createInstance.isPending}>
-                <SelectTrigger className="h-10 rounded-lg border border-border bg-background px-3 font-normal">
-                  <SelectValue>{image}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {IMAGES.map((img) => (
-                    <SelectItem key={img.value} value={img.value}>
-                      {img.label} · {img.desc}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </label>
-          </div>
-
-          {/* Password field */}
-          {!isSshKey && (
-            <div className="flex flex-col gap-2">
-              <label className="grid gap-1.5 text-sm font-medium">
-                Root password
-                <Input
-                  value={rootPassword}
-                  onChange={(e) => setRootPassword(e.target.value)}
-                  disabled={createInstance.isPending}
-                  type="password"
-                  minLength={8}
-                  maxLength={128}
-                  placeholder="Generate one automatically"
-                  className="h-10 rounded-lg border border-border bg-background px-3 font-normal"
-                />
-                <span className="text-xs text-text-muted">
-                  Leave blank and we’ll generate a strong password for you.
-                </span>
-              </label>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs text-muted-foreground">
-              The instance will start provisioning immediately after creation.
-            </span>
-            <Button
-              type="submit"
-              loading={createInstance.isPending}
-              disabled={createInstance.isPending || !planId || availablePlans.length === 0}
-              className="w-full"
-            >
-              Create instance
-            </Button>
-          </div>
+          <Skeleton className="h-72 rounded-2xl" />
         </div>
-
-        {/* Right Column: Order Summary */}
-        <aside className="order-2 w-full self-start lg:order-2 lg:sticky lg:top-[max(1rem,calc(50vh-11rem))]">
-          <Card className="rounded-lg border border-border/60 p-4">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-sm font-medium">
-                <Icon name="list" size="sm" /> Order summary
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 pt-0">
-              {!selectedPlan ? (
-                <p className="text-sm text-muted-foreground">
-                  Select a plan on the left. Your order summary stays here as you configure the instance.
-                </p>
-              ) : (
-                <div className="space-y-2 text-sm">
-                  <div className="flex min-w-0 justify-between gap-3 text-text-muted">
-                    <span className="shrink-0">Plan</span>
-                    <span className="min-w-0 truncate text-right text-text" title={selectedPlan.name}>
-                      {selectedPlan.name}
-                    </span>
-                  </div>
-                  <div className="flex min-w-0 justify-between gap-3 text-text-muted">
-                    <span className="shrink-0">Resources</span>
-                    <span className="min-w-0 truncate text-right text-text tabular-nums">
-                      {selectedPlan.cpu} vCPU · {selectedPlan.ramMb} MB · {selectedPlan.storageGb} GB
-                    </span>
-                  </div>
-                  <div className="flex min-w-0 justify-between gap-3 text-text-muted">
-                    <span className="shrink-0">Image</span>
-                    <span className="min-w-0 truncate text-right text-text">
-                      {IMAGES.find((i) => i.value === image)?.label ?? image}
-                    </span>
-                  </div>
-                  <div className="flex min-w-0 justify-between gap-3 text-text-muted">
-                    <span className="shrink-0">Hostname</span>
-                    <span className="min-w-0 truncate text-right font-mono text-xs text-text" title={hostname || undefined}>
-                      {hostname || "—"}
-                    </span>
-                  </div>
-                  <div className="flex min-w-0 justify-between gap-3 text-text-muted">
-                    <span className="shrink-0">Authentication</span>
-                    <span className="min-w-0 truncate text-right text-text">
-                      {isSshKey ? "SSH key" : "Root password"}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex justify-between border-t border-border pt-2">
-                    <span className="font-medium text-text">Monthly</span>
-                    {!selectedPlan.dedicated && (
-                      <span className="font-medium tabular-nums text-text">NGN {selectedPlan.priceNgn}/mo</span>
-                    )}
-                  </div>
-                  {selectedPlan.priceNgn === 0 && !selectedPlan.dedicated && (
-                    <div className="flex justify-between text-xs text-success">
-                      <span>Free plan</span>
-                      <span>No checkout required</span>
-                    </div>
-                  )}
+      ) : plansError ? (
+        <ErrorState title="Instance plans didn't load." onRetry={() => refetch()} />
+      ) : availablePlans.length === 0 ? (
+        <EmptyState
+          icon="server"
+          title="No instance plans available."
+          description="Check back shortly or contact support to enable plans for this workspace."
+        />
+      ) : (
+        <form onSubmit={submit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+          <div className="grid min-w-0 gap-6">
+            <PageSection
+              title="Plan"
+              description={
+                selectedPlan
+                  ? `${selectedPlan.name} · ${selectedPlan.cpu} vCPU · ${formatRam(selectedPlan.ramMb)} RAM · ${selectedPlan.storageGb} GB storage`
+                  : "Choose compute capacity for this server."
+              }
+            >
+              <div className="rounded-2xl border border-border/70 bg-card p-3">
+                <div className="grid auto-rows-fr gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                  {availablePlans.map((plan) => (
+                    <PlanTile
+                      key={plan._id}
+                      plan={plan}
+                      selected={planId === plan._id}
+                      disabled={createInstance.isPending}
+                      onSelect={() => setPlanId(plan._id)}
+                    />
+                  ))}
                 </div>
+              </div>
+            </PageSection>
+
+            <PageSection title="Configuration" description="Operating system, hostname, and login access.">
+              <div className="rounded-2xl border border-border/70 bg-card p-1.5">
+                <SettingsTable>
+                  <SettingRow label="Hostname" htmlFor="instance-hostname" error={hostnameError ?? undefined}>
+                    <input
+                      id="instance-hostname"
+                      value={hostname}
+                      onChange={(e) => {
+                        setHostname(e.target.value)
+                        if (hostnameError) setHostnameError(null)
+                      }}
+                      disabled={createInstance.isPending}
+                      maxLength={32}
+                      placeholder="web-01 (optional)"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className={settingInputClass}
+                    />
+                  </SettingRow>
+
+                  <SettingRow label="Image">
+                    <Select value={image} onValueChange={(value) => setImage(value || "ubuntu-24.04")} disabled={createInstance.isPending}>
+                      <SelectTrigger size="sm" className="w-full max-w-xs">
+                        <SelectValue>{selectedImage ? `${selectedImage.label} · ${selectedImage.desc}` : image}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {IMAGES.map((img) => (
+                          <SelectItem key={img.value} value={img.value}>
+                            {img.label} · {img.desc}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </SettingRow>
+
+                  <SettingRow label="Access">
+                    <Segmented
+                      label="Authentication method"
+                      value={authMethod}
+                      onChange={setAuthMethod}
+                      options={[
+                        { value: "ssh-key", label: "SSH key" },
+                        { value: "password", label: "Root password" },
+                      ]}
+                    />
+                  </SettingRow>
+
+                  {isSshKey ? (
+                    <SettingRow label="Keys">
+                      <span className="flex flex-wrap items-center gap-2 px-2 text-xs text-muted-foreground">
+                        <span>Uses your workspace SSH keys.</span>
+                        <Link href="/dashboard/infrastructure/ssh-keys" className="text-foreground underline underline-offset-4 hover:text-brand-ink">
+                          Manage SSH keys →
+                        </Link>
+                      </span>
+                    </SettingRow>
+                  ) : (
+                    <SettingRow label="Root password" htmlFor="instance-root-password">
+                      <input
+                        id="instance-root-password"
+                        type="password"
+                        value={rootPassword}
+                        onChange={(e) => setRootPassword(e.target.value)}
+                        disabled={createInstance.isPending}
+                        minLength={8}
+                        maxLength={128}
+                        autoComplete="new-password"
+                        placeholder="Leave blank to generate a strong password"
+                        className={settingInputClass}
+                      />
+                    </SettingRow>
+                  )}
+                </SettingsTable>
+              </div>
+            </PageSection>
+          </div>
+
+          <aside className="grid gap-4 rounded-2xl border border-border/70 bg-card p-4 lg:sticky lg:top-6">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-medium">Summary</h2>
+              {selectedPlan && (
+                <span className="surface-sunken rounded-full px-2.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+                  {selectedPlan.name}
+                </span>
               )}
-            </CardContent>
-          </Card>
-        </aside>
-      </form>
+            </div>
+
+            {selectedPlan ? (
+              <dl className="surface-raised grid divide-y divide-border/50 rounded-xl text-xs">
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                  <dt className="text-muted-foreground">Resources</dt>
+                  <dd className="font-mono tabular-nums text-foreground">
+                    {selectedPlan.cpu} vCPU · {formatRam(selectedPlan.ramMb)} · {selectedPlan.storageGb} GB
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                  <dt className="text-muted-foreground">Image</dt>
+                  <dd className="truncate text-foreground">{selectedImage?.label ?? image}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                  <dt className="text-muted-foreground">Hostname</dt>
+                  <dd className="truncate font-mono text-foreground">{hostname.trim() || "Auto-generated"}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                  <dt className="text-muted-foreground">Access</dt>
+                  <dd className="text-foreground">{isSshKey ? "SSH key" : "Root password"}</dd>
+                </div>
+                {!selectedPlan.dedicated && (
+                  <div className="surface-band flex items-center justify-between gap-3 rounded-b-xl px-3.5 py-3">
+                    <dt className="font-medium text-foreground">Monthly</dt>
+                    <dd className="font-mono text-sm font-medium tabular-nums text-foreground">
+                      {selectedPlan.priceNgn === 0 ? "Free" : `${ngn(selectedPlan.priceNgn)}/mo`}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            ) : (
+              <p className="text-xs text-muted-foreground">Select a plan to review your configuration.</p>
+            )}
+
+            <Button type="submit" className="w-full" loading={createInstance.isPending} disabled={createInstance.isPending || !planId}>
+              <Icon name="server" /> Create instance
+            </Button>
+
+            <p className="text-center text-xs text-muted-foreground">Provisioning starts immediately and usually finishes in under a minute.</p>
+          </aside>
+        </form>
+      )}
     </Page>
   )
 }

@@ -71,3 +71,8 @@ export function formatBytes(bytes: number, fractionDigits = 1): string {
 export function formatPercent(ratio: number, fractionDigits = 1): string {
   return `${Number((ratio * 100).toFixed(fractionDigits))}%`
 }
+
+/** "40b927d038950d0db3d893f3eed4decb08ba52da" → "40b927d". Git short SHA for compact UI. */
+export function shortSha(sha: string, length = 7): string {
+  return sha.slice(0, length)
+}

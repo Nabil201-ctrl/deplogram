@@ -10,14 +10,15 @@ import { formatRelativeTime } from "@/lib/format"
 import { runtimes } from "@/content/runtimes"
 import { padTemplates, useCreatePad, useDeletePad, usePads, type PadSummary, type PadTemplate } from "@/features/codepad/codepad"
 import { projectNameSchema } from "@/features/deploy/components/schema"
-import { Form, FormRootError, RadioCardsField, TextField, useZodForm } from "@/components/forms"
+import { useController } from "react-hook-form"
+import { Form, FormRootError, TextField, useZodForm } from "@/components/forms"
 import { notify, useConfirm } from "@/components/feedback"
 import { Icon } from "@/components/shared/icon"
 import { Segmented } from "@/components/shared/segmented"
 import { FolderShape } from "@/components/shared/folder-shape"
 import { useLocalPreference } from "@/hooks/use-local-preference"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/app-shell/empty-state"
@@ -39,6 +40,17 @@ export function NewPadButton({ className }: { className?: string }) {
   )
 }
 
+const templateMeta: Record<PadTemplate, string> = {
+  static: "HTML · CSS · JS",
+  node: "Node 22",
+  python: "Python 3.12",
+  java: "Main.java",
+  go: "main.go",
+  php: "index.php",
+  ruby: "main.rb",
+  rust: "main.rs",
+}
+
 /**
  * "New pad": a name (a valid project name, since a pad can become one) and a starter. Open while
  * the URL has `?new`.
@@ -52,6 +64,8 @@ export function NewPadDialog() {
   }
   const create = useCreatePad()
   const form = useZodForm(newPadSchema, { defaultValues: { name: "", template: "static" } })
+  const { field: templateField } = useController({ control: form.control, name: "template" })
+  const activeTemplate = padTemplates.find((t) => t.id === templateField.value) ?? padTemplates[0]
 
   return (
     <Dialog
@@ -61,10 +75,10 @@ export function NewPadDialog() {
         if (!next) form.reset()
       }}
     >
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>New pad</DialogTitle>
-          <DialogDescription>A small project you write here. Run it, preview it, then deploy it when it&apos;s ready.</DialogDescription>
+          <DialogDescription>Write, run, preview, and deploy straight from your browser.</DialogDescription>
         </DialogHeader>
         <Form
           form={form}
@@ -74,22 +88,56 @@ export function NewPadDialog() {
           }}
         >
           <TextField control={form.control} name="name" label="Name" placeholder="my-landing-page" mono autoFocus autoComplete="off" spellCheck={false} />
-          <RadioCardsField
-            control={form.control}
-            name="template"
-            label="Start from"
-            columns={3}
-            options={padTemplates.map((t) => ({ value: t.id, label: t.label, description: t.description, icon: runtimeOf(t.runtime)?.icon }))}
-          />
+
+          <div className="grid gap-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-sm font-medium">Template</span>
+              <span className="text-xs text-muted-foreground">{activeTemplate.description}</span>
+            </div>
+            <div role="radiogroup" aria-label="Template" className="surface-sunken grid grid-cols-2 gap-1.5 rounded-2xl p-1.5 sm:grid-cols-4">
+              {padTemplates.map((t) => {
+                const selected = templateField.value === t.id
+                const icon = runtimeOf(t.runtime)?.icon ?? "code"
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => templateField.onChange(t.id)}
+                    className={cn(
+                      "relative flex flex-col items-start gap-2.5 overflow-hidden rounded-xl p-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                      selected ? "surface-raised ring-1 ring-brand/65" : "hover:bg-foreground/[0.04]",
+                    )}
+                  >
+                    {selected && <span aria-hidden className="metal-brand absolute inset-x-0 top-0 h-[2.5px]" />}
+                    <span
+                      className={cn(
+                        "flex size-8 items-center justify-center rounded-lg transition-colors",
+                        selected ? "metal-brand text-brand-foreground" : "surface-band text-muted-foreground",
+                      )}
+                    >
+                      <Icon name={icon} size="sm" filled={selected} />
+                    </span>
+                    <span className="grid min-w-0 gap-0.5">
+                      <span className="truncate text-sm font-medium text-foreground">{t.label}</span>
+                      <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">{templateMeta[t.id]}</span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
           <FormRootError />
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <Button type="submit" loading={form.formState.isSubmitting}>
               Create pad
             </Button>
-          </div>
+          </DialogFooter>
         </Form>
       </DialogContent>
     </Dialog>

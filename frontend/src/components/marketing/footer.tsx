@@ -16,7 +16,7 @@ export function Footer() {
       <Container className="relative grid gap-12 py-16 lg:grid-cols-[1.2fr_2fr] lg:gap-16">
         <div className="flex flex-col gap-5">
           <Logo variant="signature" />
-          <p className="max-w-xs text-sm text-pretty text-muted-foreground">
+          <p className="max-w-xs font-sans text-sm tracking-tight text-pretty text-muted-foreground">
             {siteConfig.positioning} {siteConfig.tagline}
           </p>
           <Link
@@ -24,7 +24,7 @@ export function Footer() {
             className="inline-flex w-fit items-center gap-2 rounded-full elevation-control px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
           >
             <NodeDot lit />
-            In development — early access soon
+            Deplogram v1.0 — All systems operational
           </Link>
         </div>
 

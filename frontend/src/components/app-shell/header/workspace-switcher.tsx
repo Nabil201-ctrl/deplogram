@@ -2,7 +2,8 @@
 
 import Link from "next/link"
 
-import { planLabel, useCurrentWorkspace } from "@/features/workspace/workspace"
+import { planLabel, useCurrentWorkspace, workspaceDisplayName } from "@/features/workspace/workspace"
+import { useViewer } from "@/features/auth/session"
 import { Icon } from "@/components/shared/icon"
 import {
   DropdownMenu,
@@ -22,7 +23,8 @@ function PlanBadge({ plan }: { plan: string }) {
 /** First breadcrumb segment: the workspace and its plan. Teams come after the MVP. */
 export function WorkspaceSwitcher() {
   const { data: workspace, isPending } = useCurrentWorkspace()
-  const name = workspace?.name ?? "Your Galley"
+  const { data: viewer } = useViewer()
+  const name = workspaceDisplayName(workspace, viewer)
 
   return (
     <li className="min-w-0">
