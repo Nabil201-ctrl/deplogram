@@ -8,7 +8,7 @@
  */
 import { spawn } from 'child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { dirname, isAbsolute, join, relative, resolve } from 'path';
 
 import { Injectable, Logger } from '@nestjs/common';
 import { MongoClient, type Db } from 'mongodb';
@@ -1398,16 +1398,34 @@ export class MongoDatabase implements Database {
   async createPad(userId: string, name: string, template: 'static' | 'node' | 'python'): Promise<CodePad> {
     const id = newId('pad');
     const now = isoNow();
+    const starterFiles: Record<typeof template, { entry: string; files: { path: string; content: string }[] }> = {
+      static: {
+        entry: 'index.html',
+        files: [{ path: 'index.html', content: '<!doctype html>\\n<html lang="en">\\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hello</title></head>\\n<body><h1>Hello from CodePad</h1></body>\\n</html>' }],
+      },
+      node: {
+        entry: 'index.js',
+        files: [
+          { path: 'package.json', content: JSON.stringify({ name: 'codepad-app', version: '1.0.0', private: true, type: 'module', scripts: { start: 'node index.js' }, dependencies: { express: '^4.21.2' } }, null, 2) },
+          { path: 'index.js', content: "import express from 'express';\\n\\nconst app = express();\\nconst port = Number(process.env.PORT) || 3000;\\n\\napp.get('/', (_req, res) => {\\n  res.send('Hello from CodePad!');\\n});\\n\\napp.listen(port, '0.0.0.0', () => {\\n  console.log(\x60Server running on port ${port}\x60);\\n});\\n" },
+        ],
+      },
+      python: {
+        entry: 'main.py',
+        files: [{ path: 'main.py', content: "from http.server import BaseHTTPRequestHandler, HTTPServer\\nimport os\\n\\nclass Handler(BaseHTTPRequestHandler):\\n    def do_GET(self):\\n        self.send_response(200)\\n        self.send_header('Content-type', 'text/plain')\\n        self.end_headers()\\n        self.wfile.write(b'Hello from CodePad!')\\n\\nport = int(os.environ.get('PORT', '3000'))\\nHTTPServer(('0.0.0.0', port), Handler).serve_forever()\\n" }],
+      },
+    };
+    const starter = starterFiles[template];
     const pad: PadDoc = {
       _id: id,
       id,
       userId,
       name,
       runtime: template,
-      entry: 'index.html',
+      entry: starter.entry,
       projectId: null,
       updatedAt: now,
-      files: [{ path: 'index.html', content: '<h1>Hello</h1>', updatedAt: now }],
+      files: starter.files.map((file) => ({ ...file, updatedAt: now })),
     };
     await this.collection('pads').insertOne(pad);
     return { id: pad.id, name: pad.name, runtime: pad.runtime, entry: pad.entry, projectId: pad.projectId, updatedAt: pad.updatedAt, files: pad.files };
@@ -1478,34 +1496,46 @@ export class MongoDatabase implements Database {
     const padDir = `/tmp/deplogram-pads/${id}`;
     mkdirSync(padDir, { recursive: true });
 
-    // Write all saved files to disk.
+    // Write saved files, creating nested directories and rejecting paths outside this pad.
+    const resolvedPadDir = resolve(padDir);
     for (const file of pad.files ?? []) {
-      writeFileSync(join(padDir, file.path), file.content);
+      const targetPath = resolve(padDir, file.path);
+      const relativePath = relative(resolvedPadDir, targetPath);
+      if (!relativePath || relativePath.startsWith('..') || isAbsolute(relativePath)) {
+        throw new Error(`Invalid CodePad file path: ${file.path}`);
+      }
+      mkdirSync(dirname(targetPath), { recursive: true });
+      writeFileSync(targetPath, file.content);
     }
 
-    // Determine the start command based on runtime + entry file.
-    const entry = pad.entry ?? 'index.js';
+    // Resolve the runtime entry from the project manifest/files, not a hard-coded HTML path.
+    let entry = pad.entry ?? '';
     let cmd: string;
 
     if (pad.runtime === 'node') {
-      // If there's a package.json, install deps first and detect ESM vs CJS.
       const pkgPath = join(padDir, 'package.json');
-      let hasPackageJson = false;
-      let isESM = false;
+      let pkg: { type?: string; main?: string; scripts?: { start?: string } } = {};
       try {
-        const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
-        hasPackageJson = true;
-        isESM = pkg.type === 'module';
+        pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
       } catch {
-        // No package.json → plain CommonJS script.
+        // A manifest is optional for simple Node.js scripts.
       }
-
-      const steps: string[] = [];
-      if (hasPackageJson) steps.push('npm install');
-      steps.push(isESM ? `node ${entry}` : `node ${entry}`);
-      cmd = steps.join(' && ');
+      const savedPaths = new Set((pad.files ?? []).map((file: { path: string }) => file.path));
+      const candidates = [entry, pkg.main, 'index.js', 'server.js', 'app.js', 'src/index.js', 'src/server.js']
+        .filter((candidate): candidate is string => Boolean(candidate));
+      entry = candidates.find((candidate) => savedPaths.has(candidate)) ?? '';
+      if (!entry) {
+        throw new Error('No Node.js entry file found. Add index.js, server.js, app.js, or set package.json main.');
+      }
+      const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+      const startCommand = pkg.scripts?.start
+        ? 'npm run start'
+        : `node ${shellQuote(entry)}`;
+      cmd = `if [ -f package.json ]; then npm install --no-audit --no-fund; fi && ${startCommand}`;
     } else if (pad.runtime === 'python') {
-      cmd = `python3 ${entry}`;
+      entry = entry || 'main.py';
+      const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+      cmd = `python3 ${shellQuote(entry)}`;
     } else {
       // Static sites have nothing to run.
       await this.collection('runs').updateOne(
