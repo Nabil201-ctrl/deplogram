@@ -258,6 +258,19 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     return this.internalRequest('GET', path);
   }
 
+  /** Mint a short-lived Socket.IO console capability for a workspace-owned instance. */
+  async createConsoleSession(instanceId: string, workspaceId: string): Promise<{
+    instanceId: string;
+    consoleToken: string;
+    socketAuthToken: string;
+    expiresIn: number;
+    namespace: '/ws';
+  }> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances/${encodeURIComponent(instanceId)}/console-session`;
+    return this.internalRequest('GET', path, undefined, 10_000);
+  }
+
   async status(): Promise<NairaCloudControlPlaneStatus> {
     const checkedAt = new Date().toISOString();
     if (!this.isInternalConfigured()) {
