@@ -63,8 +63,7 @@ export class TerminalController {
   @ApiResponse({ status: 404, description: 'Terminal session not found or ended' })
   async sendInput(@Req() req: Request, @Param('sessionId') sessionId: string, @Body() body: SendInputDto): Promise<void> {
     const userId = requireUser(req).id;
-    // Verify ownership: the session belongs to this user's pad
-    await this.terminal.sendInput(sessionId, body.input);
+    await this.terminal.sendInput(sessionId, userId, body.input);
   }
 
   @Get('terminal/:sessionId/logs')
@@ -81,7 +80,7 @@ export class TerminalController {
     @Query('after') after?: string,
   ): Promise<TerminalLogsDto> {
     const userId = requireUser(req).id;
-    const result = this.terminal.getTerminalLogs(sessionId, Number(after ?? 0));
+    const result = this.terminal.getTerminalLogs(sessionId, userId, Number(after ?? 0));
     if (!result) throw new NotFoundException('That terminal session does not exist.');
     return result;
   }
@@ -95,6 +94,6 @@ export class TerminalController {
   @ApiResponse({ status: 404, description: 'Terminal session not found' })
   async killTerminal(@Req() req: Request, @Param('sessionId') sessionId: string): Promise<void> {
     const userId = requireUser(req).id;
-    await this.terminal.killTerminal(sessionId);
+    await this.terminal.killTerminal(sessionId, userId);
   }
 }
