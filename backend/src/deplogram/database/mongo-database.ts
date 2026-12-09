@@ -1389,6 +1389,16 @@ export class MongoDatabase implements Database {
     return docs.map((d: any) => ({ id: d.id, name: d.name, runtime: d.runtime, fileCount: d.files.length, paths: d.files.map((f: any) => f.path), updatedAt: d.updatedAt, projectId: d.projectId }));
   }
 
+  async ownsPad(userId: string, id: string): Promise<boolean> {
+    return Boolean(await this.collection('pads').findOne({ id, userId }, { projection: { _id: 1 } }));
+  }
+
+  async ownsRun(userId: string, runId: string): Promise<boolean> {
+    const run = await this.collection('runs').findOne({ id: runId }, { projection: { padId: 1 } });
+    if (!run?.padId) return false;
+    return this.ownsPad(userId, run.padId);
+  }
+
   async getPad(id: string): Promise<CodePad | undefined> {
     const doc = await this.collection('pads').findOne({ id });
     if (!doc) return undefined;
