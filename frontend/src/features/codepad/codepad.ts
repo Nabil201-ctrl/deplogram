@@ -246,7 +246,7 @@ export function useTerminalCommand(padId: string, termId: string | null) {
         {
           method: "POST",
           json: termId ? { input: command + "\n" } : { command },
-          schema: z.object({ id: z.string().optional() }),
+          schema: z.union([z.object({ id: z.string() }), z.null()]).optional(),
         },
       ),
   })
