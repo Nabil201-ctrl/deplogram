@@ -256,17 +256,26 @@ export type TerminalOutput = z.infer<typeof terminalOutputSchema>
 /** Send a shell command to run in the pad's working directory. */
 export function useTerminalCommand(padId: string, termId: string | null) {
   return useMutation({
-    mutationFn: (command: string) =>
-      apiFetch(
-        termId
-          ? `/v1/pads/${padId}/terminal/${termId}/input`
-          : `/v1/pads/${padId}/terminal`,
-        {
+    mutationFn: async (command: string): Promise<{ id: string }> => {
+      // Start the shell first, then send the first command to that session.
+      // The start endpoint creates a session; it does not execute a command body.
+      let sessionId = termId
+      if (!sessionId) {
+        const session = await apiFetch(`/v1/pads/${padId}/terminal`, {
           method: "POST",
-          json: termId ? { input: command + "\n" } : { command },
-          schema: z.union([z.object({ id: z.string() }), z.null()]).optional(),
-        },
-      ),
+          schema: z.object({ id: z.string() }),
+        })
+        sessionId = session.id
+      }
+
+      await apiFetch(`/v1/pads/${padId}/terminal/${sessionId}/input`, {
+        method: "POST",
+        json: { input: command + "\\n" },
+        schema: z.null(),
+      })
+
+      return { id: sessionId }
+    },
   })
 }
 
