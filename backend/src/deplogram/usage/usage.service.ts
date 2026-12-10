@@ -55,17 +55,19 @@ export class UsageService {
           telemetry.items.reduce((sum, item) => sum + item.usage.latestNetworkMb, 0) * 1024 * 1024,
         )
       : 0;
-    const storage = await this.db.getStorageList(workspace.id);
-    const storageBytes = storage
-      ? storage.items.reduce((sum, item) => sum + item.size, 0)
-      : 0;
+    const [storageBytes, buildArtifactBytes, objectStorageBytes] = await Promise.all([
+      this.db.getStorageUsage(workspace.id),
+      this.db.getBuildArtifactStorageUsage(workspace.id),
+      this.db.getObjectStorageUsage(workspace.id),
+    ]);
 
     const limits = this.getLimits(plan).map((limit) => {
       const used = this.usedStatic(
         limit.id,
         buildMinutes,
         bandwidthBytes,
-        storageBytes,
+        buildArtifactBytes,
+        objectStorageBytes,
         projectIds,
         deployments,
       );
@@ -128,7 +130,7 @@ export class UsageService {
 
     const storageByKind = [
       { kind: 'container' as const, bytes: storageBytes },
-      { kind: 'static' as const, bytes: 0 },
+      { kind: 'static' as const, bytes: buildArtifactBytes },
     ];
 
     return {
@@ -192,6 +194,7 @@ export class UsageService {
     limitId: UsageLimitId,
     buildMinutes: number,
     bandwidthBytes: number,
+    buildArtifactBytes: number,
     objectStorageBytes: number,
     _projectIds: Set<string>,
     deployments: import('../types.js').Deployment[],
@@ -204,9 +207,7 @@ export class UsageService {
       case 'bandwidth':
         return bandwidthBytes;
       case 'build_artifact_storage':
-        // Build artifact bytes are not exposed by the current storage adapter.
-        // Do not misreport object storage as artifact storage.
-        return 0;
+        return buildArtifactBytes;
       case 'object_storage':
         return objectStorageBytes;
     }
