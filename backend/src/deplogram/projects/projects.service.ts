@@ -95,18 +95,20 @@ export class ProjectsService {
       author: { name: '', avatarUrl: null },
     });
 
-    // If a NairaCloud target is specified, allocate a free-tier instance for it.
-    if (input.target?.provider === 'nairacloud') {
-      try {
-        const allocation = await this.freeTier.allocate(userId, project.name);
-        await this.db.updateProjectTarget(project.id, {
-          provider: 'nairacloud',
-          resourceId: allocation.resource.id,
-          label: allocation.resource.name,
-        });
-      } catch {
-        // Free-tier provisioning is best-effort; the project still exists on Deplogram.
-      }
+    // Every project in this workspace uses the same user-owned cluster.
+    // Allocation reuses the workspace cluster and provisions one only when
+    // the workspace does not already have one.
+    try {
+      const allocation = await this.freeTier.allocate(userId, project.name);
+      await this.db.updateProjectTarget(project.id, {
+        provider: 'nairacloud',
+        resourceId: allocation.resource.id,
+        label: allocation.resource.name,
+      });
+    } catch (error) {
+      // Do not leave a project that appears deployable but has no compute target.
+      await this.db.deleteProject(project.id).catch(() => undefined);
+      throw error;
     }
 
     return { project: await this.summarize(project, false), deployment };
@@ -124,21 +126,9 @@ export class ProjectsService {
     const project = await this.db.getProject(id);
     if (!project) return;
 
-    // A Deplogram project owns its NairaCloud release binding. Release that
-    // binding before removing the project so a future project can safely
-    // reuse the dedicated instance instead of hitting the provider's
-    // one-project-per-instance guard.
-    if (project.target?.provider === 'nairacloud' && project.workspaceId) {
-      const resources = await this.db.listInfrastructureResources(project.workspaceId, 'instance');
-      const resource = resources.find((item) => item.id === project.target?.resourceId);
-      if (resource?.legacyResourceId) {
-        await this.nairacloudDeployments.releaseInstance(
-          project.workspaceId,
-          resource.legacyResourceId,
-        );
-      }
-    }
-
+    // The cluster belongs to the workspace, not to an individual project.
+    // Deleting one project must never release, stop, or delete shared compute.
+    // Project-specific route/process cleanup is handled independently.
     await this.db.deleteProject(id);
   }
 
