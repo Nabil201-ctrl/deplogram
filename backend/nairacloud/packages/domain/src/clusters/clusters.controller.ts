@@ -36,7 +36,7 @@ export class ClustersController {
 
   @Post()
   @ApiOperation({
-    summary: 'Create a cluster. Validates recommendation, then queues provisioning (PRD v2 §3.3)',
+    summary: 'Create a marketplace app on a real NairaCloud compute instance',
   })
   async createCluster(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateClusterDto) {
     return this.clusters.createCluster(user.id, dto, { role: user.role, orgId: user.orgId });
@@ -49,7 +49,7 @@ export class ClustersController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get cluster status + logs (WS)' })
+  @ApiOperation({ summary: 'Get the underlying NairaCloud instance status' })
   async getCluster(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.clusters.getCluster(user.id, id, user.role);
   }
