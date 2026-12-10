@@ -86,6 +86,18 @@ export class ReleaseDeploymentsService implements OnModuleInit {
   async ensureProjectRoute(partnerId: string, projectId: string, instanceId: string, customDomains: string[] = []) {
     const collection = this.projectRouteCollection();
     const routeLabel = this.projectRouteLabel(projectId);
+    const normalizedDomains = [...new Set(customDomains.map((domain) => String(domain).trim().toLowerCase()).filter(Boolean))];
+    if (normalizedDomains.length) {
+      const conflict = await collection.findOne({
+        partnerId,
+        instanceId,
+        projectId: { $ne: projectId },
+        customDomains: { $in: normalizedDomains },
+      });
+      if (conflict) {
+        throw new ConflictException('A custom domain is already assigned to another project on this cluster.');
+      }
+    }
     let route = await collection.findOne({ partnerId, projectId });
     if (route && route.instanceId !== instanceId) {
       if (route.pendingReleaseId) {
@@ -97,7 +109,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
         { $set: {
           instanceId,
           routeLabel,
-          customDomains: [...new Set(customDomains.map((domain) => String(domain).trim().toLowerCase()).filter(Boolean))],
+          customDomains: normalizedDomains,
           activeReleaseId: null,
           activePort: null,
           pendingReleaseId: null,
@@ -116,7 +128,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       try {
         await collection.insertOne({
           partnerId, projectId, instanceId, routeLabel,
-          customDomains: [...new Set(customDomains.map((domain) => String(domain).trim().toLowerCase()).filter(Boolean))],
+          customDomains: normalizedDomains,
           activeReleaseId: null, activePort: null,
           pendingReleaseId: null, pendingPort: null,
           createdAt: new Date(), updatedAt: new Date(),
