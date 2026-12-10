@@ -3,7 +3,8 @@ import { randomBytes } from 'crypto';
 /** Phase 1 platform zone for guest Hosts (wildcard *.nairacloud.xyz → node IP). */
 export const PLATFORM_SITE_ZONE = 'nairacloud.xyz';
 
-export const MAX_ROUTES_PER_INSTANCE = 10;
+// Shared Deplogram clusters need one route per project in addition to system routes.
+export const MAX_ROUTES_PER_INSTANCE = 100;
 
 const LABEL_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
 
