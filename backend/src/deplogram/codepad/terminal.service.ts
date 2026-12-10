@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -23,7 +23,6 @@ interface RemoteTerminalSession {
 
 @Injectable()
 export class TerminalService {
-  private readonly logger = new Logger(TerminalService.name);
   private readonly sessions = new Map<string, RemoteTerminalSession>();
 
   constructor(
@@ -58,16 +57,13 @@ export class TerminalService {
     // Wake the workspace cluster when it has been stopped. Never fall back to
     // a Deplogram-host process: that would consume platform resources instead
     // of the compute resources belonging to the customer.
-    let status = String(resource.status).toLowerCase();
+    let upstream = await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
+    let status = String(upstream.status ?? resource.status).toLowerCase();
     if (status === 'stopped') {
       await this.controlPlane.actionInstance(resource.legacyResourceId, 'start', workspace.id);
-      status = 'starting';
-    } else if (status === 'running') {
-      return resource.legacyResourceId;
+      upstream = await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
+      status = String(upstream.status ?? 'starting').toLowerCase();
     }
-
-    const upstream = await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
-    status = String(upstream.status ?? status).toLowerCase();
     if (status !== 'running' && status !== 'active') {
       throw new ServiceUnavailableException(
         status === 'provisioning' || status === 'creating' || status === 'starting'
