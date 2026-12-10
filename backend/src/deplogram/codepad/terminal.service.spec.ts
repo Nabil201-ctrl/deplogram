@@ -2,42 +2,82 @@ import { NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DatabaseService } from '../database/database.service.js';
+import { FreeTierAllocationService } from '../infrastructure/free-tier-allocation.service.js';
+import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
+import { INFRASTRUCTURE_EXECUTION_PORT } from '../infrastructure/infrastructure-execution.port.js';
 import { TerminalService } from './terminal.service.js';
 
-describe('TerminalService ownership', () => {
+describe('TerminalService ownership and cluster routing', () => {
   let service: TerminalService;
-  const processHandle = { write: vi.fn(), kill: vi.fn() };
+  const execution = {
+    execInstanceStart: vi.fn(async () => ({ sessionId: 'remote-session' })),
+    execInstanceInput: vi.fn(async () => undefined),
+    execInstanceLogs: vi.fn(async () => ({
+      lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'private output' }],
+      done: false,
+      exitCode: null,
+    })),
+    execInstanceKill: vi.fn(async () => undefined),
+  };
+  const allocation = {
+    allocate: vi.fn(async () => ({
+      resource: {
+        id: 'resource_1',
+        workspaceId: 'workspace_1',
+        kind: 'instance',
+        provider: 'nairacloud',
+        legacyResourceId: 'cluster_1',
+        status: 'running',
+      },
+      tier: 'free' as const,
+      message: 'shared cluster',
+    })),
+  };
+  const controlPlane = {
+    getInstance: vi.fn(async () => ({ id: 'cluster_1', status: 'RUNNING' })),
+    actionInstance: vi.fn(async () => undefined),
+  };
+  const db = {
+    getPad: vi.fn(async () => ({ id: 'pad_owner', name: 'Owner pad' })),
+    ownsPad: vi.fn(async (userId: string) => userId === 'owner'),
+    currentWorkspace: vi.fn(async () => ({ id: 'workspace_1' })),
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    service = new TerminalService({} as DatabaseService);
-    const sessions = (service as any).sessions as Map<string, unknown>;
-    sessions.clear();
-    sessions.set('term_owner', {
-      id: 'term_owner',
-      padId: 'pad_owner',
-      userId: 'owner',
-      process: processHandle,
-      lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'private output' }],
-      n: 1,
-      done: false,
-      exitCode: null,
-    });
+    service = new TerminalService(
+      db as unknown as DatabaseService,
+      execution as unknown as typeof INFRASTRUCTURE_EXECUTION_PORT,
+      allocation as unknown as FreeTierAllocationService,
+      controlPlane as unknown as NairaCloudControlPlaneClient,
+    );
   });
 
-  it('rejects input from a different user', async () => {
-    await expect(service.sendInput('term_owner', 'attacker', 'id\n')).rejects.toBeInstanceOf(NotFoundException);
-    expect(processHandle.write).not.toHaveBeenCalled();
+  it('starts a terminal on the canonical shared workspace cluster', async () => {
+    const id = await service.startTerminal('pad_owner', 'owner');
+    expect(id).toMatch(/^term_/);
+    expect(allocation.allocate).toHaveBeenCalledWith('owner', 'Owner pad');
+    expect(controlPlane.getInstance).toHaveBeenCalledWith('cluster_1', 'workspace_1');
+    expect(execution.execInstanceStart).toHaveBeenCalledWith('cluster_1', 'bash');
   });
 
-  it('does not expose terminal output to a different user', () => {
-    expect(service.getTerminalLogs('term_owner', 'attacker', 0)).toBeUndefined();
-    expect(service.getTerminalLogs('term_owner', 'owner', 0)?.lines).toHaveLength(1);
+  it('rejects terminal access for a different user', async () => {
+    await expect(service.startTerminal('pad_owner', 'attacker')).rejects.toBeInstanceOf(NotFoundException);
+    expect(execution.execInstanceStart).not.toHaveBeenCalled();
   });
 
-  it('does not allow a different user to kill a terminal session', async () => {
-    await expect(service.killTerminal('term_owner', 'attacker')).rejects.toBeInstanceOf(NotFoundException);
-    expect(processHandle.kill).not.toHaveBeenCalled();
-    expect((service as any).sessions.has('term_owner')).toBe(true);
+  it('does not allow another user to send input, read logs, or kill a session', async () => {
+    const id = await service.startTerminal('pad_owner', 'owner');
+    await expect(service.sendInput(id, 'attacker', 'id\\n')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.killTerminal(id, 'attacker')).rejects.toBeInstanceOf(NotFoundException);
+    expect(await service.getTerminalLogs(id, 'attacker', 0)).toBeUndefined();
+    expect(execution.execInstanceInput).not.toHaveBeenCalled();
+    expect(execution.execInstanceKill).not.toHaveBeenCalled();
+  });
+
+  it('never starts a local shell when the cluster is unavailable', async () => {
+    controlPlane.getInstance.mockResolvedValueOnce({ id: 'cluster_1', status: 'STOPPED' });
+    await expect(service.startTerminal('pad_owner', 'owner')).rejects.toThrow(/not running/i);
+    expect(execution.execInstanceStart).not.toHaveBeenCalled();
   });
 });
