@@ -126,10 +126,22 @@ export class NairaCloudDeploymentService {
         candidate.target.resourceId === targetResourceId,
     );
     if (sharedByOtherProject) {
+      const previousResource = await db.getInfrastructureResource(workspace.id, targetResourceId);
       const allocation = await this.freeTier.allocate(userId, project.name, {
         excludeProjectId: project.id,
         forceNew: true,
       });
+
+      // Clear the old provider-side project lock before moving this project.
+      // The other project(s) still targeting that instance can then claim it
+      // safely on their next release, while this project gets an isolated VM.
+      if (previousResource?.legacyResourceId) {
+        await this.nairacloudDeployments.releaseInstance(
+          workspace.id,
+          previousResource.legacyResourceId,
+        );
+      }
+
       await this.database.updateProjectTarget(project.id, {
         provider: 'nairacloud',
         resourceId: allocation.resource.id,
@@ -137,7 +149,7 @@ export class NairaCloudDeploymentService {
       });
       targetResourceId = allocation.resource.id;
       this.logger.warn(
-        `Migrated project ${project.id} from a shared compute instance to dedicated resource ${targetResourceId}`,
+        `Migrated project ${project.id} from shared resource ${previousResource?.id ?? 'unknown'} to dedicated resource ${targetResourceId}`,
       );
     }
 
