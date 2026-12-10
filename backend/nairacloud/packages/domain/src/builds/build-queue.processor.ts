@@ -583,7 +583,9 @@ export class BuildQueueProcessor extends WorkerHost {
       if (ssh && safeToStopCandidate) {
         await ssh.exec(`if [ -f ${this.shellQuote(pidPath)} ]; then kill "$(cat ${this.shellQuote(pidPath)})" 2>/dev/null || true; fi`, 10_000, { enableGroqObserver: false }).catch(() => undefined);
       }
-      await this.releases.clearPendingProjectRoute(partnerId, release.projectId, releaseKey).catch(() => undefined);
+      if (!recoveryFailed) {
+        await this.releases.clearPendingProjectRoute(partnerId, release.projectId, releaseKey).catch(() => undefined);
+      }
       const message = error instanceof Error ? error.message : String(error);
       await this.releases.recordEvent(releaseKey, partnerId, { step: activeStep, state: isFinalAttempt ? 'failed' : 'running', message: recoveryFailed ? 'Activation failed and automatic route recovery needs operator attention' : isFinalAttempt ? 'Deployment failed; the previous production release was preserved' : 'Deployment attempt failed; retry scheduled' }).catch(() => undefined);
       await this.releases.update(releaseKey, partnerId, {
