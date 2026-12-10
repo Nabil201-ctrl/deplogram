@@ -244,6 +244,12 @@ export class NairaCloudDeploymentService {
       );
     }
     if (resource.status === 'running') return resource;
+    if (resource.status === 'stopped') {
+      await this.controlPlane.actionInstance(resource.legacyResourceId, 'start', workspaceId);
+      const updated = await db.updateInfrastructureResourceStatus(workspaceId, resource.id, 'provisioning');
+      if (updated) resource = updated;
+      return 'provisioning';
+    }
     if (resource.status === 'failed' || resource.status === 'deleting') {
       throw new UnprocessableEntityException(
         'The compute instance for this deployment is no longer available. Redeploy to allocate a new one.',
