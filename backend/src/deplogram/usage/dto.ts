@@ -35,6 +35,9 @@ export class MetricsSummaryDto {
 
   @ApiProperty({ example: 0.99 })
   uptime: number;
+
+  @ApiProperty({ type: ComputeUsageDto })
+  compute: ComputeUsageDto;
 }
 
 export class StatusBreakdownDto {
@@ -89,6 +92,29 @@ export class UsageLimitDto {
 
   @ApiProperty({ example: 'count', enum: ['count', 'minutes', 'bytes'] })
   unit: string;
+}
+
+export class ComputeUsageDto {
+  @ApiProperty({ example: '24h' })
+  range: string;
+
+  @ApiProperty({ example: true })
+  available: boolean;
+
+  @ApiProperty({ type: [Object] })
+  points: { t: string; cpuPct: number; ramMb: number; samples: number }[];
+
+  @ApiProperty({ example: 8192 })
+  memoryLimitMb: number;
+
+  @ApiProperty({ example: 4 })
+  cpuLimit: number;
+
+  @ApiProperty({ type: Object, nullable: true })
+  latest: { cpuPct: number; ramMb: number } | null;
+
+  @ApiProperty({ type: Object })
+  averages: { cpuPct: number; ramMb: number };
 }
 
 export class UsageDto {
