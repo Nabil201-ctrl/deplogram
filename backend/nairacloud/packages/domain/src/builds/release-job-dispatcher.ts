@@ -32,7 +32,7 @@ export class BullMqReleaseJobDispatcher implements ReleaseJobDispatcher {
       { ...input, schemaVersion: 1, idempotencyKey: jobId },
       {
         jobId,
-        attempts: 3,
+        attempts: 20,
         backoff: { type: 'exponential', delay: 5_000 },
         removeOnComplete: true,
         removeOnFail: false,
