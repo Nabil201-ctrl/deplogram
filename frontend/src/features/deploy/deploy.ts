@@ -135,8 +135,6 @@ export type CreateProjectInput = {
   runtime: string
   config: { installCommand?: string | null; buildCommand: string | null; outputDirectory?: string | null; startCommand: string | null; port: number | null; rootDirectory: string | null }
   env: { key: string; value: string }[]
-  /** Omit to let Deplogram allocate a free-tier instance automatically. */
-  target?: { provider: 'nairacloud'; resourceId: string }
 }
 
 /** POST /v1/projects — creates the project and starts its first deployment. */
