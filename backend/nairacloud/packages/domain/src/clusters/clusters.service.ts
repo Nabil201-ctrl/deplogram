@@ -354,12 +354,9 @@ export class ClustersService {
   /** Marketplace clusters are real NairaCloud app instances. */
   async listClusters(userId: string) {
     const result = await this.instances.list(userId, 1, 100);
-    return {
-      items: result.items.filter((instance: any) =>
-        (ALLOWED_APP_IMAGES as readonly string[]).includes(String(instance.image ?? instance.os)),
-      ),
-      meta: result.meta,
-    };
+    return result.items.filter((instance: any) =>
+      (ALLOWED_APP_IMAGES as readonly string[]).includes(String(instance.image ?? instance.os)),
+    );
   }
 
   async getCluster(userId: string, id: string, role?: string) {
