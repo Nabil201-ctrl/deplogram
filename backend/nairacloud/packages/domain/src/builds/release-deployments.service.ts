@@ -745,7 +745,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     if (input.customDomains !== undefined && (
       !Array.isArray(input.customDomains) ||
       input.customDomains.length > 20 ||
-      input.customDomains.some((domain) => typeof domain !== 'string' || domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/i.test(domain.trim()))
+      input.customDomains.some((domain) => typeof domain !== 'string' || domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(domain.trim()))
     )) {
       throw new ConflictException('Custom domains must contain at most 20 valid hostnames');
     }
