@@ -14,7 +14,7 @@ describe('CodePadService ownership', () => {
   const terminal = {
     startTerminal: vi.fn(async () => 'term_test'),
     sendInput: vi.fn(async () => undefined),
-    getTerminalLogs: vi.fn(async () => ({
+    getTerminalLogs: vi.fn(async (_sessionId: string, userId: string) => userId !== 'owner' ? undefined : ({
       lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'ready' }],
       done: true,
       exitCode: 0,
