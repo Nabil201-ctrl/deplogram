@@ -112,46 +112,10 @@ export class NairaCloudDeploymentService {
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
 
-    // Older free-tier projects may still point at the same shared instance.
-    // NairaCloud release ownership is one project per instance, so migrate
-    // every additional project to its own real instance before submitting a
-    // release. This is idempotent: after the target is updated, later deploys
-    // see a single project assigned to that resource.
-    let targetResourceId = project.target.resourceId;
-    const workspaceProjects = await db.listProjects(workspace.id);
-    const sharedByOtherProject = workspaceProjects.some(
-      (candidate) =>
-        candidate.id !== project.id &&
-        candidate.target?.provider === 'nairacloud' &&
-        candidate.target.resourceId === targetResourceId,
-    );
-    if (sharedByOtherProject) {
-      const previousResource = await db.getInfrastructureResource(workspace.id, targetResourceId);
-      const allocation = await this.freeTier.allocate(userId, project.name, {
-        excludeProjectId: project.id,
-        forceNew: true,
-      });
-
-      // Clear the old provider-side project lock before moving this project.
-      // The other project(s) still targeting that instance can then claim it
-      // safely on their next release, while this project gets an isolated VM.
-      if (previousResource?.legacyResourceId) {
-        await this.nairacloudDeployments.releaseInstance(
-          workspace.id,
-          previousResource.legacyResourceId,
-        );
-      }
-
-      await this.database.updateProjectTarget(project.id, {
-        provider: 'nairacloud',
-        resourceId: allocation.resource.id,
-        label: allocation.resource.name,
-      });
-      targetResourceId = allocation.resource.id;
-      this.logger.warn(
-        `Migrated project ${project.id} from shared resource ${previousResource?.id ?? 'unknown'} to dedicated resource ${targetResourceId}`,
-      );
-    }
+    // All projects in a workspace intentionally share the same cluster.
+    // Never migrate a project to a second instance merely because another
+    // project already targets this resource.
+    const targetResourceId = project.target.resourceId;
 
     const readiness = await this.ensureInstanceReady(workspace.id, targetResourceId);
     if (readiness === 'provisioning') {
