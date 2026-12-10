@@ -1,5 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable } from '@nestjs/common';
 import { ALLOWED_APP_IMAGES, AppError } from '@nairacloud/common';
 import {
   AppModel,
@@ -91,13 +90,11 @@ const EXPECTED_PERFORMANCE: Record<string, Record<string, unknown>> = {
 
 @Injectable()
 export class ClustersService {
-  private readonly logger = new Logger(ClustersService.name);
   /** Advice is deterministic per app+plan pair, so cache it to avoid repeat model calls. */
   private readonly adviceCache = new Map<string, string>();
 
   constructor(
     private readonly ai: AiChatService,
-    private readonly config: ConfigService,
     private readonly instances: InstancesService,
   ) {}
 
