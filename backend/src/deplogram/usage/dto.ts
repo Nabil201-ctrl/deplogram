@@ -141,4 +141,7 @@ export class UsageDto {
 
   @ApiProperty({ example: 0.99 })
   uptime: number;
+
+  @ApiProperty({ type: ComputeUsageDto })
+  compute: ComputeUsageDto;
 }
