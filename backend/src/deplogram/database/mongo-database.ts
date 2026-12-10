@@ -1169,13 +1169,59 @@ export class MongoDatabase implements Database {
   }
 
   async getRequests(): Promise<TrafficPoint[]> {
-    const docs = await this.collection('requests').find().sort({ at: -1 }).limit(1000).toArray();
-    return docs.map((d: any) => ({ at: d.at, projectId: '', error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
+    const docs = await this.collection('requests')
+      .find()
+      .sort({ at: -1 })
+      .limit(1000)
+      .toArray();
+    if (docs.length === 0) return [];
+
+    // Request records are keyed by deploymentId, not projectId. Resolve the
+    // owning project in one bounded query so all dashboard charts can group
+    // traffic correctly without an N+1 database lookup.
+    const deploymentIds = [...new Set(docs.map((doc: any) => String(doc.deploymentId ?? '')).filter(Boolean))];
+    const deployments = await this.collection('deployments')
+      .find({ id: { $in: deploymentIds } }, { projection: { id: 1, projectId: 1 } })
+      .toArray();
+    const projectByDeployment = new Map(
+      deployments.map((deployment: any) => [String(deployment.id), String(deployment.projectId ?? '')]),
+    );
+
+    return docs.flatMap((doc: any) => {
+      const projectId = projectByDeployment.get(String(doc.deploymentId ?? ''));
+      if (!projectId) return [];
+      return [{
+        at: doc.at,
+        projectId,
+        error: Boolean(doc.error),
+        city: doc.city ?? '',
+        status: Number(doc.status ?? 0),
+        latencyMs: Number(doc.latencyMs ?? 0),
+        path: doc.path ?? '/',
+      }];
+    });
   }
 
   async requestsOfProject(projectId: string): Promise<TrafficPoint[]> {
-    const docs = await this.collection('requests').find({ deploymentId: projectId }).sort({ at: -1 }).limit(1000).toArray();
-    return docs.map((d: any) => ({ at: d.at, projectId, error: d.error, city: d.city, status: d.status, latencyMs: d.latencyMs, path: d.path }));
+    const deployments = await this.collection('deployments')
+      .find({ projectId }, { projection: { id: 1 } })
+      .toArray();
+    const deploymentIds = deployments.map((deployment: any) => deployment.id);
+    if (deploymentIds.length === 0) return [];
+    const docs = await this.collection('requests')
+      .find({ deploymentId: { $in: deploymentIds } })
+      .sort({ at: -1 })
+      .limit(1000)
+      .toArray();
+    return docs.map((doc: any) => ({
+      at: doc.at,
+      projectId,
+      error: Boolean(doc.error),
+      city: doc.city ?? '',
+      status: Number(doc.status ?? 0),
+      latencyMs: Number(doc.latencyMs ?? 0),
+      path: doc.path ?? '/',
+    }));
   }
 
   async getLiveDeployments(): Promise<Deployment[]> {
