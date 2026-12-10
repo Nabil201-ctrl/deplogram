@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, NotFoundException, UnprocessableEntityExcep
 
 import { DatabaseService } from '../database/database.service.js';
 import { FreeTierAllocationService } from '../infrastructure/free-tier-allocation.service.js';
+import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
   Deployment,
@@ -33,6 +34,7 @@ export class ProjectsService {
     private readonly db: DatabaseService,
     private readonly nairacloudDeployments: NairaCloudDeploymentService,
     private readonly freeTier: FreeTierAllocationService,
+    private readonly controlPlane: NairaCloudControlPlaneClient,
   ) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
@@ -204,10 +206,49 @@ export class ProjectsService {
           Date.parse(point.at) < Date.now(),
       );
 
-    const { summary, series, statuses, paths, memoryLimit } = this.aggregate(
+    const { summary, series, statuses, paths } = this.aggregate(
       periodRequests,
       metricsRange,
     );
+
+    // CPU/RAM are sourced from the same NairaCloud agent samples used by
+    // workspace usage. Resolve the Deplogram resource binding first; never
+    // expose provider instance identifiers to the browser.
+    let compute: Metrics['compute'] = { available: false, samples: 0 };
+    let memoryLimit = DEFAULT_MEMORY_LIMIT_MB;
+    if (project.target?.provider === 'nairacloud' && project.workspaceId) {
+      try {
+        const resources = await this.db.listInfrastructureResources(project.workspaceId, 'instance');
+        const resource = resources.find((item) => item.id === project.target?.resourceId);
+        const providerInstanceId = resource?.provider === 'nairacloud' ? resource.legacyResourceId : null;
+        if (resource?.memoryMb) memoryLimit = resource.memoryMb;
+        if (providerInstanceId) {
+          const telemetry = await this.controlPlane.getWorkspaceUsageSeries(project.workspaceId, metricsRange);
+          const instancePoints = telemetry.points.filter((point) => point.instanceId === providerInstanceId);
+          const buckets = new Map<number, { cpuWeighted: number; samples: number; ramMb: number }>();
+          for (const point of instancePoints) {
+            const at = Date.parse(point.periodStart);
+            const index = Math.floor((at - start) / bucketSizeOf(metricsRange));
+            if (!Number.isFinite(at) || index < 0 || index >= series.length || point.samples <= 0) continue;
+            const bucket = buckets.get(index) ?? { cpuWeighted: 0, samples: 0, ramMb: 0 };
+            bucket.cpuWeighted += point.cpuPct * point.samples;
+            bucket.samples += point.samples;
+            bucket.ramMb = Math.max(bucket.ramMb, point.ramMb);
+            buckets.set(index, bucket);
+          }
+          let sampleCount = 0;
+          for (const [index, bucket] of buckets) {
+            series[index].cpu = Math.round((bucket.cpuWeighted / Math.max(1, bucket.samples)) * 100) / 100;
+            series[index].memory = Math.round(bucket.ramMb);
+            sampleCount += bucket.samples;
+          }
+          compute = { available: sampleCount > 0, samples: sampleCount };
+        }
+      } catch {
+        // Traffic metrics remain available when the telemetry provider is down.
+      }
+    }
+
     return {
       range: metricsRange,
       summary,
@@ -215,6 +256,7 @@ export class ProjectsService {
       statuses,
       paths,
       memoryLimit,
+      compute,
     };
   }
 
