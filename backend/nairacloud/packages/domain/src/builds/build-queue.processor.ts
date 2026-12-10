@@ -6,7 +6,7 @@ import { JOBS, QUEUES } from '@nairacloud/common';
 import { aes256GcmDecrypt } from '@nairacloud/common';
 import { BuildJobModel, InstanceModel, InstanceStatus, NodeModel, PlanModel } from '@nairacloud/mongoose';
 import { AdapterRegistry } from '@nairacloud/provider-adapter';
-import { normalizeRoutes, hostsForRoute, type SiteRoute } from '../instances/site-routes';
+import { normalizeRoutes, hostsForRoute, MAX_ROUTES_PER_INSTANCE, type SiteRoute } from '../instances/site-routes';
 import { ReleaseDeploymentsService } from './release-deployments.service';
 import { SshSession, SshLiveEvent } from '../nodes/onboarding/ssh-executor';
 import { ProvisioningService } from '../provisioning/provisioning.service';
@@ -129,22 +129,28 @@ export class BuildQueueProcessor extends WorkerHost {
     const instance = await InstanceModel.findOne({
       _id: release.instanceId,
       partnerId,
-      deplogramProjectId: release.projectId,
       deletedAt: null,
       status: InstanceStatus.RUNNING,
     }).lean() as any;
-    if (!instance) throw new Error('Target instance is not running or is not owned by this partner');
+    if (!instance) throw new Error('Target shared cluster is not running or is not owned by this partner');
 
-    // A previous worker attempt may have switched the edge route and committed
-    // the instance pointer, then crashed before persisting release.status=ACTIVE.
-    // The pointer is only committed after the candidate passed health checks;
-    // finalize that release instead of treating itself as its own predecessor.
-    if (instance.deplogramActiveReleaseId === String(release._id)) {
+    // Each project has its own route and active-release pointer while the
+    // cluster remains shared. The instance-level pending field below is only
+    // a short-lived lock that serializes route-table mutations.
+    const projectRoute = await this.releases.ensureProjectRoute(
+      partnerId,
+      release.projectId,
+      release.instanceId,
+      release.customDomains ?? [],
+    );
+    const routeLabel = String(release.routeLabel || projectRoute.routeLabel);
+    if (projectRoute.activeReleaseId === String(release._id)) {
       await this.releases.update(String(release._id), partnerId, {
         status: 'ACTIVE',
         activatedAt: release.activatedAt ?? new Date(),
         error: null,
       });
+      await this.releases.clearPendingProjectRoute(partnerId, release.projectId, String(release._id));
       await InstanceModel.updateOne(
         { _id: instance._id, partnerId, deplogramPendingReleaseId: String(release._id) },
         { $set: { deplogramPendingReleaseId: null, updatedAt: new Date() } },
@@ -187,12 +193,20 @@ export class BuildQueueProcessor extends WorkerHost {
       webOriginPort: lockedInstance.webOriginPort,
       customDomains: lockedInstance.customDomains,
     });
-    const previousReleaseId = lockedInstance.deplogramActiveReleaseId ?? null;
-    const previousReleasePort = lockedInstance.deplogramActiveReleasePort ?? null;
+    const previousReleaseId = projectRoute.activeReleaseId ?? null;
+    const previousReleasePort = projectRoute.activePort ?? null;
+    const previousInstanceReleaseId = lockedInstance.deplogramActiveReleaseId ?? null;
+    const previousInstanceReleasePort = lockedInstance.deplogramActiveReleasePort ?? null;
     const previousRoutes = originalRoutes.map((route) => ({
       ...route,
       customDomains: [...(route.customDomains ?? [])],
     }));
+    await this.releases.beginProjectRouteRelease(
+      partnerId,
+      release.projectId,
+      releaseKey,
+      candidatePort,
+    );
 
     let ssh: SshSession | null = null;
     let edgeAdapter: any = null;
@@ -460,11 +474,15 @@ export class BuildQueueProcessor extends WorkerHost {
         throw new Error('The configured node adapter does not support atomic site-route updates');
       }
 
-      const nextRoutes = originalRoutes.map((route) =>
-        route.label === 'web' || (!originalRoutes.some((r) => r.label === 'web') && route === originalRoutes[0])
-          ? { ...route, originPort: candidatePort }
-          : route,
-      );
+      const nextRoutes = originalRoutes.filter((route) => route.label !== routeLabel);
+      if (nextRoutes.length >= MAX_ROUTES_PER_INSTANCE) {
+        throw new Error(`This cluster has reached its ${MAX_ROUTES_PER_INSTANCE}-project route limit. Upgrade the cluster plan or remove an existing project.`);
+      }
+      nextRoutes.push({
+        label: routeLabel,
+        originPort: candidatePort,
+        customDomains: Array.isArray(release.customDomains) ? release.customDomains : [],
+      });
       const edgePayload = (routes: SiteRoute[]) =>
         routes.map((route) => ({
           label: route.label,
@@ -488,17 +506,21 @@ export class BuildQueueProcessor extends WorkerHost {
         },
         {
           $set: {
+            // Retain the legacy instance pointer as the most recently activated
+            // release for backwards-compatible dashboards. Per-project active
+            // state is stored separately in deplogramProjectRoutes.
             deplogramActiveReleaseId: releaseKey,
             deplogramActiveReleasePort: candidatePort,
             routes: nextRoutes,
-            webOriginPort: nextRoutes.find((route) => route.label === 'web')?.originPort ?? candidatePort,
+            webOriginPort: nextRoutes.find((route) => route.label === 'web')?.originPort ?? lockedInstance.webOriginPort ?? 80,
             deplogramPendingReleaseId: null,
             updatedAt: new Date(),
           },
         },
         { new: true },
       ).lean();
-      if (!committed) throw new Error('Production pointer changed during activation; restoring the previous edge route');
+      if (!committed) throw new Error('Cluster route table changed during activation; restoring the previous edge route');
+      await this.releases.activateProjectRoute(partnerId, release.projectId, releaseKey, candidatePort);
 
       await this.releases.update(releaseKey, partnerId, {
         status: 'ACTIVE',
@@ -542,8 +564,8 @@ export class BuildQueueProcessor extends WorkerHost {
             {
               $set: {
                 routes: previousRoutes,
-                deplogramActiveReleaseId: previousReleaseId,
-                deplogramActiveReleasePort: previousReleasePort,
+                deplogramActiveReleaseId: previousInstanceReleaseId,
+                deplogramActiveReleasePort: previousInstanceReleasePort,
                 deplogramPendingReleaseId: null,
                 updatedAt: new Date(),
               },
@@ -562,6 +584,7 @@ export class BuildQueueProcessor extends WorkerHost {
       if (ssh && safeToStopCandidate) {
         await ssh.exec(`if [ -f ${this.shellQuote(pidPath)} ]; then kill "$(cat ${this.shellQuote(pidPath)})" 2>/dev/null || true; fi`, 10_000, { enableGroqObserver: false }).catch(() => undefined);
       }
+      await this.releases.clearPendingProjectRoute(partnerId, release.projectId, releaseKey).catch(() => undefined);
       const message = error instanceof Error ? error.message : String(error);
       await this.releases.recordEvent(releaseKey, partnerId, { step: activeStep, state: isFinalAttempt ? 'failed' : 'running', message: recoveryFailed ? 'Activation failed and automatic route recovery needs operator attention' : isFinalAttempt ? 'Deployment failed; the previous production release was preserved' : 'Deployment attempt failed; retry scheduled' }).catch(() => undefined);
       await this.releases.update(releaseKey, partnerId, {
