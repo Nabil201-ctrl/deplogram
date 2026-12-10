@@ -14,8 +14,10 @@ import {
   ProjectDeploymentTargetInput,
   ProjectSummary,
   ProjectUpdate,
+  RuntimeLogLevel,
   RuntimeLogLine,
   RuntimeLogs,
+  RuntimeLogSource,
 } from '../types.js';
 import { resolve } from 'dns';
 import { promisify } from 'util';
@@ -71,10 +73,14 @@ export class ProjectsService {
     branch: string;
     runtime: string;
     config: {
+      installCommand?: string | null;
       buildCommand: string | null;
+      outputDirectory?: string | null;
       startCommand: string | null;
       port: number | null;
       rootDirectory: string | null;
+      healthPath?: string | null;
+      customDomains?: string[] | null;
     };
     env: { key: string; value: string }[];
     target?: ProjectDeploymentTarget | null;

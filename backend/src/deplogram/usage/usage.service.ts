@@ -148,7 +148,7 @@ export class UsageService {
   }
 
   private getLimits(plan: Plan) {
-    const planLimits: Record<Plan, Omit<UsageLimit, 'used' | 'unit'>[]> = {
+    const planLimits: Record<string, Omit<UsageLimit, 'used' | 'unit'>[]> = {
       free: [
         { id: 'active_deployments', label: 'Active deployments', limit: 3 },
         { id: 'build_minutes', label: 'Build minutes', limit: 120 },
@@ -318,9 +318,9 @@ export class UsageService {
         averages: {
           cpuPct:
             Math.round(
-              (points.reduce((sum, point) => sum + point.cpuPct, 0) / points.length) * 100,
+              (points.reduce((sum: number, point: { cpuPct: number; ramMb: number }) => sum + point.cpuPct, 0) / points.length) * 100,
             ) / 100,
-          ramMb: Math.round(points.reduce((sum, point) => sum + point.ramMb, 0) / points.length),
+          ramMb: Math.round(points.reduce((sum: number, point: { cpuPct: number; ramMb: number }) => sum + point.ramMb, 0) / points.length),
         },
       };
     } catch {
@@ -346,7 +346,7 @@ function periodEnd(): number {
 
 function unitFor(limitId: UsageLimitId): UsageLimit['unit'] {
   if (limitId === 'build_minutes') return 'minutes';
-  if (limitId === 'bandwidth' || limitId === 'storage') return 'bytes';
+  if (limitId === 'bandwidth') return 'bytes';
   return 'count';
 }
 

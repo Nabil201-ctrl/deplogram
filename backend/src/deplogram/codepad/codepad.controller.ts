@@ -160,6 +160,19 @@ export class CodePadController {
     return this.pads.startRun(userId, id);
   }
 
+  @Post(':id/runs/:runId/stop')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Stop a running pad run' })
+  @ApiParam({ name: 'id', type: String, example: 'pad_1' })
+  @ApiParam({ name: 'runId', type: String, example: 'run_1' })
+  @ApiResponse({ status: 204, description: 'Run stopped' })
+  @ApiResponse({ status: 401, description: 'No signed-in user' })
+  @ApiResponse({ status: 404, description: 'Run not found' })
+  async stopRun(@Req() req: Request, @Param('id') id: string, @Param('runId') runId: string) {
+    const userId = requireUser(req).id;
+    await this.pads.stopRun(userId, runId);
+  }
+
   @Post(':id/deploy')
   @HttpCode(201)
   @ApiOperation({ summary: 'Deploy a pad as a project (first time: creates the project)' })

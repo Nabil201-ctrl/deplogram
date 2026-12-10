@@ -16,6 +16,7 @@ export const DEPLOYMENT_STATES = [
   'BUILD_FAILED',
   'DEPLOY_FAILED',
   'CRASHED',
+  'DELETED',
 ] as const;
 export type DeploymentState = (typeof DEPLOYMENT_STATES)[number];
 
@@ -116,6 +117,7 @@ export interface ProjectConfig {
   startCommand: string | null;
   port: number | null;
   rootDirectory: string | null;
+  healthPath?: string | null;
   customDomains?: string[] | null;
 }
 
@@ -230,13 +232,14 @@ export interface DeploymentCommit {
 
 export interface DeploymentConfigSnapshot {
   runtimeVersion: string;
-  installCommand?: string | null;
+  installCommand: string | null;
   buildCommand: string | null;
-  outputDirectory?: string | null;
+  outputDirectory: string | null;
   startCommand: string | null;
   /** null for static sites (served from storage, no container). */
   port: number | null;
   rootDirectory: string | null;
+  healthPath?: string | null;
   customDomains?: string[] | null;
 }
 
@@ -379,6 +382,19 @@ export interface GitDetection {
   envExample: string[];
 }
 
+/** One entry in a repository directory listing, as returned to the browser. */
+export interface GitDirectoryEntry {
+  /** Stable key for the entry (its full path). */
+  id: string;
+  /** Final path segment, e.g. "components" for "src/components". */
+  name: string;
+  /** Full path from the repository root, e.g. "src/components". */
+  path: string;
+  type: 'directory' | 'file';
+  /** Bytes; 0 for directories. */
+  size: number;
+}
+
 // ── Traffic, metrics and usage ─────────────────────────────────────────────────
 
 export type MetricsRange = '1h' | '24h' | '7d';
@@ -459,6 +475,16 @@ export interface Usage {
   trafficByHour: number[][];
   /** Share of the period every running deployment answered health checks, 0–1. */
   uptime: number;
+  /** Workspace compute snapshot from NairaCloud agent samples. */
+  compute: {
+    range: string;
+    available: boolean;
+    points: Array<{ t: string; cpuPct: number; ramMb: number; samples: number }>;
+    memoryLimitMb: number;
+    cpuLimit: number;
+    latest: { cpuPct: number; ramMb: number } | null;
+    averages: { cpuPct: number; ramMb: number };
+  };
 }
 
 // ── Storage (the workspace drive) ──────────────────────────────────────────────

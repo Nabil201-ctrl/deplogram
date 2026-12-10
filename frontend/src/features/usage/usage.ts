@@ -8,7 +8,7 @@ import { apiFetch } from "@/lib/api-client"
  * activity behind it. Proposed contract (to agree with the backend); limits, never prices.
  */
 export const usageLimitSchema = z.object({
-  id: z.enum(["active_deployments", "build_minutes", "bandwidth", "storage", "build_artifact_storage", "object_storage"]),
+  id: z.enum(["active_deployments", "build_minutes", "bandwidth", "build_artifact_storage", "object_storage"]),
   label: z.string(),
   used: z.number(),
   limit: z.number(),
@@ -31,7 +31,7 @@ export const usageSchema = z.object({
   uptime: z.number(),
   /** Real CPU/RAM series over the last 24h, measured by the compute provider. */
   compute: z.object({
-    range: z.literal("24h"),
+    range: z.string(),
     available: z.boolean(),
     points: z.array(z.object({ t: z.string(), cpuPct: z.number(), ramMb: z.number(), samples: z.number() })),
     memoryLimitMb: z.number(),
@@ -65,6 +65,7 @@ export const infrastructureUsageSchema = z.object({
     instances: z.number(),
     running: z.number(),
     samples: z.number(),
+    estimatedMonthlyNgn: z.number(),
   }),
   items: z.array(z.object({
     instanceId: z.string(),

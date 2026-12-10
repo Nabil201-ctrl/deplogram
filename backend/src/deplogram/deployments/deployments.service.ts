@@ -1,4 +1,4 @@
-import { Inject, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Inject, ConflictException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
@@ -88,10 +88,14 @@ export class DeploymentService {
     const deployment = await this.db.getDeployment(id);
     if (!deployment) throw new NotFoundException('That deployment does not exist.');
 
-    const [project, workspace] = await Promise.all([
-      this.db.getProject(deployment.projectId),
-      this.db.currentWorkspace(userId),
-    ]);
+    let workspace;
+    try {
+      workspace = await this.db.currentWorkspace(userId);
+    } catch {
+      throw new NotFoundException('That deployment does not exist.');
+    }
+
+    const project = await this.db.getProject(deployment.projectId);
     if (!project || !project.workspaceId || project.workspaceId !== workspace.id) {
       // Do not disclose whether a deployment owned by another workspace exists.
       throw new NotFoundException('That deployment does not exist.');
@@ -207,8 +211,13 @@ export class DeploymentService {
     try {
       await this.nairaCloudDeployments.deploy(userId, project, fresh);
     } catch (error) {
-      this.logger.error(`Redeploy failed for ${fresh.id}: ${error instanceof Error ? error.message : String(error)}`);
-      await this.db.finishDeployment(fresh.id, 'DEPLOY_FAILED');
+      if (error instanceof UnprocessableEntityException) {
+        await this.db.finishDeployment(fresh.id, 'DEPLOY_FAILED');
+      } else {
+        this.logger.warn(
+          `Redeploy ${fresh.id} deferred: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
     return (await this.db.getDeployment(fresh.id)) ?? fresh;
   }
@@ -235,8 +244,6 @@ export class DeploymentService {
       commitSha: target.commit.sha,
       commitMessage: target.commit.message,
       author: target.commit.author,
-      config: target.config,
-      previousLiveId,
     });
     const rollbackProject = await this.db.getProject(target.projectId);
     if (!rollbackProject) throw new NotFoundException('Project not found.');

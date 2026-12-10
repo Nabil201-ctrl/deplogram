@@ -6,7 +6,7 @@ import { z } from "zod"
 import { useFormContext, useWatch } from "react-hook-form"
 
 import { cn } from "@/lib/utils"
-import { apiFetch } from "@/lib/api-client"
+import { ApiError, apiFetch } from "@/lib/api-client"
 import { Icon } from "@/components/shared/icon"
 import { settingInputClass } from "@/components/shared/settings-table"
 import { Button } from "@/components/ui/button"
@@ -64,6 +64,10 @@ export function RootDirectoryPicker({ repositoryId, branch }: { repositoryId: st
   const segments = path ? path.split("/").filter(Boolean) : []
   const parent = segments.length > 1 ? segments.slice(0, -1).join("/") : ""
   const directories = query.data?.filter((item: DirectoryItem) => item.type === "directory") ?? []
+  const errorMessage =
+    query.error instanceof ApiError && typeof (query.error.body as { message?: unknown })?.message === "string"
+      ? (query.error.body as { message: string }).message
+      : null
 
   return (
     <>
@@ -153,7 +157,7 @@ export function RootDirectoryPicker({ repositoryId, branch }: { repositoryId: st
                 </div>
               ) : query.isError ? (
                 <div className="grid justify-items-center gap-2 px-4 py-8 text-center">
-                  <p className="text-xs text-destructive">Couldn&apos;t load this directory.</p>
+                  <p className="max-w-full text-xs text-destructive">{errorMessage ?? "Couldn't load this directory."}</p>
                   <Button type="button" size="xs" variant="outline" onClick={() => query.refetch()}>
                     Try again
                   </Button>

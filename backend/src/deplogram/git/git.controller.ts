@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -177,7 +178,7 @@ export class GitController {
     if (!repositories.some((repository) => repository.id === repositoryId)) {
       throw new NotFoundException('That repository is not available to this account.');
     }
-    return this.store.detect(repositoryId, branch, rootDirectory);
+    return this.store.detect(userId, repositoryId, branch, rootDirectory);
   }
 
   @Get('repositories/:repositoryId/directory')
@@ -200,7 +201,15 @@ export class GitController {
     if (!repositories.some((repository) => repository.id === repositoryId)) {
       throw new NotFoundException('That repository is not available to this account.');
     }
-    return this.store.getDirectoryContents(userId, repositoryId, path ?? '', branch);
+    try {
+      return await this.store.getDirectoryContents(userId, repositoryId, path ?? '', branch);
+    } catch (error) {
+      // Surface a readable 4xx instead of a generic 500 when GitHub rejects the
+      // request or the account hasn't connected a GitHub token yet.
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Could not load that directory.',
+      );
+    }
   }
 
   @Post('repositories/:repositoryId/directory')

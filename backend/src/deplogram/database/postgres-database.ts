@@ -33,6 +33,7 @@ import {
   GitBranch,
   GitConnection,
   GitDetection,
+  GitDirectoryEntry,
   GitRepository,
   NewApiKey,
   Project,
@@ -55,6 +56,7 @@ import {
   TwoFactorSetupDto,
 } from '../account/dto.js';
 import { CodePad, CodePadFile, CodePadSummary, CodePadRunLogLine } from './database.js';
+import { detectGitHubRuntime, emptyDetection, normalizeRootDirectory } from '../git/runtime-detection.js';
 
 const BCRYPT_ROUNDS = 10;
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
@@ -1024,8 +1026,23 @@ export class PostgresDatabase {
       createdAt: row.created_at,
       durationSeconds: row.duration_seconds ?? null,
       url: row.url ?? null,
-      config: typeof row.config === 'string' ? JSON.parse(row.config) : row.config,
+      config: this.normalizeDeploymentConfig(typeof row.config === 'string' ? JSON.parse(row.config) : row.config),
       previousLiveId: row.previous_live_id ?? null,
+    };
+  }
+
+  /** Fill in fields older deployment snapshots predate, so responses stay stable. */
+  private normalizeDeploymentConfig(config: any): any {
+    return {
+      ...config,
+      installCommand: config?.installCommand ?? null,
+      buildCommand: config?.buildCommand ?? null,
+      outputDirectory: config?.outputDirectory ?? null,
+      startCommand: config?.startCommand ?? null,
+      port: config?.port ?? null,
+      rootDirectory: config?.rootDirectory ?? null,
+      healthPath: config?.healthPath ?? null,
+      customDomains: config?.customDomains ?? null,
     };
   }
 
@@ -1461,6 +1478,10 @@ export class PostgresDatabase {
     return Buffer.from(await response.arrayBuffer());
   }
 
+  getCollection(_name: string): any {
+    return { findOne: async () => null };
+  }
+
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
     const { rows } = await this.pool.query('SELECT name, commit_sha, commit_message FROM git_branches WHERE repository_id = $1 ORDER BY name', [repositoryId]);
     return rows.map((r) => ({ name: r.name, commit: { sha: r.commit_sha, message: r.commit_message } }));
@@ -1471,11 +1492,7 @@ export class PostgresDatabase {
     repositoryId: string,
     path: string,
     branch: string,
-  ): Promise<{
-    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
-    currentPath: string;
-    hasParent: boolean;
-  }> {
+  ): Promise<GitDirectoryEntry[]> {
     const { rows: repositories } = await this.pool.query(
       'SELECT full_name FROM git_repositories WHERE id = $1 AND user_id = $2 LIMIT 1',
       [repositoryId, userId],
@@ -1488,8 +1505,9 @@ export class PostgresDatabase {
     );
     const accessToken = connections[0]?.access_token;
     if (!accessToken) throw new Error('GitHub access token not found. Please reconnect GitHub.');
+    const normalizedPath = path.replace(/^\/+|\/+$/g, '');
     const [owner, name] = String(fullName).split('/');
-    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(path)}`;
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(normalizedPath)}`;
     const params = new URLSearchParams();
     if (branch) params.set('ref', branch);
     const response = await fetch(`${url}?${params.toString()}`, {
@@ -1499,16 +1517,14 @@ export class PostgresDatabase {
     });
     if (!response.ok) throw new Error(`GitHub could not list directory contents (HTTP ${response.status})`);
     const entries: any[] = await response.json();
-    const items = entries.map((e: any): { path: string; type: 'directory' | 'file'; size: number | null } => ({
-      path: e.path,
-      type: e.type === 'dir' ? 'directory' : 'file',
-      size: e.size ?? null,
+    if (!Array.isArray(entries)) throw new Error('GitHub returned an unexpected directory listing');
+    return entries.map((e: any) => ({
+      id: String(e.path),
+      name: String(e.path).split('/').pop() ?? String(e.path),
+      path: String(e.path),
+      type: e.type === 'dir' ? ('directory' as const) : ('file' as const),
+      size: typeof e.size === 'number' ? e.size : 0,
     }));
-    return {
-      items,
-      currentPath: path,
-      hasParent: path.length > 0,
-    };
   }
 
   async setRepositoryRootDirectory(
@@ -1522,10 +1538,32 @@ export class PostgresDatabase {
     );
   }
 
-  async detect(repositoryId: string, _branch: string): Promise<GitDetection> {
-    const { rows } = await this.pool.query('SELECT * FROM git_repositories WHERE id = $1 LIMIT 1', [repositoryId]);
-    if (rows.length === 0) return { runtime: null, evidence: null, buildCommand: null, startCommand: null, port: null, envExample: [] };
-    return { runtime: null, evidence: null, buildCommand: null, startCommand: null, port: null, envExample: [] };
+  async detect(
+    userId: string,
+    repositoryId: string,
+    branch: string,
+    rootDirectory = '',
+  ): Promise<GitDetection> {
+    const { rows } = await this.pool.query(
+      'SELECT full_name FROM git_repositories WHERE id = $1 AND user_id = $2 LIMIT 1',
+      [repositoryId, userId],
+    );
+    const fullName = rows[0]?.full_name;
+    if (!fullName) return emptyDetection();
+    const { rows: connections } = await this.pool.query(
+      'SELECT access_token FROM git_connections WHERE user_id = $1 AND connected = TRUE LIMIT 1',
+      [userId],
+    );
+    const accessToken = connections[0]?.access_token;
+    if (!accessToken) return emptyDetection();
+    const [owner, name] = String(fullName).split('/');
+    return detectGitHubRuntime({
+      owner,
+      name,
+      branch,
+      rootDirectory: normalizeRootDirectory(rootDirectory),
+      accessToken,
+    });
   }
 
   async connectGit(userId: string): Promise<{ url: string }> {
@@ -1750,6 +1788,10 @@ export class PostgresDatabase {
     const script = padScript(pad);
     await this.pool.query('INSERT INTO codepad_runs (id, pad_id, started_at, script, exit_code) VALUES ($1,$2,$3,$4,$5)', [runId, id, Date.now(), JSON.stringify(script), 0]);
     return runId;
+  }
+
+  async stopPadRun(id: string): Promise<void> {
+    await this.pool.query('UPDATE codepad_runs SET exit_code = 1 WHERE id = $1 AND exit_code = 0', [id]);
   }
 
   async ownsPad(userId: string, id: string): Promise<boolean> {

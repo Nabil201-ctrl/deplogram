@@ -10,13 +10,15 @@ import { spawn } from 'child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'path';
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import { MongoClient, type Db } from 'mongodb';
 import * as bcrypt from 'bcryptjs';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 
 import { Database, type AuthResult, type SessionInfo } from './database.js';
 import type { CodePad, CodePadFile, CodePadRunLogLine, CodePadSummary, DeployPadResult } from './database.js';
+import { detectGitHubRuntime, detectRuntime, emptyDetection, normalizeRootDirectory } from '../git/runtime-detection.js';
+import type { DetectableFile } from '../git/runtime-detection.js';
 import {
   AccountPreferences,
   AccountSettings,
@@ -39,6 +41,7 @@ import {
   GitBranch,
   GitConnection,
   GitDetection,
+  GitDirectoryEntry,
   GitRepository,
   NewApiKey,
   Project,
@@ -307,16 +310,26 @@ interface WebhookRequestDoc {
 const MAX_REQUEST_LOG = 5000;
 const MAX_ACTIVITY_LOG = 500;
 
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 @Injectable()
 export class MongoDatabase implements Database {
   private readonly logger = new Logger(MongoDatabase.name);
   private client: MongoClient | null = null;
   private db: Db | null = null;
   private connected = false;
+  private readonly childProcesses = new Map<string, { stop: () => void }>();
+  private readonly previousUsage = new Map<string, { cpuTime: number; at: number }>();
 
   private collection(name: string): any {
     if (!this.db) throw new Error('Mongo not connected');
     return this.db.collection(name);
+  }
+
+  getCollection(name: string): any {
+    return this.collection(name);
   }
 
   async connect(): Promise<void> {
@@ -339,6 +352,9 @@ export class MongoDatabase implements Database {
     await this.collection('infrastructureOrganizationMappings').createIndex({ legacyOrganizationId: 1 }, { unique: true });
     await this.collection('infrastructureSshKeys').createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true });
     await this.collection('infrastructureResources').createIndex({ workspaceId: 1, kind: 1, legacyResourceId: 1 }, { unique: true, partialFilterExpression: { legacyResourceId: { $type: 'string' } } });
+    await this.collection('storage_items').createIndex({ path: 1 }, { unique: true });
+    await this.collection('storage_items').createIndex({ kind: 1 });
+    await this.collection('storage_links').createIndex({ token: 1 }, { unique: true });
     this.connected = true;
     this.logger.log('Connected to MongoDB');
   }
@@ -702,10 +718,14 @@ export class MongoDatabase implements Database {
       branch: string;
       runtime: string;
       config: {
+        installCommand?: string | null;
         buildCommand: string | null;
+        outputDirectory?: string | null;
         startCommand: string | null;
         port: number | null;
         rootDirectory: string | null;
+        healthPath?: string | null;
+        customDomains?: string[] | null;
       };
       env: { key: string; value: string }[];
       target?: import('../types.js').ProjectDeploymentTarget | null;
@@ -731,10 +751,14 @@ export class MongoDatabase implements Database {
       envCount: input.env.length,
       config: {
         runtimeVersion: input.runtime,
+        installCommand: input.config.installCommand ?? null,
         buildCommand: input.config.buildCommand,
+        outputDirectory: input.config.outputDirectory ?? null,
         startCommand: input.config.startCommand,
         port: input.config.port,
         rootDirectory: input.config.rootDirectory,
+        healthPath: input.config.healthPath ?? null,
+        customDomains: input.config.customDomains ?? null,
       },
       env: input.env.map((e: { key: string; value: string }) => ({ key: e.key, value: e.value, updatedAt: now })),
       target: input.target ?? null,
@@ -876,7 +900,7 @@ export class MongoDatabase implements Database {
       createdAt: now,
       durationSeconds: null,
       url: null,
-      config: project.config,
+      config: this.normalizeDeploymentConfig(project.config),
       previousLiveId: null,
     };
     await this.collection('deployments').insertOne(deployment);
@@ -892,8 +916,23 @@ export class MongoDatabase implements Database {
       createdAt: deployment.createdAt,
       durationSeconds: deployment.durationSeconds,
       url: deployment.url,
-      config: deployment.config,
+      config: this.normalizeDeploymentConfig(deployment.config),
       previousLiveId: deployment.previousLiveId,
+    };
+  }
+
+  /** Fill in fields older deployment snapshots predate, so responses stay stable. */
+  private normalizeDeploymentConfig(config: DeploymentConfigSnapshot): DeploymentConfigSnapshot {
+    return {
+      runtimeVersion: config.runtimeVersion,
+      installCommand: config.installCommand ?? null,
+      buildCommand: config.buildCommand ?? null,
+      outputDirectory: config.outputDirectory ?? null,
+      startCommand: config.startCommand ?? null,
+      port: config.port ?? null,
+      rootDirectory: config.rootDirectory ?? null,
+      healthPath: config.healthPath ?? null,
+      customDomains: config.customDomains ?? null,
     };
   }
 
@@ -952,6 +991,50 @@ export class MongoDatabase implements Database {
 
   async finishDeployment(deploymentId: string, state: DeploymentState): Promise<void> {
     await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { state } });
+    // A project lists the state of its latest deployment. Keep that summary in
+    // sync so the dashboard does not show a project as QUEUED after it is live.
+    const deployment = await this.collection('deployments').findOne({ id: deploymentId });
+    if (!deployment?.projectId) return;
+    const latest = await this.collection('deployments').findOne(
+      { projectId: deployment.projectId },
+      { sort: { createdAt: -1 } },
+    );
+    if (latest?.id === deploymentId) {
+      await this.collection('projects').updateOne(
+        { id: deployment.projectId },
+        { $set: { state } },
+      );
+    }
+    return;
+  }
+
+  async setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void> {
+    await this.collection('deployments').updateOne(
+      { id: deploymentId },
+      { $set: { providerReleaseId: releaseId } },
+    );
+    return;
+  }
+
+  async setDeploymentUrl(deploymentId: string, url: string): Promise<void> {
+    await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { url } });
+    return;
+  }
+
+  async setProjectUrl(projectId: string, url: string): Promise<void> {
+    await this.collection('projects').updateOne({ id: projectId }, { $set: { url, updatedAt: isoNow() } });
+    return;
+  }
+
+  async unmarkLive(projectId: string, deploymentId: string): Promise<void> {
+    await this.collection('deployments').updateOne(
+      { id: deploymentId, projectId },
+      { $set: { live: false } },
+    );
+    await this.collection('projects').updateOne(
+      { id: projectId, liveDeploymentId: deploymentId },
+      { $set: { liveDeploymentId: null } },
+    );
     return;
   }
 
@@ -1250,6 +1333,145 @@ export class MongoDatabase implements Database {
     return docs.map((d: any) => ({ id: d.id, fullName: d.fullName, private: d.private, defaultBranch: d.defaultBranch, updatedAt: d.updatedAt, projectId: d.projectId, rootDirectory: d.rootDirectory ?? null }));
   }
 
+  async syncRepositories(userId: string, accessToken: string): Promise<void> {
+    let repos: Array<{ id: number; full_name: string; private: boolean; default_branch: string; updated_at: string }> = [];
+    try {
+      let page = 1;
+      while (true) {
+        const res = await fetch(`https://api.github.com/user/repos?per_page=100&page=${page}&sort=updated`, {
+          headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+        });
+        if (!res.ok) break;
+        const pageRepos = await res.json();
+        if (!Array.isArray(pageRepos) || pageRepos.length === 0) break;
+        repos = repos.concat(pageRepos);
+        page += 1;
+        if (pageRepos.length < 100) break;
+      }
+    } catch {
+      // ignore — leave repos empty
+    }
+
+    await this.collection('repositories').deleteMany({ userId });
+    for (const repo of repos) {
+      const repoId = `repo_${repo.id}`;
+      await this.collection('repositories').insertOne({
+        id: repoId,
+        userId,
+        fullName: repo.full_name,
+        private: repo.private,
+        defaultBranch: repo.default_branch,
+        updatedAt: repo.updated_at,
+        projectId: null,
+        rootDirectory: null,
+      });
+    }
+  }
+
+  private parseGitHubRepo(fullName: string): { owner: string; repo: string } {
+    const parts = fullName.split('/');
+    return { owner: parts[0], repo: parts[1] };
+  }
+
+  async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
+    if (!this.db) throw new NotFoundException('Database not connected.');
+    if (!ref || ref.length > 128 || /[\r\n]/.test(ref)) {
+      throw new BadRequestException('Invalid repository ref.');
+    }
+
+    // CodePad repositories ship their inline files directly instead of GitHub.
+    if (repositoryId.startsWith('codepad_') || repositoryId.startsWith('pad_')) {
+      const padId = repositoryId.startsWith('pad_')
+        ? repositoryId.slice('pad_'.length)
+        : null;
+      const padName = repositoryId.startsWith('codepad_')
+        ? repositoryId.slice('codepad_'.length)
+        : null;
+      const padDoc = padId
+        ? await this.collection('pads').findOne({ id: padId, userId })
+        : await this.collection('pads').findOne({ userId, name: padName });
+      if (!padDoc) throw new NotFoundException('CodePad not found.');
+      return this.buildCodepadArchive({
+        id: padDoc.id,
+        name: padDoc.name,
+        entry: padDoc.entry,
+        files: padDoc.files ?? [],
+      });
+    }
+
+    const repoDoc = await this.collection('repositories').findOne({ id: repositoryId, userId });
+    if (!repoDoc?.fullName) throw new NotFoundException('Repository not found.');
+    const connection = await this.collection('gitConnections').findOne({ userId });
+    const accessToken = connection?.accessToken;
+    if (!accessToken) throw new NotFoundException('GitHub access token not found. Please reconnect GitHub.');
+    const { owner, repo } = this.parseGitHubRepo(String(repoDoc.fullName));
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/tarball/${encodeURIComponent(ref)}`;
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'User-Agent': 'deplogram-backend',
+        Accept: 'application/vnd.github+json',
+      },
+      signal: AbortSignal.timeout(30_000),
+      redirect: 'follow',
+    });
+    if (!response.ok) {
+      throw new BadRequestException(`GitHub could not provide the selected source revision (HTTP ${response.status}).`);
+    }
+    const maximumBytes = 25 * 1024 * 1024;
+    const declaredLength = Number(response.headers.get('content-length') ?? 0);
+    if (declaredLength > maximumBytes) {
+      throw new BadRequestException('Repository source archive exceeds the 25 MiB deployment limit.');
+    }
+    if (!response.body) throw new BadRequestException('GitHub returned an empty source archive.');
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maximumBytes) {
+          await reader.cancel();
+          throw new BadRequestException('Repository source archive exceeds the 25 MiB deployment limit.');
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (!totalBytes) throw new BadRequestException('GitHub returned an empty source archive.');
+    return Buffer.concat(chunks, totalBytes);
+  }
+
+  private async buildCodepadArchive(padDoc: { id: string; name: string; entry: string; files: { path: string; content: string; updatedAt: string }[] }): Promise<Buffer> {
+    const { execSync } = await import('node:child_process');
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { tmpdir } = await import('node:os');
+
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'codepad-'));
+    try {
+      for (const file of padDoc.files) {
+        const filePath = path.join(dir, file.path);
+        const parentDir = path.dirname(filePath);
+        fs.mkdirSync(parentDir, { recursive: true });
+        fs.writeFileSync(filePath, file.content);
+      }
+      const archivePath = path.join(dir, 'archive.tar.gz');
+      try {
+        execSync(`tar -czf "${archivePath}" -C "${dir}" .`, { stdio: 'pipe' });
+      } catch (tarError: any) {
+        const stderr = tarError.stderr?.toString() || 'unknown tar error';
+        throw new Error(`Failed to create archive: ${stderr}`);
+      }
+      return fs.readFileSync(archivePath);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
     const docs = await this.collection('branches').find({ repositoryId }).toArray();
     return docs.map((d: any) => ({ name: d.name, commit: d.commit }));
@@ -1260,34 +1482,73 @@ export class MongoDatabase implements Database {
     repositoryId: string,
     path: string,
     branch: string,
-  ): Promise<{
-    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
-    currentPath: string;
-    hasParent: boolean;
-  }> {
+  ): Promise<GitDirectoryEntry[]> {
     const repo = await this.collection('repositories').findOne({ id: repositoryId, userId });
     if (!repo) throw new Error('Repository not found');
+
+    const normalizedPath = path.replace(/^\/+|\/+$/g, '');
+
+    // CodePad repositories aren't hosted on GitHub — list their files locally.
+    if (String(repo.fullName).startsWith('codepad/') || String(repo.id).startsWith('pad_')) {
+      const pad = String(repo.id).startsWith('pad_')
+        ? await this.collection('pads').findOne({ id: String(repo.id).slice('pad_'.length), userId })
+        : await this.collection('pads').findOne(
+            { userId, name: String(repo.fullName).slice('codepad/'.length) },
+            { sort: { updatedAt: -1 } },
+          );
+      return this.directoryEntriesFromFiles(
+        normalizedPath,
+        (pad?.files ?? []).map((f: any) => ({ path: String(f.path), size: String(f.content ?? '').length })),
+      );
+    }
+
     const connection = await this.collection('gitConnections').findOne({ userId });
     if (!connection?.accessToken) throw new Error('GitHub access token not found. Please reconnect GitHub.');
     const [owner, name] = String(repo.fullName).split('/');
-    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(path)}`;
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(normalizedPath)}`;
     const params = new URLSearchParams();
     if (branch) params.set('ref', branch);
     const response = await fetch(`${url}?${params.toString()}`, {
       headers: { Authorization: `Bearer ${connection.accessToken}`, 'User-Agent': 'deplogram-backend', Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(30_000),
+      redirect: 'follow',
     });
     if (!response.ok) throw new Error(`GitHub could not list directory contents (HTTP ${response.status})`);
     const entries: any[] = await response.json();
-    const items = entries.map((e: any): { path: string; type: 'directory' | 'file'; size: number | null } => ({
-      path: e.path,
-      type: e.type === 'dir' ? 'directory' : 'file',
-      size: e.size ?? null,
+    if (!Array.isArray(entries)) throw new Error('GitHub returned an unexpected directory listing');
+    return entries.map((e: any) => ({
+      id: String(e.path),
+      name: String(e.path).split('/').pop() ?? String(e.path),
+      path: String(e.path),
+      type: e.type === 'dir' ? ('directory' as const) : ('file' as const),
+      size: typeof e.size === 'number' ? e.size : 0,
     }));
-    return {
-      items,
-      currentPath: path,
-      hasParent: path.length > 0,
-    };
+  }
+
+  /** Fold a flat CodePad file list into a one-level directory listing for `path`. */
+  private directoryEntriesFromFiles(
+    path: string,
+    files: Array<{ path: string; size: number }>,
+  ): GitDirectoryEntry[] {
+    const prefix = path ? `${path}/` : '';
+    const directories = new Map<string, GitDirectoryEntry>();
+    const direct: GitDirectoryEntry[] = [];
+    for (const file of files) {
+      if (!file.path.startsWith(prefix)) continue;
+      const rest = file.path.slice(prefix.length);
+      if (!rest) continue;
+      const slash = rest.indexOf('/');
+      if (slash === -1) {
+        direct.push({ id: file.path, name: rest, path: file.path, type: 'file', size: file.size });
+      } else {
+        const name = rest.slice(0, slash);
+        const directoryPath = prefix + name;
+        directories.set(directoryPath, { id: directoryPath, name, path: directoryPath, type: 'directory', size: 0 });
+      }
+    }
+    return [...directories.values(), ...direct].sort((a, b) =>
+      a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'directory' ? -1 : 1,
+    );
   }
 
   async setRepositoryRootDirectory(
@@ -1301,8 +1562,47 @@ export class MongoDatabase implements Database {
     );
   }
 
-  async detect(repositoryId: string, branch: string): Promise<GitDetection> {
-    return { runtime: null, evidence: null, buildCommand: null, startCommand: null, port: null, envExample: [] };
+  async detect(
+    userId: string,
+    repositoryId: string,
+    branch: string,
+    rootDirectory = '',
+  ): Promise<GitDetection> {
+    const repo = await this.collection('repositories').findOne({ id: repositoryId, userId });
+    if (!repo) return emptyDetection();
+    const root = normalizeRootDirectory(rootDirectory);
+
+    // CodePad repositories live in the pads collection, not on GitHub.
+    if (String(repo.fullName).startsWith('codepad/') || String(repo.id).startsWith('pad_')) {
+      const pad = String(repo.id).startsWith('pad_')
+        ? await this.collection('pads').findOne({ id: String(repo.id).slice('pad_'.length), userId })
+        : await this.collection('pads').findOne(
+            { userId, name: String(repo.fullName).slice('codepad/'.length) },
+            { sort: { updatedAt: -1 } },
+          );
+      const rawFiles: any[] = Array.isArray(pad?.files) ? pad.files : [];
+      const files = rawFiles
+        .map((file: any): DetectableFile | null => {
+          const path = String(file.path);
+          if (root && !path.startsWith(`${root}/`)) return null;
+          const relativePath = root ? path.slice(root.length + 1) : path;
+          if (relativePath.includes('/')) return null;
+          return { path: relativePath, content: String(file.content ?? '') };
+        })
+        .filter((file: DetectableFile | null): file is DetectableFile => file !== null);
+      return detectRuntime(files);
+    }
+
+    const connection = await this.collection('gitConnections').findOne({ userId });
+    if (!connection?.accessToken) return emptyDetection();
+    const [owner, name] = String(repo.fullName).split('/');
+    return detectGitHubRuntime({
+      owner,
+      name,
+      branch,
+      rootDirectory: root,
+      accessToken: connection.accessToken,
+    });
   }
 
   async connectGit(userId: string): Promise<{ url: string }> {
@@ -1610,14 +1910,29 @@ export class MongoDatabase implements Database {
     const sampleInterval = setInterval(async () => {
       try {
         const usage = process.resourceUsage();
-        const cpu = Math.round(((usage.userCPUTime + usage.systemCPUTime) / 1000) * 100);
-        const memory = Math.round(usage.maxRSS / 1024);
+        const totalCpuTime = usage.userCPUTime + usage.systemCPUTime;
+        const now = Date.now();
+        const previous = this.previousUsage.get(runId);
+        let cpu = 0;
+        if (previous) {
+          const deltaCpuTime = totalCpuTime - previous.cpuTime; // microseconds
+          const deltaTime = now - previous.at; // milliseconds
+          if (deltaTime > 0) {
+            cpu = Math.round((deltaCpuTime / 1000) / deltaTime * 100); // percent
+          }
+        }
+        this.previousUsage.set(runId, { cpuTime: totalCpuTime, at: now });
+
+        const memory = Math.round(process.memoryUsage().rss / (1024 * 1024)); // MB
         await this.recordCodePadSample(id, runId, cpu, memory, isoNow());
       } catch {
         // Ignore sampling errors.
       }
     }, 5000);
-    child.on('exit', () => clearInterval(sampleInterval));
+    child.on('exit', () => {
+      clearInterval(sampleInterval);
+      this.previousUsage.delete(runId);
+    });
 
     child.stdout.on('data', (data: Buffer) => {
       const text = data.toString();
@@ -1646,6 +1961,7 @@ export class MongoDatabase implements Database {
     });
 
     child.on('exit', (code: number | null) => {
+      this.childProcesses.delete(runId);
       run.status = code === 0 ? 'done' : 'error';
       run.exitCode = code ?? null;
       run.finishedAt = isoNow();
@@ -1655,7 +1971,32 @@ export class MongoDatabase implements Database {
       );
     });
 
+    this.childProcesses.set(runId, {
+      stop: () => {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // Ignore kill errors
+        }
+      },
+    });
+
     return runId;
+  }
+
+  async stopPadRun(id: string): Promise<void> {
+    const proc = this.childProcesses.get(id);
+    if (proc) {
+      proc.stop();
+      this.childProcesses.delete(id);
+    }
+    const run = await this.collection('runs').findOne({ id });
+    if (run && run.status === 'running') {
+      await this.collection('runs').updateOne(
+        { id },
+        { $set: { status: 'done', exitCode: 1, finishedAt: isoNow() } },
+      );
+    }
   }
 
   async getRunLogs(
@@ -1787,28 +2128,87 @@ export class MongoDatabase implements Database {
   async getStorageList(
     path: string,
   ): Promise<{ path: string; items: StorageItem[]; public: boolean; publicFrom: string | null } | undefined> {
-    return undefined;
+    const coll = this.collection('storage_items');
+    const exists = path === '' || (await coll.findOne({ path, kind: 'folder' })) != null;
+    if (!exists) return undefined;
+    const prefix = path === '' ? '' : `${path}/`;
+    const docs = await coll.find({ path: { $regex: `^${escapeRegex(prefix)}` } }).toArray();
+    const items: StorageItem[] = [];
+    for (const doc of docs) {
+      const rel = doc.path.slice(prefix.length);
+      if (rel === '' || rel.includes('/')) continue;
+      items.push(this.storageDocToItem(doc));
+    }
+    const publicFrom = await this.storagePublicFrom(path);
+    return { path, items, public: publicFrom != null, publicFrom };
   }
 
   async searchStorage(q: string): Promise<StorageItem[]> {
-    return [];
+    const docs = await this.collection('storage_items')
+      .find({ name: { $regex: q, $options: 'i' } })
+      .limit(50)
+      .toArray();
+    return docs.map((d: any) => this.storageDocToItem(d));
   }
 
   async getStorageFolders(): Promise<string[]> {
-    return [];
+    const docs = await this.collection('storage_items').find({ kind: 'folder' }).toArray();
+    return docs.map((d: any) => d.path);
   }
 
   async createStorageFolder(
     path: string,
   ): Promise<StorageItem | 'exists' | 'no-parent'> {
-    return { kind: 'folder', name: path.split('/').pop() ?? path, path, size: 0, contentType: null, items: 0, createdAt: isoNow(), updatedAt: isoNow(), thumbnailUrl: null, public: false, publicUrl: null };
+    const coll = this.collection('storage_items');
+    const existing = await coll.findOne({ path });
+    if (existing) return 'exists';
+    const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+    if (parent && !(await coll.findOne({ path: parent, kind: 'folder' }))) return 'no-parent';
+    const now = isoNow();
+    const folder = {
+      _id: newId('folder'),
+      path,
+      kind: 'folder' as const,
+      name: path.split('/').pop()!,
+      size: 0,
+      contentType: null,
+      items: 0,
+      createdAt: now,
+      updatedAt: now,
+      thumbnailUrl: null,
+      public: false,
+      publicUrl: null,
+    };
+    await coll.insertOne(folder);
+    return this.storageDocToItem(folder);
   }
 
   async completeStorageUpload(
     token: string,
     bytes: ArrayBuffer | null,
   ): Promise<StorageItem | undefined> {
-    return undefined;
+    const link = await this.collection('storage_links').findOne({ token });
+    if (!link) return undefined;
+    await this.collection('storage_links').deleteOne({ token });
+    const { path, size, contentType } = link;
+    const now = isoNow();
+    const file = {
+      _id: newId('file'),
+      path,
+      kind: 'file' as const,
+      name: path.split('/').pop()!,
+      size,
+      contentType,
+      items: null,
+      createdAt: now,
+      updatedAt: now,
+      thumbnailUrl: null,
+      public: false,
+      publicUrl: null,
+      bytes: bytes ? Buffer.from(bytes) : null,
+    };
+    await this.collection('storage_items').insertOne(file);
+    return this.storageDocToItem(file);
   }
 
   async createStorageUpload(
@@ -1816,7 +2216,20 @@ export class MongoDatabase implements Database {
     size: number,
     contentType: string,
   ): Promise<{ uploadUrl: string } | undefined> {
-    return undefined;
+    const used = await this.storageUsedBytes();
+    if (used + size > 256 * 1024 * 1024) return undefined;
+    const token = newId('upt');
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    await this.collection('storage_links').insertOne({
+      _id: newId('storagelink'),
+      token,
+      path,
+      size,
+      contentType,
+      expiresAt,
+      createdAt: isoNow(),
+    });
+    return { uploadUrl: `/v1/storage/uploads/${token}` };
   }
 
   async renameStorageItem(
@@ -1824,34 +2237,138 @@ export class MongoDatabase implements Database {
     name: string,
     makePublic?: boolean,
   ): Promise<StorageItem | null | 'exists' | 'missing'> {
-    return null;
+    const coll = this.collection('storage_items');
+    if (makePublic !== undefined) {
+      const item = await coll.findOne({ path, kind: 'folder' });
+      if (!item) return null;
+      await coll.updateOne({ path }, { $set: { public: makePublic, updatedAt: isoNow() } });
+      const updated = await coll.findOne({ path });
+      return updated ? this.storageDocToItem(updated) : null;
+    }
+    if (!name) return 'missing';
+    const item = await coll.findOne({ path });
+    if (!item) return 'missing';
+    const dir = path.slice(0, path.lastIndexOf('/'));
+    const newPath = dir ? `${dir}/${name}` : name;
+    const exists = await coll.findOne({ path: newPath });
+    if (exists) return 'exists';
+    await coll.updateOne({ path }, { $set: { path: newPath, name, updatedAt: isoNow() } });
+    const updated = await coll.findOne({ path: newPath });
+    return updated ? this.storageDocToItem(updated) : null;
   }
 
   async moveStorageItems(paths: string[], to: string): Promise<number | 'bad-target'> {
-    return 0;
+    const coll = this.collection('storage_items');
+    const target = await coll.findOne({ path: to, kind: 'folder' });
+    if (!target) return 'bad-target';
+    const toPrefix = `${to}/`;
+    for (const p of paths) {
+      if (p === to || p.startsWith(`${toPrefix}`)) return 'bad-target';
+      const prefix = `${p}/`;
+      const docs = await coll.find({ path: { $regex: `^${escapeRegex(prefix)}` } }).toArray();
+      for (const doc of docs) {
+        let newPath = doc.path;
+        if (doc.path === p) newPath = to;
+        else if (doc.path.startsWith(prefix)) newPath = `${to}/${doc.path.slice(prefix.length)}`;
+        else continue;
+        await coll.updateOne({ _id: doc._id }, { $set: { path: newPath, updatedAt: isoNow() } });
+      }
+    }
+    return paths.length;
   }
 
   async deleteStorageItems(paths: string[]): Promise<{ deleted: number; freed: number }> {
-    return { deleted: 0, freed: 0 };
+    const coll = this.collection('storage_items');
+    let deleted = 0;
+    let freed = 0;
+    for (const p of paths) {
+      const prefix = `${p}/`;
+      const docs = await coll.find({ path: { $regex: `^${escapeRegex(p === '' ? '' : prefix)}` } }).toArray();
+      for (const doc of docs) {
+        if (doc.kind === 'file' && doc.bytes) freed += doc.bytes.length;
+        await coll.deleteOne({ _id: doc._id });
+        deleted += 1;
+      }
+    }
+    return { deleted, freed };
   }
 
   async previewStorage(
     path: string,
   ): Promise<{ url: string | null; text: string | null; truncated: boolean } | undefined> {
-    return undefined;
+    const doc = await this.collection('storage_items').findOne({ path, kind: 'file' });
+    if (!doc) return undefined;
+    const contentType = doc.contentType ?? '';
+    if (contentType.startsWith('text/') || contentType.includes('json')) {
+      const text = doc.bytes ? doc.bytes.toString('utf8') : '';
+      return { url: null, text, truncated: text.length > 10_000 };
+    }
+    return { url: null, text: null, truncated: false };
   }
 
   async downloadStorage(
     path: string,
   ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
-    return undefined;
+    const doc = await this.collection('storage_items').findOne({ path, kind: 'file' });
+    if (!doc) return undefined;
+    return { bytes: doc.bytes ?? null, contentType: doc.contentType ?? null, name: doc.name ?? null };
   }
 
   async createStorageLink(
     path: string,
     expiresIn: '1h' | '1d' | '7d',
   ): Promise<{ url: string; expiresAt: string } | undefined> {
-    return undefined;
+    const doc = await this.collection('storage_items').findOne({ path });
+    if (!doc) return undefined;
+    const hours = expiresIn === '1h' ? 1 : expiresIn === '1d' ? 24 : 168;
+    const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+    const token = newId('slink');
+    await this.collection('storage_links').insertOne({
+      _id: newId('storagelink'),
+      token,
+      path,
+      size: doc.size,
+      contentType: doc.contentType,
+      expiresAt,
+      createdAt: isoNow(),
+    });
+    return { url: `/v1/storage/download?path=${encodeURIComponent(path)}`, expiresAt };
+  }
+
+  private storageDocToItem(doc: any): StorageItem {
+    return {
+      kind: doc.kind,
+      name: doc.name,
+      path: doc.path,
+      workspaceId: undefined,
+      size: doc.size ?? 0,
+      contentType: doc.contentType ?? null,
+      items: doc.items ?? null,
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+      thumbnailUrl: doc.thumbnailUrl ?? null,
+      public: Boolean(doc.public),
+      publicUrl: doc.publicUrl ?? null,
+    };
+  }
+
+  private async storagePublicFrom(path: string): Promise<string | null> {
+    const parts = path.split('/').filter(Boolean);
+    for (let i = parts.length; i > 0; i--) {
+      const parent = parts.slice(0, i).join('/');
+      const doc = await this.collection('storage_items').findOne({ path: parent, kind: 'folder', public: true });
+      if (doc) return parent;
+    }
+    return null;
+  }
+
+  private async storageUsedBytes(): Promise<number> {
+    const pipeline = [
+      { $match: { kind: 'file' } },
+      { $group: { _id: null, total: { $sum: { $ifNull: ['$size', 0] } } } },
+    ];
+    const result = await this.collection('storage_items').aggregate(pipeline).toArray();
+    return result[0]?.total ?? 0;
   }
 
   async getStorageUsage(workspaceId: string): Promise<number> {

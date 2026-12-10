@@ -12,6 +12,7 @@ import jwt, { type JwtPayload } from 'jsonwebtoken';
 
 import type { Database, AuthResult, SessionInfo } from './database.js';
 import type { CodePad, CodePadFile, CodePadSummary } from './database.js';
+import { detectRuntime, emptyDetection, normalizeRootDirectory } from '../git/runtime-detection.js';
 import {
   AccountPreferences,
   AccountSettings,
@@ -34,6 +35,7 @@ import {
   GitBranch,
   GitConnection,
   GitDetection,
+  GitDirectoryEntry,
   GitRepository,
   NewApiKey,
   Project,
@@ -1238,6 +1240,10 @@ export class InMemoryDatabase implements Database {
     return Buffer.from(await response.arrayBuffer());
   }
 
+  getCollection(_name: string): any {
+    return { findOne: async () => null };
+  }
+
   async getBranches(repositoryId: string): Promise<GitBranch[]> {
     return this.branches.get(repositoryId) ?? [];
   }
@@ -1247,17 +1253,30 @@ export class InMemoryDatabase implements Database {
     repositoryId: string,
     path: string,
     branch: string,
-  ): Promise<{
-    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
-    currentPath: string;
-    hasParent: boolean;
-  }> {
+  ): Promise<GitDirectoryEntry[]> {
     const repository = this.repositories.get(repositoryId);
-    const connection = this.gitConnections.get(userId);
     if (!repository || repository.userId !== userId) throw new Error('Repository not found');
+
+    const normalizedPath = path.replace(/^\/+|\/+$/g, '');
+
+    // CodePad repositories aren't hosted on GitHub — list their files locally.
+    if (repository.fullName.startsWith('codepad/') || repository.id.startsWith('pad_')) {
+      const pads = [...this.pads.values()].filter((pad) =>
+        repository.id.startsWith('pad_')
+          ? pad.id === repository.id.slice('pad_'.length) && pad.userId === userId
+          : pad.userId === userId && pad.name === repository.fullName.slice('codepad/'.length),
+      );
+      const pad = pads.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      return this.directoryEntriesFromFiles(
+        normalizedPath,
+        (pad?.files ?? []).map((f) => ({ path: f.path, size: f.content.length })),
+      );
+    }
+
+    const connection = this.gitConnections.get(userId);
     if (!connection?.accessToken) throw new Error('GitHub access token is not available in the in-memory adapter');
     const [owner, name] = repository.fullName.split('/');
-    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(path)}`;
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(normalizedPath)}`;
     const params = new URLSearchParams();
     if (branch) params.set('ref', branch);
     const response = await fetch(`${url}?${params.toString()}`, {
@@ -1265,16 +1284,40 @@ export class InMemoryDatabase implements Database {
     });
     if (!response.ok) throw new Error(`GitHub could not list directory contents (HTTP ${response.status})`);
     const entries: any[] = await response.json();
-    const items = entries.map((e: any): { path: string; type: 'directory' | 'file'; size: number | null } => ({
-      path: e.path,
-      type: e.type === 'dir' ? 'directory' : 'file',
-      size: e.size ?? null,
+    if (!Array.isArray(entries)) throw new Error('GitHub returned an unexpected directory listing');
+    return entries.map((e: any) => ({
+      id: String(e.path),
+      name: String(e.path).split('/').pop() ?? String(e.path),
+      path: String(e.path),
+      type: e.type === 'dir' ? ('directory' as const) : ('file' as const),
+      size: typeof e.size === 'number' ? e.size : 0,
     }));
-    return {
-      items,
-      currentPath: path,
-      hasParent: path.length > 0,
-    };
+  }
+
+  /** Fold a flat CodePad file list into a one-level directory listing for `path`. */
+  private directoryEntriesFromFiles(
+    path: string,
+    files: Array<{ path: string; size: number }>,
+  ): GitDirectoryEntry[] {
+    const prefix = path ? `${path}/` : '';
+    const directories = new Map<string, GitDirectoryEntry>();
+    const direct: GitDirectoryEntry[] = [];
+    for (const file of files) {
+      if (!file.path.startsWith(prefix)) continue;
+      const rest = file.path.slice(prefix.length);
+      if (!rest) continue;
+      const slash = rest.indexOf('/');
+      if (slash === -1) {
+        direct.push({ id: file.path, name: rest, path: file.path, type: 'file', size: file.size });
+      } else {
+        const name = rest.slice(0, slash);
+        const directoryPath = prefix + name;
+        directories.set(directoryPath, { id: directoryPath, name, path: directoryPath, type: 'directory', size: 0 });
+      }
+    }
+    return [...directories.values(), ...direct].sort((a, b) =>
+      a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'directory' ? -1 : 1,
+    );
   }
 
   async setRepositoryRootDirectory(
@@ -1289,8 +1332,33 @@ export class InMemoryDatabase implements Database {
     this.repositories.set(repositoryId, repository);
   }
 
-  async detect(repositoryId: string, _branch: string): Promise<GitDetection> {
-    const detectionFor: Record<string, GitDetection | null> = {
+  async detect(
+    userId: string,
+    repositoryId: string,
+    _branch: string,
+    rootDirectory = '',
+  ): Promise<GitDetection> {
+    const repository = this.repositories.get(repositoryId);
+    const root = normalizeRootDirectory(rootDirectory);
+    if (repository && (repository.fullName.startsWith('codepad/') || repository.id.startsWith('pad_'))) {
+      const pads = [...this.pads.values()].filter((pad) =>
+        repository.id.startsWith('pad_')
+          ? pad.id === repository.id.slice('pad_'.length) && pad.userId === userId
+          : pad.userId === userId && pad.name === repository.fullName.slice('codepad/'.length),
+      );
+      const pad = pads.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      const files = (pad?.files ?? [])
+        .map((file) => {
+          if (root && !file.path.startsWith(`${root}/`)) return null;
+          const relativePath = root ? file.path.slice(root.length + 1) : file.path;
+          if (relativePath.includes('/')) return null;
+          return { path: relativePath, content: file.content };
+        })
+        .filter((file): file is { path: string; content: string } => file !== null);
+      return detectRuntime(files);
+    }
+
+    const detectionFor: Record<string, GitDetection> = {
       repo_storefront: {
         runtime: 'nextjs',
         evidence: 'package.json (next)',
@@ -1308,16 +1376,7 @@ export class InMemoryDatabase implements Database {
         envExample: [],
       },
     };
-    return (
-      detectionFor[repositoryId] ?? {
-        runtime: null,
-        evidence: null,
-        buildCommand: null,
-        startCommand: null,
-        port: null,
-        envExample: [],
-      }
-    );
+    return detectionFor[repositoryId] ?? emptyDetection();
   }
 
   async connectGit(userId: string): Promise<{ url: string }> {
@@ -1612,6 +1671,13 @@ export class InMemoryDatabase implements Database {
     const script = padScript(pad);
     this.runs.set(runId, { startedAt: Date.now(), script, exitCode: 0 });
     return runId;
+  }
+
+  async stopPadRun(id: string): Promise<void> {
+    const run = this.runs.get(id);
+    if (!run) return;
+    run.exitCode = 1;
+    this.runs.set(id, run);
   }
 
   async getRunLogs(

@@ -14,6 +14,7 @@ export const deploymentStateSchema = z.enum([
   "BUILD_FAILED",
   "DEPLOY_FAILED",
   "CRASHED",
+  "DELETED",
 ])
 
 /**
@@ -32,7 +33,7 @@ export const projectSummarySchema = z.object({
   repository: z.string(),
   /** The branch it deploys from. */
   branch: z.string(),
-  target: z.object({ provider: z.enum(['nairacloud', 'ssh']), resourceId: z.string(), label: z.string(), tier: z.enum(['free', 'paid']).optional() }).nullable().optional(),
+  target: z.object({ provider: z.enum(['nairacloud', 'ssh']), resourceId: z.string(), label: z.string().optional(), tier: z.enum(['free', 'paid']).optional() }).nullable().optional(),
   /** Last activity (latest deployment, or creation). */
   updatedAt: z.string(),
   latest: z
@@ -47,7 +48,7 @@ export const projectSummarySchema = z.object({
     .nullable()
     .optional(),
   /** States of the most recent deployments, newest first (up to 10) — for a history strip. */
-  recent: z.array(deploymentStateSchema).optional(),
+  recent: z.array(deploymentStateSchema),
   /** Custom domains attached to this project. */
   customDomains: z.array(z.string()).optional().default([]),
 })
@@ -65,7 +66,7 @@ export const projectSchema = projectSummarySchema.extend({
     outputDirectory: z.string().nullable().optional(),
     startCommand: z.string().nullable().optional(),
     port: z.number().nullable().optional(),
-    rootDirectory: z.string().nullable().optional(),
+    rootDirectory: z.string().nullable(),
     healthPath: z.string().nullable().optional(),
     customDomains: z.array(z.string()).nullable().optional(),
   }),

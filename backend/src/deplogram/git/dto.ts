@@ -66,7 +66,13 @@ export class GitDetectionDto {
 }
 
 export class DirectoryItemDto {
-  @ApiProperty({ example: 'src' })
+  @ApiProperty({ example: 'src/components' })
+  id: string;
+
+  @ApiProperty({ example: 'components' })
+  name: string;
+
+  @ApiProperty({ example: 'src/components' })
   path: string;
 
   @ApiProperty({ example: 'directory' })

@@ -43,11 +43,13 @@ export const deploymentSchema = z.object({
     buildCommand: z.string().nullable(),
     outputDirectory: z.string().nullable(),
     startCommand: z.string().nullable(),
-    /** null for static sites (served from storage, no container). */
     port: z.number().nullable(),
+    rootDirectory: z.string().nullable(),
     healthPath: z.string().nullable().optional(),
     customDomains: z.array(z.string()).nullable().optional(),
   }),
+  /** The deployment that was live before this one — what a rollback rolls forward to. */
+  previousLiveId: z.string().nullable(),
 })
 
 export type Deployment = z.infer<typeof deploymentSchema>

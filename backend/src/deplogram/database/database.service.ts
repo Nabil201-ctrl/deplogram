@@ -12,6 +12,7 @@ import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 
 import { Database } from './database.js';
 import { MongoDatabase } from './mongo-database.js';
+import type { GitDirectoryEntry } from '../types.js';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit {
@@ -179,6 +180,7 @@ export class DatabaseService implements OnModuleInit {
         startCommand?: string | null;
         port?: number | null;
         rootDirectory?: string | null;
+        customDomains?: string[] | null;
       };
       target?: import('../types.js').ProjectDeploymentTarget | null;
     },
@@ -322,11 +324,22 @@ export class DatabaseService implements OnModuleInit {
   getRepositories(userId: string, q?: string): Promise<import('../types.js').GitRepository[]> {
     return this.db.getRepositories(userId, q);
   }
+  async syncRepositories(userId: string, accessToken: string): Promise<void> {
+    return this.db.syncRepositories(userId, accessToken);
+  }
+  getCollection(name: string) {
+    return this.db.getCollection(name);
+  }
   getBranches(repositoryId: string): Promise<import('../types.js').GitBranch[]> {
     return this.db.getBranches(repositoryId);
   }
-  detect(repositoryId: string, branch: string): Promise<import('../types.js').GitDetection> {
-    return this.db.detect(repositoryId, branch);
+  detect(
+    userId: string,
+    repositoryId: string,
+    branch: string,
+    rootDirectory = '',
+  ): Promise<import('../types.js').GitDetection> {
+    return this.db.detect(userId, repositoryId, branch, rootDirectory);
   }
   connectGit(userId: string): Promise<{ url: string }> {
     return this.db.connectGit(userId);
@@ -395,6 +408,9 @@ export class DatabaseService implements OnModuleInit {
   }
   startPadRun(id: string): Promise<string | undefined> {
     return this.db.startPadRun(id);
+  }
+  stopPadRun(id: string): Promise<void> {
+    return this.db.stopPadRun(id);
   }
   getRunLogs(
     id: string,
@@ -603,11 +619,7 @@ export class DatabaseService implements OnModuleInit {
     repositoryId: string,
     path: string,
     branch: string,
-  ): Promise<{
-    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
-    currentPath: string;
-    hasParent: boolean;
-  }> {
+  ): Promise<GitDirectoryEntry[]> {
     return this.db.getDirectoryContents(userId, repositoryId, path, branch);
   }
 

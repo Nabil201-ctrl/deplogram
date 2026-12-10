@@ -19,6 +19,7 @@ import {
   useRunLogs,
   useRunPad,
   useSaveFile,
+  useStopRunPad,
   useTerminalCommand,
   useTerminalOutput,
   type Pad,
@@ -94,6 +95,7 @@ function Workspace({ pad }: { pad: Pad }) {
   const confirm = useConfirm()
   const save = useSaveFile(pad.id)
   const run = useRunPad(pad.id)
+  const stopRun = useStopRunPad(pad.id, runId)
   const renameFile = useRenameFile(pad.id)
   const deleteFile = useDeleteFile(pad.id)
   const runtime = runtimes.find((r) => r.id === pad.runtime)
@@ -373,6 +375,8 @@ function Workspace({ pad }: { pad: Pad }) {
     termInput={termInput}
     setTermInput={setTermInput}
     onRunTerminalCommand={() => void startTerminalCommand()}
+    onStopRun={() => void stopRun.mutateAsync()}
+    stopPending={stopRun.isPending}
   />
   const preview = <PreviewPanel doc={previewDoc} reloadKey={previewKey} onReload={() => setPreviewKey((k) => k + 1)} />
   const editorFor = (readOnly: boolean) =>
@@ -408,6 +412,9 @@ function Workspace({ pad }: { pad: Pad }) {
             Deployed <Icon name="arrow-up-right" size="xs" />
           </Link>
         )}
+        <Link href={`/dashboard/codepad/${pad.id}/metrics`} className="hidden items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-muted/80 md:inline-flex">
+          Metrics <Icon name="cpu" size="xs" />
+        </Link>
         <SaveStatus state={saveState} dirty={dirty.length} onRetry={() => void saveAll()} />
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => void startRun()} loading={run.isPending}>
@@ -415,6 +422,12 @@ function Workspace({ pad }: { pad: Pad }) {
             Run
             <kbd className="ml-1 hidden rounded border border-border/70 px-1 font-mono text-[0.625rem] text-muted-foreground lg:inline">{mod}↵</kbd>
           </Button>
+          {runId != null && (
+            <Button variant="destructive" size="sm" onClick={() => void stopRun.mutateAsync()} loading={stopRun.isPending} disabled={stopRun.isPending}>
+              <Icon name="cancel-circle" />
+              Stop
+            </Button>
+          )}
           <Button size="sm" onClick={() => void startDeploy()} loading={deploy.isPending}>
             {!deploy.isPending && <Icon name="rocket" />}
             Deploy
@@ -829,6 +842,8 @@ function OutputPanel({
   termInput: string
   setTermInput: (v: string) => void
   onRunTerminalCommand: () => void
+  onStopRun?: () => void
+  stopPending?: boolean
 }) {
   const lines: LogLine[] = React.useMemo(() => logs?.lines.map((l) => ({ n: l.n, at: l.at, text: l.text, stream: l.stream })) ?? [], [logs])
   const running = runId != null && !logs?.done
@@ -851,6 +866,12 @@ function OutputPanel({
         {running && (
           <span className="flex items-center gap-1.5 text-brand-ink">
             <StatusDot tone="progress" motion="progress" size="sm" /> Running
+            {onStopRun && (
+              <Button variant="destructive" size="sm" onClick={onStopRun} loading={stopPending} disabled={stopPending}>
+                <Icon name="cancel-circle" />
+                Stop
+              </Button>
+            )}
           </span>
         )}
         {outcome === "ok" && (

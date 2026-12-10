@@ -173,6 +173,14 @@ export function useRunPad(padId: string) {
   })
 }
 
+/** Stop a running pad run. */
+export function useStopRunPad(padId: string, runId: string | null) {
+  return useMutation({
+    mutationFn: () =>
+      apiFetch(`/v1/pads/${padId}/runs/${runId}/stop`, { method: "POST", schema: z.null() }),
+  })
+}
+
 /**
  * Deploy what's saved: the first time, the pad becomes a project (named after the pad) and its
  * first deployment starts; after that, each deploy is a new deployment of that project.

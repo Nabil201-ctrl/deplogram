@@ -85,6 +85,10 @@ export class CodePadService {
     return { id };
   }
 
+  async stopRun(userId: string, runId: string): Promise<void> {
+    await this.store.stopPadRun(runId);
+  }
+
   async getRunLogs(
     userId: string,
     runId: string,

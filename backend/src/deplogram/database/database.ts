@@ -29,6 +29,7 @@ import type {
   GitBranch,
   GitConnection,
   GitDetection,
+  GitDirectoryEntry,
   GitRepository,
   NewApiKey,
   Project,
@@ -292,10 +293,14 @@ export abstract class Database {
       branch: string;
       runtime: string;
       config: {
+        installCommand?: string | null;
         buildCommand: string | null;
+        outputDirectory?: string | null;
         startCommand: string | null;
         port: number | null;
         rootDirectory: string | null;
+        healthPath?: string | null;
+        customDomains?: string[] | null;
       };
       env: { key: string; value: string }[];
       target?: ProjectDeploymentTarget | null;
@@ -349,6 +354,10 @@ export abstract class Database {
     deploymentId: string,
   ): Promise<Deployment | undefined>;
   abstract finishDeployment(deploymentId: string, state: DeploymentState): Promise<void>;
+  abstract setDeploymentProviderReleaseId(deploymentId: string, releaseId: string): Promise<void>;
+  abstract setDeploymentUrl(deploymentId: string, url: string): Promise<void>;
+  abstract setProjectUrl(projectId: string, url: string): Promise<void>;
+  abstract unmarkLive(projectId: string, deploymentId: string): Promise<void>;
 
   // ── logs ─────────────────────────────────────────────────────────────────────
 
@@ -405,7 +414,13 @@ export abstract class Database {
   abstract getConnection(userId: string): Promise<GitConnection>;
   abstract getRepositories(userId: string, q?: string): Promise<GitRepository[]>;
   abstract getBranches(repositoryId: string): Promise<GitBranch[]>;
-  abstract detect(repositoryId: string, branch: string): Promise<GitDetection>;
+  abstract getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer>;
+  abstract detect(
+    userId: string,
+    repositoryId: string,
+    branch: string,
+    rootDirectory?: string,
+  ): Promise<GitDetection>;
   abstract connectGit(userId: string): Promise<GitConnectionResult>;
   abstract disconnectGit(userId: string): Promise<void>;
   abstract getGitInstallations(userId: string): Promise<GitInstallation[]>;
@@ -436,6 +451,7 @@ export abstract class Database {
   ): Promise<CodePad | 'exists' | undefined>;
   abstract deletePadFile(id: string, path: string): Promise<CodePad | undefined>;
   abstract startPadRun(id: string): Promise<string | undefined>;
+  abstract stopPadRun(id: string): Promise<void>;
   abstract getRunLogs(
     id: string,
     after: number,
@@ -468,6 +484,9 @@ export abstract class Database {
   }>;
 
   // ── storage ──────────────────────────────────────────────────────────────────
+
+  /** Low-level collection access (MongoDB only). */
+  abstract getCollection(name: string): any;
 
   abstract getStorageList(
     path: string,
@@ -564,11 +583,7 @@ export abstract class Database {
     repositoryId: string,
     path: string,
     branch: string,
-  ): Promise<{
-    items: Array<{ path: string; type: 'directory' | 'file'; size?: number | null }>;
-    currentPath: string;
-    hasParent: boolean;
-  }>;
+  ): Promise<GitDirectoryEntry[]>;
 
   abstract setRepositoryRootDirectory(
     userId: string,
