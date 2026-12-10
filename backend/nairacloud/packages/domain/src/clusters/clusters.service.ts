@@ -368,6 +368,9 @@ export class ClustersService {
     ]);
     if (!app) throw new AppError('NOT_FOUND', 'App not found', 404);
     if (app.status === 'DISABLED') throw new AppError('APP_DISABLED', 'This app is not available', 400);
+    if (!(ALLOWED_APP_IMAGES as readonly string[]).includes(String(app.slug))) {
+      throw new AppError('APP_IMAGE_UNAVAILABLE', 'This marketplace app has no provisionable NairaCloud image', 400);
+    }
     if (app.status === 'DRAFT' && opts.role !== 'ADMIN') {
       throw new AppError('APP_DRAFT', 'This app is not published yet', 403);
     }
