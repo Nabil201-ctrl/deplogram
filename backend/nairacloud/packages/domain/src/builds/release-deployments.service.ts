@@ -107,7 +107,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
         }
       }
       route ??= await collection.findOne({ partnerId, projectId });
-    } else if (customDomains.length) {
+    } else {
       await collection.updateOne(
         { partnerId, projectId, instanceId },
         { $set: { customDomains: [...new Set(customDomains.map((domain) => String(domain).trim().toLowerCase()).filter(Boolean))], updatedAt: new Date() } },
@@ -563,7 +563,10 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       .find({ status: 'RUNNING', updatedAt: { $lte: cutoff } })
       .sort({ updatedAt: 1, _id: 1 })
       .limit(Math.max(1, Math.min(limit, 500)))
-      .project({ _id: 1, partnerId: 1, instanceId: 1, previousReleaseId: 1, activatedAt: 1 })
+      .project({
+        _id: 1, partnerId: 1, projectId: 1, instanceId: 1,
+        routeLabel: 1, candidatePort: 1, previousReleaseId: 1, activatedAt: 1,
+      })
       .toArray();
 
     let activated = 0;
@@ -571,18 +574,48 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     for (const release of candidates) {
       if (!release._id || typeof release.partnerId !== 'string' || !release.partnerId) continue;
       const releaseId = String(release._id);
-      const instance = await InstanceModel.findOne({
-        _id: release.instanceId,
-        partnerId: release.partnerId,
-        deletedAt: null,
-      }).select({
-        _id: 1,
-        status: 1,
-        deplogramActiveReleaseId: 1,
-        deplogramPendingReleaseId: 1,
-      }).lean() as any;
+      const [instance, projectRoute] = await Promise.all([
+        InstanceModel.findOne({
+          _id: release.instanceId,
+          partnerId: release.partnerId,
+          deletedAt: null,
+        }).select({
+          _id: 1, status: 1, routes: 1, deplogramPendingReleaseId: 1,
+        }).lean() as any,
+        this.getProjectRoute(release.partnerId, String(release.projectId)),
+      ]);
 
-      if (instance?.status === 'RUNNING' && instance.deplogramActiveReleaseId === releaseId) {
+      const routeLabel = String(release.routeLabel || projectRoute?.routeLabel || '');
+      const routed = Array.isArray(instance?.routes)
+        ? instance.routes.find((route: any) => route?.label === routeLabel)
+        : null;
+      const routeCommitted = Boolean(
+        instance?.status === 'RUNNING' &&
+        routed &&
+        Number(routed.originPort) === Number(release.candidatePort),
+      );
+
+      // The route table is the durable per-project production state. This
+      // remains correct even when another project's deployment was the last
+      // one to update the legacy instance-wide active-release pointer.
+      if (
+        routeCommitted &&
+        projectRoute?.pendingReleaseId === releaseId &&
+        Number(projectRoute.pendingPort) === Number(release.candidatePort)
+      ) {
+        await this.activateProjectRoute(
+          release.partnerId,
+          String(release.projectId),
+          releaseId,
+          Number(release.candidatePort),
+        );
+      }
+      const activeRoute = routeCommitted && (
+        projectRoute?.activeReleaseId === releaseId ||
+        projectRoute?.pendingReleaseId === releaseId
+      );
+
+      if (instance?.status === 'RUNNING' && activeRoute) {
         const finalized = await collection.updateOne(
           { _id: release._id, partnerId: release.partnerId, status: 'RUNNING', updatedAt: { $lte: cutoff } },
           { $set: {
@@ -598,14 +631,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
           activated += 1;
           if (instance.deplogramPendingReleaseId === releaseId) {
             await InstanceModel.updateOne(
-              { _id: instance._id, partnerId: release.partnerId, deplogramActiveReleaseId: releaseId, deplogramPendingReleaseId: releaseId },
+              { _id: instance._id, partnerId: release.partnerId, deplogramPendingReleaseId: releaseId },
               { $set: { deplogramPendingReleaseId: null, updatedAt: new Date() } },
             );
           }
           await this.recordEvent(releaseId, release.partnerId, {
             step: 'deploy',
             state: 'succeeded',
-            message: 'Recovery finalized release metadata because the instance production pointer already referenced this release',
+            message: 'Recovery finalized the project release because its route table points to the healthy candidate',
           });
           if (release.previousReleaseId) {
             await collection.updateOne(
@@ -618,10 +651,10 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       }
 
       const reason = !instance
-        ? 'Target instance is missing or no longer belongs to this workspace'
+        ? 'Target cluster is missing or no longer belongs to this workspace'
         : instance.status !== 'RUNNING'
-          ? 'Target instance is not running; runtime and edge state cannot be verified'
-          : 'Production pointer does not reference this release; edge route and candidate process read-back are unavailable, so automatic replay is unsafe';
+          ? 'Target cluster is not running; runtime and edge state cannot be verified'
+          : 'The project route table does not confirm that the candidate was activated; automatic replay is unsafe';
       const quarantined = await collection.updateOne(
         { _id: release._id, partnerId: release.partnerId, status: 'RUNNING', updatedAt: { $lte: cutoff } },
         { $set: {
