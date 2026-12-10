@@ -233,14 +233,24 @@ export const terminalOutputLineSchema = z.object({
   n: z.number(),
   at: z.string(),
   text: z.string(),
-  stream: z.enum(["stdout", "stderr"]),
-})
+  stream: z.enum(["stdout", "stderr"]).optional(),
+  level: z.enum(["info", "warn", "error"]).optional(),
+}).transform(({ stream, level, ...line }) => ({
+  ...line,
+  stream: stream ?? (level === "error" ? "stderr" : "stdout"),
+}))
 export type TerminalOutputLine = z.infer<typeof terminalOutputLineSchema>
 
 export const terminalOutputSchema = z.object({
   lines: z.array(terminalOutputLineSchema),
-  active: z.boolean(),
-})
+  active: z.boolean().optional(),
+  done: z.boolean().optional(),
+  exitCode: z.number().nullable().optional(),
+}).transform(({ lines, active, done }) => ({
+  lines,
+  // The API reports whether the shell has exited; the UI uses active.
+  active: active ?? !done,
+}))
 export type TerminalOutput = z.infer<typeof terminalOutputSchema>
 
 /** Send a shell command to run in the pad's working directory. */
