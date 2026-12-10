@@ -271,7 +271,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     };
     const result = await releases.insertOne(doc);
     await this.enqueueRelease(String(result.insertedId), partnerId);
-    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
+    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance, projectRoute.routeLabel));
   }
 
   async rollback(partnerId: string, releaseId: string, deploymentId: string, ownerUserId?: string) {
@@ -358,7 +358,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const instance = await InstanceModel.findOne({ _id: source.instanceId, partnerId, deletedAt: null })
       .select({ hostname: 1 })
       .lean() as any;
-    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
+    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance, source.routeLabel));
   }
 
   async get(releaseId: string, partnerId: string, ownerUserId?: string) {
@@ -383,7 +383,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return this.publicRelease({
       ...release,
       isActive: projectRoute?.activeReleaseId === String(release._id),
-    }, this.instanceUrl(instance));
+    }, this.instanceUrl(instance, projectRoute?.routeLabel ?? release.routeLabel));
   }
 
   async getArtifact(release: any): Promise<Buffer> {
@@ -709,6 +709,13 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     if (!path.startsWith('/') || path.length > 256 || /[\r\n]/.test(path)) {
       throw new ConflictException('Health path must be a local absolute path');
     }
+    if (input.customDomains !== undefined && (
+      !Array.isArray(input.customDomains) ||
+      input.customDomains.length > 20 ||
+      input.customDomains.some((domain) => typeof domain !== 'string' || domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/i.test(domain.trim()))
+    )) {
+      throw new ConflictException('Custom domains must contain at most 20 valid hostnames');
+    }
   }
 
   private objectId(value: string): ObjectId {
@@ -716,10 +723,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return new ObjectId(value);
   }
 
-  private instanceUrl(instance: any): string | null {
+  private instanceUrl(instance: any, routeLabel?: string): string | null {
     const hostname = String(instance?.hostname ?? '').trim().toLowerCase();
     if (!hostname || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(hostname)) return null;
-    return `https://${hostname}.nairacloud.xyz`;
+    const label = String(routeLabel ?? 'web').trim().toLowerCase();
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(label)) return null;
+    const host = label === 'web' ? hostname : `${label}-${hostname}`;
+    if (host.length > 63) return null;
+    return `https://${host}.nairacloud.xyz`;
   }
 
   async recordEvent(
