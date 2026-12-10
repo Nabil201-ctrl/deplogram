@@ -270,7 +270,7 @@ export function useTerminalCommand(padId: string, termId: string | null) {
 
       await apiFetch(`/v1/pads/${padId}/terminal/${sessionId}/input`, {
         method: "POST",
-        json: { input: command + "\\n" },
+        json: { input: command + "\n" },
         schema: z.null(),
       })
 
