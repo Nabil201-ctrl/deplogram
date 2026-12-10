@@ -351,6 +351,66 @@ export class ClustersService {
       .then((p) => p as any);
   }
 
+  /**
+   * Provision a marketplace app as a real NairaCloud Instance. The legacy
+   * cluster API is retained as a compatibility facade; the returned id is
+   * the underlying Instance id and every lifecycle action delegates to it.
+   */
+  async createCluster(
+    userId: string,
+    dto: { appId: string; planId: string; env?: Record<string, string>; managedServices?: string[] },
+    opts: { role?: string; orgId?: string } = {},
+  ) {
+    const [app, plan, user] = await Promise.all([
+      AppModel.findOne({ $or: [{ _id: dto.appId }, { slug: dto.appId }] }).lean(),
+      PlanModel.findById(dto.planId).lean(),
+      UserModel.findById(userId).lean(),
+    ]);
+    if (!app) throw new AppError('NOT_FOUND', 'App not found', 404);
+    if (app.status === 'DISABLED') throw new AppError('APP_DISABLED', 'This app is not available', 400);
+    if (app.status === 'DRAFT' && opts.role !== 'ADMIN') {
+      throw new AppError('APP_DRAFT', 'This app is not published yet', 403);
+    }
+    if (!plan || plan.status !== 'ACTIVE') throw new AppError('NOT_FOUND', 'Plan not found', 404);
+    if (!user) throw new AppError('NOT_FOUND', 'User not found', 404);
+
+    const recommendation = await this.check(dto.appId, dto.planId);
+    if (!recommendation.ok) {
+      throw new AppError('PLAN_TOO_SMALL', recommendation.reason || 'Plan too small for this app', 400, {
+        recommendedPlanId: recommendation.recommendedPlanId,
+      });
+    }
+
+    const organizationId = opts.orgId || String((user as any).orgId ?? (user as any).organizationId ?? '');
+    if (!organizationId) {
+      throw new AppError('ORGANIZATION_REQUIRED', 'An organization is required to provision this instance', 400);
+    }
+
+    const result = await this.instances.create(userId, organizationId, {
+      planId: dto.planId,
+      image: String(app.slug),
+      imageType: 'app',
+      authMethod: 'password',
+      env: dto.env,
+      managedServices: dto.managedServices,
+    });
+
+    const managed = new Set(dto.managedServices ?? []);
+    const monthlyExtraUsd = ((app.dependencies ?? []) as any[])
+      .filter((dependency) => managed.has(dependency.key))
+      .reduce((total, dependency) => total + Number(dependency.managedPriceUsd ?? 0), 0);
+
+    return {
+      cluster: result.instance,
+      next: result.next,
+      recommendation: { ok: true, expected: recommendation.expected },
+      dependencies: {
+        managedServices: dto.managedServices ?? [],
+        monthlyExtraUsd,
+      },
+    };
+  }
+
   /** Marketplace clusters are real NairaCloud app instances. */
   async listClusters(userId: string) {
     const result = await this.instances.list(userId, 1, 100);
