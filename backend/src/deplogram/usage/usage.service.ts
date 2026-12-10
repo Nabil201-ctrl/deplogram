@@ -347,7 +347,7 @@ function periodEnd(): number {
 
 function unitFor(limitId: UsageLimitId): UsageLimit['unit'] {
   if (limitId === 'build_minutes') return 'minutes';
-  if (limitId === 'bandwidth') return 'bytes';
+  if (limitId === 'bandwidth' || limitId === 'build_artifact_storage' || limitId === 'object_storage') return 'bytes';
   return 'count';
 }
 
