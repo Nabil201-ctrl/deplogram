@@ -38,12 +38,11 @@ function normalizeStatus(status: string | undefined): InfrastructureResourceStat
 /**
  * Dynamic free-tier compute allocation.
  *
- * Free-tier users get ONE shared compute instance per workspace. Up to 3
- * free projects in that workspace deploy to that same instance. All projects
- * share the same workspace-level caps: build minutes, bandwidth, storage,
- * and active deployments. Only when build minutes or another cap is reached
- * must the user upgrade to a paid plan. We deliberately do NOT provision a
- * new cluster per free project — all free projects share one instance.
+ * Free-tier workspaces can deploy up to three projects. Each project receives
+ * its own NairaCloud instance: the release worker binds one project to one
+ * instance and maintains one active-release pointer per instance. Sharing an
+ * instance between projects would violate that isolation contract and cause
+ * later projects to be rejected or overwrite another project's release.
  */
 @Injectable()
 export class FreeTierAllocationService {
@@ -77,20 +76,28 @@ export class FreeTierAllocationService {
         resource.status !== 'deleting',
     );
 
-    // Free tier: reuse one shared instance per workspace if fewer than 3
-    // projects are already on it. Count how many projects target each
-    // instance to enforce the 3-project cap per shared cluster.
+    // The release worker has a strict one-project-per-instance binding.
+    // Reuse only an unassigned instance; never attach a second project to a
+    // resource already referenced by another project's target.
     const projects = await db.listProjects(workspace.id);
-    const instanceProjectCount = new Map<string, number>();
-    for (const p of projects) {
-      const rid = p.target?.resourceId;
-      if (rid) instanceProjectCount.set(rid, (instanceProjectCount.get(rid) ?? 0) + 1);
+    const assignedResourceIds = new Set(
+      projects
+        .map((project) => project.target?.resourceId)
+        .filter((resourceId): resourceId is string => Boolean(resourceId)),
+    );
+    const projectCount = projects.filter(
+      (project) => project.target?.provider === 'nairacloud' && Boolean(project.target.resourceId),
+    ).length;
+    if (projectCount >= 3) {
+      throw new UnprocessableEntityException(
+        'The free tier supports up to 3 projects per workspace. Upgrade your plan to deploy another project.',
+      );
     }
 
     const reusable = managed.find(
       (resource) =>
         (resource.status === 'running' || resource.status === 'provisioning') &&
-        (instanceProjectCount.get(resource.id) ?? 0) < 3,
+        !assignedResourceIds.has(resource.id),
     );
     if (reusable) {
       return {
@@ -98,15 +105,19 @@ export class FreeTierAllocationService {
         tier: 'free',
         message:
           resourceMessage(reusable.status) ??
-          'You are on the free tier. We are using a free compute instance already allocated to this workspace.',
+          'You are on the free tier. We are using an unassigned compute instance for this project.',
       };
     }
 
-    // One shared free instance per workspace cap. If an instance exists but
-    // is full (3 projects), tell the user to upgrade or delete a project.
-    if (managed.length >= 1) {
+    // Failed/deleting resources do not consume the active free compute quota.
+    // Each active project gets a dedicated instance because NairaCloud's
+    // release model enforces one Deplogram project per instance.
+    const activeManaged = managed.filter(
+      (resource) => resource.status !== 'failed' && resource.status !== 'deleting',
+    );
+    if (activeManaged.length >= 3) {
       throw new UnprocessableEntityException(
-        'The free tier includes one shared compute instance per workspace with up to 3 projects. You are at capacity — upgrade your plan to deploy more, or delete an existing project first.',
+        'The free tier supports up to 3 dedicated compute instances per workspace. Upgrade your plan to deploy another project.',
       );
     }
 

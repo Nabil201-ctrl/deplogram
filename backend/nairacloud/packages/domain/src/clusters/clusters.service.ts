@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { GoneException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppError, aes256GcmEncrypt } from '@nairacloud/common';
 import {
@@ -9,9 +9,6 @@ import {
   UserModel,
   type AppDependency,
 } from '@nairacloud/mongoose';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
-import { QUEUES, JOBS } from '@nairacloud/common';
 import { AiChatService } from '../support/ai-chat.service';
 
 /**
@@ -97,7 +94,6 @@ export class ClustersService {
   private readonly adviceCache = new Map<string, string>();
 
   constructor(
-    @InjectQueue(QUEUES.CLUSTERS) private readonly clustersQueue: Queue,
     private readonly ai: AiChatService,
     private readonly config: ConfigService,
   ) {}
@@ -345,91 +341,19 @@ export class ClustersService {
   }
 
   /** Create a cluster: validate recommendation, then queue provisioning (PRD v2 §3.3). */
+  /**
+   * The legacy ClusterModel/Incus worker is retired. Marketplace apps must be
+   * provisioned through InstancesService so real node capacity, billing,
+   * provider state and app installation are all handled by one lifecycle.
+   */
   async createCluster(
-    userId: string,
-    dto: {
-      appId: string;
-      planId: string;
-      env?: Record<string, string>;
-      managedServices?: string[];
-    },
-    opts: { role?: string } = {},
-  ) {
-    const [app, plan] = await Promise.all([
-      AppModel.findOne({ $or: [{ _id: dto.appId }, { slug: dto.appId }] })
-        .lean()
-        .then((a) => a as any),
-      PlanModel.findById(dto.planId)
-        .lean()
-        .then((p) => p as any),
-    ]);
-    if (!app) throw new AppError('NOT_FOUND', 'App not found', 404);
-    if (app.status === 'DISABLED') {
-      throw new AppError('APP_DISABLED', 'This app is not available', 400);
-    }
-    // DRAFT apps are admin-only so marketplace entries can be tested before publish.
-    if (app.status === 'DRAFT' && opts.role !== 'ADMIN') {
-      throw new AppError('APP_DRAFT', 'This app is not published yet', 403);
-    }
-    if (!plan || plan.status !== 'ACTIVE') {
-      throw new AppError('NOT_FOUND', 'Plan not found', 404);
-    }
-
-    const rec = await this.check(dto.appId, dto.planId);
-    if (!rec.ok) {
-      throw new AppError('PLAN_TOO_SMALL', rec.reason || 'Plan too small for this app', 400, {
-        recommendedPlanId: rec.recommendedPlanId,
-      });
-    }
-
-    const user = await UserModel.findById(userId);
-    if (!user) throw new AppError('NOT_FOUND', 'User not found', 404);
-
-    // The app may need services beyond its own containers (a database, a
-    // cache). The customer either brings their own connection string or asks
-    // us to host it for a monthly fee — resolve that before we queue anything.
-    const deps = this.resolveDependencies((app.dependencies ?? []) as AppDependency[], dto);
-
-    const incusName = `cluster-${userId.slice(0, 8)}-${app.slug}`;
-    const domain = `${app.slug}-${userId.slice(0, 8)}.nairacloud.app`;
-
-    const appId = String(app._id);
-    const image = (app.slug ?? 'ubuntu-24.04') as string;
-    const cluster = await ClusterModel.create({
-      userId,
-      appId,
-      planId: dto.planId,
-      image,
-      status: ClusterStatus.PROVISIONING,
-      incusName,
-      domain,
-      envEnc: deps.envEnc,
-      managedServices: deps.managedServices,
-      monthlyExtraUsd: deps.monthlyExtraUsd,
-      monthlyTotalUsd: (plan.priceNgn ?? 0) + deps.monthlyExtraUsd,
-    });
-
-    await this.clustersQueue.add(
-      JOBS.CLUSTER_PROVISION,
-      {
-        clusterId: cluster.id,
-        appId,
-        planId: dto.planId,
-        userId,
-        incusName,
-        domain,
-      },
-      { attempts: 3, backoff: { type: 'exponential', delay: 10_000 } },
+    _userId: string,
+    _dto: { appId: string; planId: string; env?: Record<string, string>; managedServices?: string[] },
+    _opts: { role?: string } = {},
+  ): Promise<never> {
+    throw new GoneException(
+      'The legacy cluster provisioning API has been retired. Create an Instance with imageType="app" instead.',
     );
-
-    return {
-      cluster,
-      recommendation: { ok: true, expected: rec.expected },
-      dependencies: {
-        managedServices: deps.managedServices,
-        monthlyExtraUsd: deps.monthlyExtraUsd,
-      },
-    };
   }
 
   /**
@@ -491,80 +415,48 @@ export class ClustersService {
     return { envEnc, managedServices, monthlyExtraUsd };
   }
 
-  /** List clusters for a user. */
+  /** List historical records without pretending they are live compute. */
   async listClusters(userId: string) {
     const clusters = await ClusterModel.find({ userId }).sort({ createdAt: -1 }).lean();
-    return (clusters as any[]).map((c) => ({ ...c, id: String(c._id) }));
+    return (clusters as any[]).map((cluster) => ({
+      ...cluster,
+      id: String(cluster._id),
+      legacy: true,
+      lifecycle: 'UNSUPPORTED',
+      message: 'This legacy cluster record is not an active compute resource. Use Instances.',
+    }));
   }
 
-  /** Get a cluster (owner only). */
+  /** Read-only access to a historical cluster record. */
   async getCluster(userId: string, id: string) {
     const cluster = await ClusterModel.findOne({ _id: id, userId })
       .lean()
-      .then((c) => c as any);
+      .then((value) => value as any);
     if (!cluster) throw new AppError('NOT_FOUND', 'Cluster not found', 404);
-    return { ...cluster, id: String(cluster._id) };
+    return {
+      ...cluster,
+      id: String(cluster._id),
+      legacy: true,
+      lifecycle: 'UNSUPPORTED',
+      message: 'This legacy cluster record is not an active compute resource. Use Instances.',
+    };
   }
 
-  /** Start a stopped cluster. */
-  async startCluster(userId: string, id: string) {
-    const cluster = await this.getCluster(userId, id);
-    if (cluster.status === ClusterStatus.RUNNING) return cluster;
-    await ClusterModel.updateOne(
-      { _id: id },
-      { $set: { status: ClusterStatus.PROVISIONING, updatedAt: new Date() } },
-    );
-    await this.clustersQueue.add(JOBS.CLUSTER_PROVISION, {
-      clusterId: id,
-      appId: cluster.appId,
-      planId: cluster.planId,
-      userId,
-      incusName: cluster.incusName,
-      domain: cluster.domain,
-      action: 'start',
-    });
-    return { ...cluster, status: ClusterStatus.PROVISIONING };
+  /** Legacy cluster lifecycle is intentionally fail-closed. */
+  async startCluster(_userId: string, _id: string): Promise<never> {
+    throw new GoneException('Legacy clusters cannot be started. Use the corresponding NairaCloud Instance.');
   }
 
-  /** Stop a running cluster. */
-  async stopCluster(userId: string, id: string) {
-    const cluster = await this.getCluster(userId, id);
-    if (cluster.status === ClusterStatus.STOPPED) return cluster;
-    await ClusterModel.updateOne(
-      { _id: id },
-      { $set: { status: ClusterStatus.STOPPED, updatedAt: new Date() } },
-    );
-    return { ...cluster, status: ClusterStatus.STOPPED };
+  async stopCluster(_userId: string, _id: string): Promise<never> {
+    throw new GoneException('Legacy clusters cannot be stopped. Use the corresponding NairaCloud Instance.');
   }
 
-  /** Rebuild a cluster. */
-  async rebuildCluster(userId: string, id: string, image?: string) {
-    const cluster = await this.getCluster(userId, id);
-    const newImage = image ?? cluster.image ?? 'ubuntu-24.04';
-    await ClusterModel.updateOne(
-      { _id: id },
-      { $set: { status: ClusterStatus.PROVISIONING, image: newImage, updatedAt: new Date() } },
-    );
-    await this.clustersQueue.add(JOBS.CLUSTER_PROVISION, {
-      clusterId: id,
-      appId: cluster.appId,
-      planId: cluster.planId,
-      userId,
-      incusName: cluster.incusName,
-      domain: cluster.domain,
-      image: newImage,
-      action: 'rebuild',
-    });
-    return { ...cluster, status: ClusterStatus.PROVISIONING, image: newImage };
+  async rebuildCluster(_userId: string, _id: string, _image?: string): Promise<never> {
+    throw new GoneException('Legacy clusters cannot be rebuilt. Use the corresponding NairaCloud Instance.');
   }
 
-  /** Delete a cluster. */
-  async deleteCluster(userId: string, id: string) {
-    const cluster = await this.getCluster(userId, id);
-    await ClusterModel.updateOne(
-      { _id: id },
-      { $set: { status: ClusterStatus.DELETING, updatedAt: new Date() } },
-    );
-    return { deleted: true, id };
+  async deleteCluster(_userId: string, _id: string): Promise<never> {
+    throw new GoneException('Legacy cluster records are read-only. Manage compute through NairaCloud Instances.');
   }
+
 }
