@@ -32,8 +32,8 @@ function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
   const total = Object.values(data.statuses).reduce((a, b) => a + b, 0)
   return (
     <div className="grid gap-4">
-      {data.compute && !data.compute.available && (
-        <p role="status" className="rounded-lg border border-border/60 px-3 py-2 text-sm text-muted-foreground">NairaCloud has not reported compute samples for this instance in the selected time range yet.</p>
+      {(!data.compute || !data.compute.available) && (
+        <p role="status" className="rounded-lg border border-border/60 px-3 py-2 text-sm text-muted-foreground">CPU and memory charts are waiting for real telemetry from the assigned compute instance. Traffic and latency metrics remain available.</p>
       )}
       <StatGroup>
         <Stat label="Requests" value={formatCompact(data.summary.requests)} hint={`in the last ${range}`} />
@@ -49,13 +49,17 @@ function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
         <ChartCard title="Latency" icon="clock" action={<ChartLegend series={latencySeries} />}>
           <AreaTimeSeries data={series} series={latencySeries} format={(v) => `${Math.round(v)}ms`} xFormat={xFormat} tooltipLabelFormat={longTime} height={210} />
         </ChartCard>
-        <ChartCard title="CPU" icon="cpu" action={<span className="font-mono text-xs">0.5 vCPU</span>}>
-          <AreaTimeSeries data={series} series={[{ key: "cpu", label: "CPU", color: "chart-2" }]} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
-        </ChartCard>
-        <ChartCard title="Memory" icon="server" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} / {data.memoryLimit} MB</span>}>
-          <TickMeter value={latestMemory / data.memoryLimit} label="Memory used" className="mt-4" />
-          <AreaTimeSeries data={series} series={[{ key: "memory", label: "Memory", color: "chart-2" }]} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
-        </ChartCard>
+        {data.compute?.available && (
+          <>
+            <ChartCard title="CPU" icon="cpu" action={<span className="font-mono text-xs">{data.compute.cpuLimit > 0 ? `${data.compute.cpuLimit} vCPU` : "Compute"}</span>}>
+              <AreaTimeSeries data={series} series={[{ key: "cpu", label: "CPU", color: "chart-2" }]} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
+            </ChartCard>
+            <ChartCard title="Memory" icon="server" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} / {data.memoryLimit} MB</span>}>
+              <TickMeter value={latestMemory / Math.max(1, data.memoryLimit)} label="Memory used" className="mt-4" />
+              <AreaTimeSeries data={series} series={[{ key: "memory", label: "Memory", color: "chart-2" }]} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
+            </ChartCard>
+          </>
+        )}
         <ChartCard title="Responses" icon="layers" action={<span className="font-mono text-xs">{formatCompact(total)} total</span>}>
           <SegmentedMeter
             segments={[
