@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseService } from '../database/database.service.js';
 import { FreeTierAllocationService } from '../infrastructure/free-tier-allocation.service.js';
 import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
-import { INFRASTRUCTURE_EXECUTION_PORT } from '../infrastructure/infrastructure-execution.port.js';
+import type { InfrastructureExecutionPort } from '../infrastructure/infrastructure-execution.port.js';
 import { TerminalService } from './terminal.service.js';
 
 describe('TerminalService ownership and cluster routing', () => {
@@ -47,7 +47,7 @@ describe('TerminalService ownership and cluster routing', () => {
     vi.clearAllMocks();
     service = new TerminalService(
       db as unknown as DatabaseService,
-      execution as unknown as typeof INFRASTRUCTURE_EXECUTION_PORT,
+      execution as unknown as InfrastructureExecutionPort,
       allocation as unknown as FreeTierAllocationService,
       controlPlane as unknown as NairaCloudControlPlaneClient,
     );
@@ -76,7 +76,7 @@ describe('TerminalService ownership and cluster routing', () => {
   });
 
   it('never starts a local shell when the cluster is unavailable', async () => {
-    controlPlane.getInstance.mockResolvedValueOnce({ id: 'cluster_1', status: 'STOPPED' });
+    controlPlane.getInstance.mockResolvedValueOnce({ id: 'cluster_1', status: 'ERROR' });
     await expect(service.startTerminal('pad_owner', 'owner')).rejects.toThrow(/not running/i);
     expect(execution.execInstanceStart).not.toHaveBeenCalled();
   });
