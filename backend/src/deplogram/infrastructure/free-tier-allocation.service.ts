@@ -38,11 +38,9 @@ function normalizeStatus(status: string | undefined): InfrastructureResourceStat
 /**
  * Shared workspace compute allocation.
  *
- * Free-tier workspaces can deploy up to three projects. Each project receives
- * its own NairaCloud instance: the release worker binds one project to one
- * instance and maintains one active-release pointer per instance. Sharing an
- * instance between projects would violate that isolation contract and cause
- * later projects to be rejected or overwrite another project's release.
+ * A workspace owns one NairaCloud cluster. Every Deplogram project in that
+ * workspace is routed to the same instance; the project count does not affect
+ * allocation. CPU, memory, storage and provider quotas bound total capacity.
  */
 @Injectable()
 export class FreeTierAllocationService {
@@ -165,6 +163,17 @@ export class FreeTierAllocationService {
       memoryMb: instance?.plan?.ramMb ?? instance?.allocatedRamMb ?? instance?.ramMb ?? plan.ramMb ?? null,
       diskGb: instance?.plan?.storageGb ?? instance?.allocatedStorageGb ?? instance?.storageGb ?? plan.storageGb ?? null,
     });
+    // Existing projects in a workspace with no healthy legacy cluster
+    // should also target this replacement cluster on their next deployment.
+    for (const project of projects) {
+      if (project.target?.provider === 'nairacloud' && project.target.resourceId !== resource.id) {
+        await db.updateProjectTarget(project.id, {
+          provider: 'nairacloud',
+          resourceId: resource.id,
+          label: resource.name,
+        });
+      }
+    }
     this.logger.log(
       `Provisioned shared cluster ${resource.id} (${resource.legacyResourceId}) for workspace ${workspace.id}`,
     );
