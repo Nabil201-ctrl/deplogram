@@ -346,7 +346,11 @@ export class ClustersService {
    * provisioned through InstancesService so real node capacity, billing,
    * provider state and app installation are all handled by one lifecycle.
    */
-  async createCluster(): Promise<never> {
+  async createCluster(
+    _userId: string,
+    _dto: { appId: string; planId: string; env?: Record<string, string>; managedServices?: string[] },
+    _opts: { role?: string } = {},
+  ): Promise<never> {
     throw new GoneException(
       'The legacy cluster provisioning API has been retired. Create an Instance with imageType="app" instead.',
     );
@@ -439,19 +443,19 @@ export class ClustersService {
   }
 
   /** Legacy cluster lifecycle is intentionally fail-closed. */
-  async startCluster(): Promise<never> {
+  async startCluster(_userId: string, _id: string): Promise<never> {
     throw new GoneException('Legacy clusters cannot be started. Use the corresponding NairaCloud Instance.');
   }
 
-  async stopCluster(): Promise<never> {
+  async stopCluster(_userId: string, _id: string): Promise<never> {
     throw new GoneException('Legacy clusters cannot be stopped. Use the corresponding NairaCloud Instance.');
   }
 
-  async rebuildCluster(): Promise<never> {
+  async rebuildCluster(_userId: string, _id: string, _image?: string): Promise<never> {
     throw new GoneException('Legacy clusters cannot be rebuilt. Use the corresponding NairaCloud Instance.');
   }
 
-  async deleteCluster(): Promise<never> {
+  async deleteCluster(_userId: string, _id: string): Promise<never> {
     throw new GoneException('Legacy cluster records are read-only. Manage compute through NairaCloud Instances.');
   }
 
