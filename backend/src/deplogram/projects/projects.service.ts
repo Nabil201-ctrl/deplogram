@@ -121,6 +121,24 @@ export class ProjectsService {
   }
 
   async deleteProject(id: string): Promise<void> {
+    const project = await this.db.getProject(id);
+    if (!project) return;
+
+    // A Deplogram project owns its NairaCloud release binding. Release that
+    // binding before removing the project so a future project can safely
+    // reuse the dedicated instance instead of hitting the provider's
+    // one-project-per-instance guard.
+    if (project.target?.provider === 'nairacloud' && project.workspaceId) {
+      const resources = await this.db.listInfrastructureResources(project.workspaceId, 'instance');
+      const resource = resources.find((item) => item.id === project.target?.resourceId);
+      if (resource?.legacyResourceId) {
+        await this.nairacloudDeployments.releaseInstance(
+          project.workspaceId,
+          resource.legacyResourceId,
+        );
+      }
+    }
+
     await this.db.deleteProject(id);
   }
 
