@@ -166,7 +166,7 @@ export class BuildsController {
   @Audit({ action: 'partner.release.submit', resource: 'DeplogramRelease' })
   @ApiOperation({
     summary: 'Upload an immutable deployment artifact and activate it on a partner-owned NairaCloud instance',
-    description: 'Accepts a gzip tar artifact (25 MiB maximum). The worker verifies its SHA-256, stages it on a separate port, checks health, then atomically switches only this project's edge route. Other projects on the same instance remain live.',
+    description: "Accepts a gzip tar artifact (25 MiB maximum). The worker verifies its SHA-256, stages it on a separate port, checks health, then atomically switches only this project's edge route. Other projects on the same instance remain live.",
   })
   async submitRelease(@CurrentUser() user: AuthenticatedUser, @Body() dto: SubmitReleaseDto) {
     return this.releases.submit(user.id, dto);
