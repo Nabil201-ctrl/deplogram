@@ -69,6 +69,9 @@ export class MetricsDto {
 
   @ApiProperty({ example: 512 })
   memoryLimit: number;
+
+  @ApiProperty({ required: false, type: Object, example: { available: true, samples: 24, cpuLimit: 2 } })
+  compute?: { available: boolean; samples: number; cpuLimit: number };
 }
 
 export class UsageLimitDto {
