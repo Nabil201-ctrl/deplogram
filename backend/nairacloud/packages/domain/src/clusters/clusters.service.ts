@@ -9,9 +9,6 @@ import {
   UserModel,
   type AppDependency,
 } from '@nairacloud/mongoose';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
-import { QUEUES, JOBS } from '@nairacloud/common';
 import { AiChatService } from '../support/ai-chat.service';
 
 /**
@@ -97,7 +94,6 @@ export class ClustersService {
   private readonly adviceCache = new Map<string, string>();
 
   constructor(
-    @InjectQueue(QUEUES.CLUSTERS) private readonly clustersQueue: Queue,
     private readonly ai: AiChatService,
     private readonly config: ConfigService,
   ) {}
