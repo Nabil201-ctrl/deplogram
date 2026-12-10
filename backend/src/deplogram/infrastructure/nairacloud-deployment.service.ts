@@ -112,10 +112,18 @@ export class NairaCloudDeploymentService {
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
 
-    // All projects in a workspace intentionally share the same cluster.
-    // Never migrate a project to a second instance merely because another
-    // project already targets this resource.
-    const targetResourceId = project.target.resourceId;
+    // Resolve the workspace's canonical shared cluster on every deploy.
+    // This also migrates legacy projects away from the former one-instance-
+    // per-project allocation without provisioning another cluster.
+    const allocation = await this.freeTier.allocate(userId, project.name);
+    const targetResourceId = allocation.resource.id;
+    if (project.target.resourceId !== targetResourceId) {
+      await this.database.updateProjectTarget(project.id, {
+        provider: 'nairacloud',
+        resourceId: targetResourceId,
+        label: allocation.resource.name,
+      });
+    }
 
     const readiness = await this.ensureInstanceReady(workspace.id, targetResourceId);
     if (readiness === 'provisioning') {
