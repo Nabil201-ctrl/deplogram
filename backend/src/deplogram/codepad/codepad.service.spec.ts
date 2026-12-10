@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { NotFoundException } from '@nestjs/common';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TerminalService } from './terminal.service.js';
 
 import { DatabaseService } from '../database/database.service.js';
 import { CodePadService } from './codepad.service.js';
@@ -10,12 +11,23 @@ describe('CodePadService ownership', () => {
   let service: CodePadService;
   let ownerId: string;
   let otherUserId: string;
+  const terminal = {
+    startTerminal: vi.fn(async () => 'term_test'),
+    sendInput: vi.fn(async () => undefined),
+    getTerminalLogs: vi.fn(async () => ({
+      lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'ready' }],
+      done: true,
+      exitCode: 0,
+    })),
+    killTerminal: vi.fn(async () => undefined),
+  };
 
   beforeEach(async () => {
     process.env.MONGODB_URI = `mongodb://127.0.0.1:27017/deplogram_codepad_${randomUUID()}`;
     db = new DatabaseService();
     await db.connect();
-    service = new CodePadService(db);
+    vi.clearAllMocks();
+    service = new CodePadService(db, terminal as unknown as TerminalService);
     ownerId = (await db.signUp({
       name: 'Pad Owner',
       email: `owner-${randomUUID()}@example.test`,
