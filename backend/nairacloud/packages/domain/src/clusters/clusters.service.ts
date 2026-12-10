@@ -1,15 +1,17 @@
-import { GoneException, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AppError, aes256GcmEncrypt } from '@nairacloud/common';
+import { ALLOWED_APP_IMAGES, AppError } from '@nairacloud/common';
 import {
   AppModel,
   ClusterModel,
   ClusterStatus,
   PlanModel,
   UserModel,
-  type AppDependency,
+  InstanceModel,
+  InstanceStatus,
 } from '@nairacloud/mongoose';
 import { AiChatService } from '../support/ai-chat.service';
+import { InstancesService } from '../instances/instances.service';
 
 /**
  * Recommendation engine — validates that a plan can run an app before any
@@ -96,6 +98,7 @@ export class ClustersService {
   constructor(
     private readonly ai: AiChatService,
     private readonly config: ConfigService,
+    private readonly instances: InstancesService,
   ) {}
 
   private mapApp(a: any) {
@@ -229,14 +232,22 @@ export class ClustersService {
     const app = await AppModel.findOne({ $or: [{ _id: id }, { slug: id }] });
     if (!app) throw new AppError('NOT_FOUND', 'App not found', 404);
     const appId = String(app._id);
-    const inUse = await ClusterModel.countDocuments({
-      appId,
-      status: { $nin: [ClusterStatus.DELETED, ClusterStatus.FAILED] },
-    });
+    const [legacyInUse, instanceInUse] = await Promise.all([
+      ClusterModel.countDocuments({
+        appId,
+        status: { $nin: [ClusterStatus.DELETED, ClusterStatus.FAILED] },
+      }),
+      InstanceModel.countDocuments({
+        image: app.slug,
+        deletedAt: null,
+        status: { $nin: [InstanceStatus.DELETED, InstanceStatus.DELETING] },
+      }),
+    ]);
+    const inUse = legacyInUse + instanceInUse;
     if (inUse > 0) {
       throw new AppError(
         'APP_IN_USE',
-        `App has ${inUse} active cluster(s). Set status DISABLED instead of deleting.`,
+        `App has ${inUse} active instance(s). Set status DISABLED instead of deleting.`,
         409,
       );
     }
@@ -340,127 +351,47 @@ export class ClustersService {
       .then((p) => p as any);
   }
 
-  /** Create a cluster: validate recommendation, then queue provisioning (PRD v2 §3.3). */
-  /**
-   * The legacy ClusterModel/Incus worker is retired. Marketplace apps must be
-   * provisioned through InstancesService so real node capacity, billing,
-   * provider state and app installation are all handled by one lifecycle.
-   */
-  async createCluster(
-    _userId: string,
-    _dto: { appId: string; planId: string; env?: Record<string, string>; managedServices?: string[] },
-    _opts: { role?: string } = {},
-  ): Promise<never> {
-    throw new GoneException(
-      'The legacy cluster provisioning API has been retired. Create an Instance with imageType="app" instead.',
-    );
-  }
-
-  /**
-   * Resolve an app's declared dependencies into what we persist on the cluster.
-   *
-   * Every dependency is either supplied by the customer (`dto.env[envKey]`, kept
-   * encrypted at rest) or delegated to NairaCloud (`dto.managedServices`, billed
-   * at `managedPriceUsd`/month). A required dependency with neither is rejected
-   * so a cluster is never queued for provisioning half-configured.
-   */
-  private resolveDependencies(
-    deps: AppDependency[],
-    dto: { env?: Record<string, string>; managedServices?: string[] },
-  ): { envEnc: Record<string, string>; managedServices: string[]; monthlyExtraUsd: number } {
-    const provided = dto.env ?? {};
-    const requestedManaged = new Set(dto.managedServices ?? []);
-    const managedServices: string[] = [];
-    const envEnc: Record<string, string> = {};
-    let monthlyExtraUsd = 0;
-
-    for (const dep of deps) {
-      if (requestedManaged.has(dep.key)) {
-        if (!dep.managed) {
-          throw new AppError(
-            'DEPENDENCY_NOT_MANAGED',
-            `${dep.label} cannot be provided by NairaCloud — supply your own ${dep.envKey}.`,
-            400,
-          );
-        }
-        managedServices.push(dep.key);
-        monthlyExtraUsd += dep.managedPriceUsd ?? 0;
-        continue;
-      }
-
-      const value = provided[dep.envKey];
-      if (value) {
-        const encKey = this.config.get<string>('ONBOARD_ENC_KEY') || '';
-        if (!encKey) {
-          throw new AppError(
-            'CONFIG_ERROR',
-            'ONBOARD_ENC_KEY is not configured, so dependency secrets cannot be stored',
-            500,
-          );
-        }
-        envEnc[dep.envKey] = aes256GcmEncrypt(value, encKey);
-        continue;
-      }
-
-      if (dep.required) {
-        throw new AppError(
-          'DEPENDENCY_REQUIRED',
-          `${dep.label} is required. Provide ${dep.envKey}, or let NairaCloud host it.`,
-          400,
-          { dependency: dep.key, envKey: dep.envKey, managed: dep.managed },
-        );
-      }
-    }
-
-    return { envEnc, managedServices, monthlyExtraUsd };
-  }
-
-  /** List historical records without pretending they are live compute. */
+  /** Marketplace clusters are real NairaCloud app instances. */
   async listClusters(userId: string) {
-    const clusters = await ClusterModel.find({ userId }).sort({ createdAt: -1 }).lean();
-    return (clusters as any[]).map((cluster) => ({
-      ...cluster,
-      id: String(cluster._id),
-      legacyStatus: cluster.status,
-      status: 'UNSUPPORTED',
-      legacy: true,
-      lifecycle: 'UNSUPPORTED',
-      message: 'This legacy cluster record is not an active compute resource. Use Instances.',
-    }));
-  }
-
-  /** Read-only access to a historical cluster record. */
-  async getCluster(userId: string, id: string) {
-    const cluster = await ClusterModel.findOne({ _id: id, userId })
-      .lean()
-      .then((value) => value as any);
-    if (!cluster) throw new AppError('NOT_FOUND', 'Cluster not found', 404);
+    const result = await this.instances.list(userId, 1, 100);
     return {
-      ...cluster,
-      id: String(cluster._id),
-      legacyStatus: cluster.status,
-      status: 'UNSUPPORTED',
-      legacy: true,
-      lifecycle: 'UNSUPPORTED',
-      message: 'This legacy cluster record is not an active compute resource. Use Instances.',
+      items: result.items.filter((instance: any) =>
+        (ALLOWED_APP_IMAGES as readonly string[]).includes(String(instance.image ?? instance.os)),
+      ),
+      meta: result.meta,
     };
   }
 
-  /** Legacy cluster lifecycle is intentionally fail-closed. */
-  async startCluster(_userId: string, _id: string): Promise<never> {
-    throw new GoneException('Legacy clusters cannot be started. Use the corresponding NairaCloud Instance.');
+  async getCluster(userId: string, id: string, role?: string) {
+    const instance = await this.instances.get(userId, id, role);
+    if (!(ALLOWED_APP_IMAGES as readonly string[]).includes(String((instance as any).image))) {
+      throw new AppError('NOT_FOUND', 'Marketplace instance not found', 404);
+    }
+    return instance;
   }
 
-  async stopCluster(_userId: string, _id: string): Promise<never> {
-    throw new GoneException('Legacy clusters cannot be stopped. Use the corresponding NairaCloud Instance.');
+  async startCluster(userId: string, id: string, role?: string) {
+    await this.getCluster(userId, id, role);
+    return this.instances.start(userId, id, role);
   }
 
-  async rebuildCluster(_userId: string, _id: string, _image?: string): Promise<never> {
-    throw new GoneException('Legacy clusters cannot be rebuilt. Use the corresponding NairaCloud Instance.');
+  async stopCluster(userId: string, id: string, role?: string) {
+    await this.getCluster(userId, id, role);
+    return this.instances.stop(userId, id, role);
   }
 
-  async deleteCluster(_userId: string, _id: string): Promise<never> {
-    throw new GoneException('Legacy cluster records are read-only. Manage compute through NairaCloud Instances.');
+  async rebuildCluster(userId: string, id: string, image?: string, role?: string) {
+    const instance = await this.getCluster(userId, id, role);
+    const targetImage = image ?? String((instance as any).image);
+    if (!(ALLOWED_APP_IMAGES as readonly string[]).includes(targetImage)) {
+      throw new AppError('INVALID_IMAGE_TYPE', 'Rebuild image must be an available marketplace app', 400);
+    }
+    return this.instances.rebuild(userId, id, targetImage, role);
+  }
+
+  async deleteCluster(userId: string, id: string, role?: string) {
+    await this.getCluster(userId, id, role);
+    return this.instances.remove(userId, id, role);
   }
 
 }
