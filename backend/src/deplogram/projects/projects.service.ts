@@ -95,20 +95,21 @@ export class ProjectsService {
       author: { name: '', avatarUrl: null },
     });
 
-    // Every project in this workspace uses the same user-owned cluster.
-    // Allocation reuses the workspace cluster and provisions one only when
-    // the workspace does not already have one.
-    try {
-      const allocation = await this.freeTier.allocate(userId, project.name);
-      await this.db.updateProjectTarget(project.id, {
-        provider: 'nairacloud',
-        resourceId: allocation.resource.id,
-        label: allocation.resource.name,
-      });
-    } catch (error) {
-      // Do not leave a project that appears deployable but has no compute target.
-      await this.db.deleteProject(project.id).catch(() => undefined);
-      throw error;
+    // Every project without an explicitly selected external target uses
+    // the same user-owned NairaCloud cluster.
+    if (!input.target || input.target.provider === 'nairacloud') {
+      try {
+        const allocation = await this.freeTier.allocate(userId, project.name);
+        await this.db.updateProjectTarget(project.id, {
+          provider: 'nairacloud',
+          resourceId: allocation.resource.id,
+          label: allocation.resource.name,
+        });
+      } catch (error) {
+        // Do not leave a project that appears deployable but has no compute target.
+        await this.db.deleteProject(project.id).catch(() => undefined);
+        throw error;
+      }
     }
 
     return { project: await this.summarize(project, false), deployment };
