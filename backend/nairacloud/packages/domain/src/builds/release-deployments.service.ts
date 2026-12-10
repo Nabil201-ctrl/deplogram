@@ -123,6 +123,9 @@ export class ReleaseDeploymentsService implements OnModuleInit {
         { $set: { status: 'SUPERSEDED', supersededAt: new Date(), updatedAt: new Date() } },
       );
       route = await collection.findOne({ partnerId, projectId });
+      if (route?.instanceId !== instanceId) {
+        throw new ConflictException('Could not move the project route onto its workspace cluster.');
+      }
     }
     if (!route) {
       try {
