@@ -201,13 +201,6 @@ export class BuildQueueProcessor extends WorkerHost {
       ...route,
       customDomains: [...(route.customDomains ?? [])],
     }));
-    await this.releases.beginProjectRouteRelease(
-      partnerId,
-      release.projectId,
-      releaseKey,
-      candidatePort,
-    );
-
     let ssh: SshSession | null = null;
     let edgeAdapter: any = null;
     let edgeRef: any = null;
@@ -222,6 +215,12 @@ export class BuildQueueProcessor extends WorkerHost {
 
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     try {
+      await this.releases.beginProjectRouteRelease(
+        partnerId,
+        release.projectId,
+        releaseKey,
+        candidatePort,
+      );
       await this.releases.update(releaseKey, partnerId, {
         status: 'RUNNING',
         previousReleaseId,
