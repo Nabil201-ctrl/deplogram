@@ -459,6 +459,18 @@ export class DatabaseService implements OnModuleInit {
   } | undefined> {
     return this.db.getStorageList(path);
   }
+
+  getStorageUsage(workspaceId: string): Promise<number> {
+    return this.db.getStorageUsage(workspaceId);
+  }
+
+  getBuildArtifactStorageUsage(workspaceId: string): Promise<number> {
+    return this.db.getBuildArtifactStorageUsage(workspaceId);
+  }
+
+  getObjectStorageUsage(workspaceId: string): Promise<number> {
+    return this.db.getObjectStorageUsage(workspaceId);
+  }
   searchStorage(q: string): Promise<import('../types.js').StorageItem[]> {
     return this.db.searchStorage(q);
   }
