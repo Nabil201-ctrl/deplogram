@@ -111,7 +111,37 @@ export class NairaCloudDeploymentService {
 
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
-    const readiness = await this.ensureInstanceReady(workspace.id, project.target.resourceId);
+
+    // Older free-tier projects may still point at the same shared instance.
+    // NairaCloud release ownership is one project per instance, so migrate
+    // every additional project to its own real instance before submitting a
+    // release. This is idempotent: after the target is updated, later deploys
+    // see a single project assigned to that resource.
+    let targetResourceId = project.target.resourceId;
+    const workspaceProjects = await db.listProjects(workspace.id);
+    const sharedByOtherProject = workspaceProjects.some(
+      (candidate) =>
+        candidate.id !== project.id &&
+        candidate.target?.provider === 'nairacloud' &&
+        candidate.target.resourceId === targetResourceId,
+    );
+    if (sharedByOtherProject) {
+      const allocation = await this.freeTier.allocate(userId, project.name, {
+        excludeProjectId: project.id,
+        forceNew: true,
+      });
+      await this.database.updateProjectTarget(project.id, {
+        provider: 'nairacloud',
+        resourceId: allocation.resource.id,
+        label: allocation.resource.name,
+      });
+      targetResourceId = allocation.resource.id;
+      this.logger.warn(
+        `Migrated project ${project.id} from a shared compute instance to dedicated resource ${targetResourceId}`,
+      );
+    }
+
+    const readiness = await this.ensureInstanceReady(workspace.id, targetResourceId);
     if (readiness === 'provisioning') {
       // Free-tier instance is still being created. Keep the deployment queued;
       // the next dashboard poll calls sync() and submits the release once ready.
