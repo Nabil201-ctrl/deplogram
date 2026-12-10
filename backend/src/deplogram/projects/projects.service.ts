@@ -214,7 +214,7 @@ export class ProjectsService {
     // CPU/RAM are sourced from the same NairaCloud agent samples used by
     // workspace usage. Resolve the Deplogram resource binding first; never
     // expose provider instance identifiers to the browser.
-    let compute: Metrics['compute'] = { available: false, samples: 0 };
+    let compute: Metrics['compute'] = { available: false, samples: 0, cpuLimit: 0 };
     let memoryLimit = DEFAULT_MEMORY_LIMIT_MB;
     if (project.target?.provider === 'nairacloud' && project.workspaceId) {
       try {
@@ -222,6 +222,7 @@ export class ProjectsService {
         const resource = resources.find((item) => item.id === project.target?.resourceId);
         const providerInstanceId = resource?.provider === 'nairacloud' ? resource.legacyResourceId : null;
         if (resource?.memoryMb) memoryLimit = resource.memoryMb;
+        compute = { available: false, samples: 0, cpuLimit: resource?.cpu ?? 0 };
         if (providerInstanceId) {
           const telemetry = await this.controlPlane.getWorkspaceUsageSeries(project.workspaceId, metricsRange);
           const instancePoints = telemetry.points.filter((point) => point.instanceId === providerInstanceId);
@@ -242,7 +243,7 @@ export class ProjectsService {
             series[index].memory = Math.round(bucket.ramMb);
             sampleCount += bucket.samples;
           }
-          compute = { available: sampleCount > 0, samples: sampleCount };
+          compute = { available: sampleCount > 0, samples: sampleCount, cpuLimit: resource?.cpu ?? 0 };
         }
       } catch {
         // Traffic metrics remain available when the telemetry provider is down.
