@@ -129,7 +129,7 @@ export function UsageOverview() {
   const failedBuilds = data ? sum(data.builds.map((d) => d.failed)) : 0
   const buildMinutes = limit("build_minutes")
   const bandwidth = limit("bandwidth")
-  const storage = limit("storage")
+  const storage = limit("object_storage")
   const peak = data ? peakOf(data.trafficByHour) : null
   const hourlyAverage = data ? sum(data.trafficByHour.flat()) / (7 * 24) : 0
   const resetsIn = data ? daysUntil(data.period.end) : null
