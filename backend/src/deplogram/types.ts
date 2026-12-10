@@ -452,6 +452,8 @@ export interface Metrics {
   paths: { path: string; requests: number; p95: number }[];
   /** Container memory limit in MB. */
   memoryLimit: number;
+  /** Whether real provider CPU/RAM samples were available for this project. */
+  compute?: { available: boolean; samples: number };
 }
 
 export interface UsageLimit {
