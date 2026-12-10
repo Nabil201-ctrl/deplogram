@@ -73,7 +73,8 @@ export class FreeTierAllocationService {
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
     const resources = await db.listInfrastructureResources(workspace.id, 'instance');
-    const existing = resources.find(
+    const projects = await db.listProjects(workspace.id);
+    const candidates = resources.filter(
       (resource) =>
         resource.kind === 'instance' &&
         resource.provider === 'nairacloud' &&
@@ -81,11 +82,39 @@ export class FreeTierAllocationService {
         resource.status !== 'failed' &&
         resource.status !== 'deleting',
     );
+    // Prefer the healthy cluster already carrying the most project bindings.
+    // This minimizes movement for workspaces created under the old
+    // one-instance-per-project allocator.
+    const projectCounts = new Map<string, number>();
+    for (const project of projects) {
+      if (project.target?.provider === 'nairacloud' && project.target.resourceId) {
+        projectCounts.set(project.target.resourceId, (projectCounts.get(project.target.resourceId) ?? 0) + 1);
+      }
+    }
+    const existing = candidates.sort((a, b) =>
+      Number(b.status === 'running') - Number(a.status === 'running') ||
+      (projectCounts.get(b.id) ?? 0) - (projectCounts.get(a.id) ?? 0),
+    )[0];
 
     // Do not allocate another instance just because the existing cluster is
     // stopped, provisioning, or already hosts other projects. The workspace
     // owns one cluster; its lifecycle and plan determine available capacity.
     if (existing) {
+      // Move Deplogram's desired targets onto the canonical cluster. Legacy
+      // instances are deliberately left intact until their workloads have
+      // been redeployed and can be safely retired.
+      for (const project of projects) {
+        if (
+          project.target?.provider === 'nairacloud' &&
+          project.target.resourceId !== existing.id
+        ) {
+          await db.updateProjectTarget(project.id, {
+            provider: 'nairacloud',
+            resourceId: existing.id,
+            label: existing.name,
+          });
+        }
+      }
       return {
         resource: existing,
         tier: 'free',
