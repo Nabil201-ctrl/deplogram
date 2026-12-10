@@ -453,7 +453,7 @@ export interface Metrics {
   /** Container memory limit in MB. */
   memoryLimit: number;
   /** Whether real provider CPU/RAM samples were available for this project. */
-  compute?: { available: boolean; samples: number };
+  compute?: { available: boolean; samples: number; cpuLimit: number };
 }
 
 export interface UsageLimit {
