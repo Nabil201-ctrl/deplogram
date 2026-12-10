@@ -53,7 +53,11 @@ export class FreeTierAllocationService {
     private readonly controlPlane: NairaCloudControlPlaneClient,
   ) {}
 
-  async allocate(userId: string, projectName: string): Promise<{
+  async allocate(
+    userId: string,
+    projectName: string,
+    options: { excludeProjectId?: string; forceNew?: boolean } = {},
+  ): Promise<{
     resource: InfrastructureResource;
     tier: 'free';
     message: string;
@@ -80,12 +84,13 @@ export class FreeTierAllocationService {
     // Reuse only an unassigned instance; never attach a second project to a
     // resource already referenced by another project's target.
     const projects = await db.listProjects(workspace.id);
+    const otherProjects = projects.filter((project) => project.id !== options.excludeProjectId);
     const assignedResourceIds = new Set(
-      projects
+      otherProjects
         .map((project) => project.target?.resourceId)
         .filter((resourceId): resourceId is string => Boolean(resourceId)),
     );
-    const projectCount = projects.filter(
+    const projectCount = otherProjects.filter(
       (project) => project.target?.provider === 'nairacloud' && Boolean(project.target.resourceId),
     ).length;
     if (projectCount >= 3) {
@@ -94,11 +99,13 @@ export class FreeTierAllocationService {
       );
     }
 
-    const reusable = managed.find(
-      (resource) =>
-        (resource.status === 'running' || resource.status === 'provisioning') &&
-        !assignedResourceIds.has(resource.id),
-    );
+    const reusable = options.forceNew
+      ? undefined
+      : managed.find(
+          (resource) =>
+            (resource.status === 'running' || resource.status === 'provisioning') &&
+            !assignedResourceIds.has(resource.id),
+        );
     if (reusable) {
       return {
         resource: reusable,
