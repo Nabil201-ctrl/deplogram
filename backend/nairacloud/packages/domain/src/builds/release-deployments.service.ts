@@ -88,7 +88,29 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const routeLabel = this.projectRouteLabel(projectId);
     let route = await collection.findOne({ partnerId, projectId });
     if (route && route.instanceId !== instanceId) {
-      throw new ConflictException('A project cannot be moved between clusters during deployment.');
+      if (route.pendingReleaseId) {
+        throw new ConflictException('A project cannot be migrated while one of its releases is activating.');
+      }
+      const previousInstanceId = route.instanceId;
+      await collection.updateOne(
+        { partnerId, projectId, instanceId: previousInstanceId, pendingReleaseId: null },
+        { $set: {
+          instanceId,
+          routeLabel,
+          customDomains: [...new Set(customDomains.map((domain) => String(domain).trim().toLowerCase()).filter(Boolean))],
+          activeReleaseId: null,
+          activePort: null,
+          pendingReleaseId: null,
+          pendingPort: null,
+          migratedFromInstanceId: previousInstanceId,
+          updatedAt: new Date(),
+        } },
+      );
+      await this.db().collection('deplogramReleases').updateMany(
+        { partnerId, projectId, instanceId: previousInstanceId, status: 'ACTIVE' },
+        { $set: { status: 'SUPERSEDED', supersededAt: new Date(), updatedAt: new Date() } },
+      );
+      route = await collection.findOne({ partnerId, projectId });
     }
     if (!route) {
       try {
