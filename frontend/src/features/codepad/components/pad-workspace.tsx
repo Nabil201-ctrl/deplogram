@@ -372,7 +372,6 @@ function Workspace({ pad }: { pad: Pad }) {
     loading={runId != null && logs.isPending}
     mod={mod}
     entry={pad.entry}
-    termId={termId}
     terminalLines={terminalLines}
     terminalActive={terminalActive}
     terminalSending={termCommand.isPending}
@@ -833,7 +832,6 @@ function OutputPanel({
   loading,
   mod,
   entry,
-  termId,
   terminalLines,
   terminalActive,
   terminalSending,
@@ -848,7 +846,6 @@ function OutputPanel({
   loading: boolean
   mod: string
   entry: string
-  termId: string | null
   terminalLines: TerminalOutputLine[]
   terminalActive: boolean
   terminalSending: boolean
