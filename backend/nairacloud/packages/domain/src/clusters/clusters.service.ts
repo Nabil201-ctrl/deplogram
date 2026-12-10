@@ -421,6 +421,8 @@ export class ClustersService {
     return (clusters as any[]).map((cluster) => ({
       ...cluster,
       id: String(cluster._id),
+      legacyStatus: cluster.status,
+      status: 'UNSUPPORTED',
       legacy: true,
       lifecycle: 'UNSUPPORTED',
       message: 'This legacy cluster record is not an active compute resource. Use Instances.',
