@@ -1,9 +1,6 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  turbopack: {
-    root: import.meta.dirname,
-  },
   // The CLI validator in Next 16.3 can emit non-JSON diagnostics while
   // resolving this project's generated route types. Use the API validator so
   // production builds can complete and emit a complete .next asset tree.
