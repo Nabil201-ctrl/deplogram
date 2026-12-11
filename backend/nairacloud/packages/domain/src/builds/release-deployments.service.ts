@@ -29,6 +29,7 @@ export interface SubmitReleaseInput {
   startCommand: string;
   port: number;
   healthPath?: string;
+  customDomains?: string[];
 }
 
 @Injectable()
@@ -52,6 +53,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       { 'metadata.partnerId': 1, 'metadata.deploymentId': 1, 'metadata.artifactKind': 1 },
       { unique: true, name: 'deplogram_artifact_kind_unique' },
     );
+    await db.collection('deplogramProjectRoutes').createIndex(
+      { partnerId: 1, projectId: 1 },
+      { unique: true, name: 'deplogram_project_route_unique' },
+    );
+    await db.collection('deplogramReleases').createIndex(
+      { partnerId: 1, projectId: 1, createdAt: -1 },
+      { name: 'deplogram_release_project_history' },
+    );
     await db.collection('deplogramReleases').createIndex(
       { partnerId: 1, instanceId: 1, createdAt: -1 },
       { name: 'deplogram_release_instance_history' },
@@ -63,6 +72,118 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     await db.collection('deplogramReleases').createIndex(
       { status: 1, updatedAt: 1, _id: 1 },
       { name: 'deplogram_release_running_reconciliation' },
+    );
+  }
+
+  private projectRouteCollection() {
+    return this.db().collection('deplogramProjectRoutes');
+  }
+
+  private projectRouteLabel(projectId: string): string {
+    return `project-${createHash('sha256').update(projectId).digest('hex').slice(0, 12)}`;
+  }
+
+  async ensureProjectRoute(partnerId: string, projectId: string, instanceId: string, customDomains: string[] = []) {
+    const collection = this.projectRouteCollection();
+    const routeLabel = this.projectRouteLabel(projectId);
+    const normalizedDomains = [...new Set(customDomains.map((domain) => String(domain).trim().toLowerCase()).filter(Boolean))];
+    if (normalizedDomains.length) {
+      const conflict = await collection.findOne({
+        partnerId,
+        instanceId,
+        projectId: { $ne: projectId },
+        customDomains: { $in: normalizedDomains },
+      });
+      if (conflict) {
+        throw new ConflictException('A custom domain is already assigned to another project on this cluster.');
+      }
+    }
+    let route = await collection.findOne({ partnerId, projectId });
+    if (route && route.instanceId !== instanceId) {
+      if (route.pendingReleaseId) {
+        throw new ConflictException('A project cannot be migrated while one of its releases is activating.');
+      }
+      const previousInstanceId = route.instanceId;
+      await collection.updateOne(
+        { partnerId, projectId, instanceId: previousInstanceId, pendingReleaseId: null },
+        { $set: {
+          instanceId,
+          routeLabel,
+          customDomains: normalizedDomains,
+          activeReleaseId: null,
+          activePort: null,
+          pendingReleaseId: null,
+          pendingPort: null,
+          migratedFromInstanceId: previousInstanceId,
+          updatedAt: new Date(),
+        } },
+      );
+      await this.db().collection('deplogramReleases').updateMany(
+        { partnerId, projectId, instanceId: previousInstanceId, status: 'ACTIVE' },
+        { $set: { status: 'SUPERSEDED', supersededAt: new Date(), updatedAt: new Date() } },
+      );
+      route = await collection.findOne({ partnerId, projectId });
+      if (route?.instanceId !== instanceId) {
+        throw new ConflictException('Could not move the project route onto its workspace cluster.');
+      }
+    }
+    if (!route) {
+      try {
+        await collection.insertOne({
+          partnerId, projectId, instanceId, routeLabel,
+          customDomains: normalizedDomains,
+          activeReleaseId: null, activePort: null,
+          pendingReleaseId: null, pendingPort: null,
+          createdAt: new Date(), updatedAt: new Date(),
+        });
+      } catch (error) {
+        route = await collection.findOne({ partnerId, projectId });
+        if (!route) throw error;
+        if (route.instanceId !== instanceId) {
+          throw new ConflictException('A project is already assigned to another cluster.');
+        }
+      }
+      route ??= await collection.findOne({ partnerId, projectId });
+    } else {
+      await collection.updateOne(
+        { partnerId, projectId, instanceId },
+        { $set: { customDomains: [...new Set(customDomains.map((domain) => String(domain).trim().toLowerCase()).filter(Boolean))], updatedAt: new Date() } },
+      );
+      route = await collection.findOne({ partnerId, projectId });
+    }
+    if (!route) throw new Error('Could not initialize the project route');
+    return route;
+  }
+
+  async getProjectRoute(partnerId: string, projectId: string) {
+    return this.projectRouteCollection().findOne({ partnerId, projectId });
+  }
+
+  async beginProjectRouteRelease(
+    partnerId: string,
+    projectId: string,
+    releaseId: string,
+    candidatePort: number,
+  ) {
+    const result = await this.projectRouteCollection().updateOne(
+      { partnerId, projectId },
+      { $set: { pendingReleaseId: releaseId, pendingPort: candidatePort, updatedAt: new Date() } },
+    );
+    if (!result.matchedCount) throw new NotFoundException('Project route not found');
+  }
+
+  async activateProjectRoute(partnerId: string, projectId: string, releaseId: string, port: number) {
+    const result = await this.projectRouteCollection().updateOne(
+      { partnerId, projectId, pendingReleaseId: releaseId },
+      { $set: { activeReleaseId: releaseId, activePort: port, pendingReleaseId: null, pendingPort: null, updatedAt: new Date() } },
+    );
+    if (!result.matchedCount) throw new ConflictException('Project route changed during release activation');
+  }
+
+  async clearPendingProjectRoute(partnerId: string, projectId: string, releaseId: string) {
+    await this.projectRouteCollection().updateOne(
+      { partnerId, projectId, pendingReleaseId: releaseId },
+      { $set: { pendingReleaseId: null, pendingPort: null, updatedAt: new Date() } },
     );
   }
 
@@ -96,27 +217,15 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       status: 'RUNNING',
     }).lean() as any;
     if (!instance) throw new NotFoundException('A running instance belonging to this partner was not found');
-    if (instance.deplogramProjectId && instance.deplogramProjectId !== input.projectId) {
-      throw new ConflictException('This NairaCloud instance is already assigned to another Deplogram project. Use a separate instance for each project.');
-    }
-    const assignedInstance = await InstanceModel.findOneAndUpdate(
-      {
-        _id: input.instanceId,
-        partnerId,
-        ...(ownerUserId ? { userId: ownerUserId } : {}),
-        deletedAt: null,
-        status: 'RUNNING',
-        $or: [
-          { deplogramProjectId: null },
-          { deplogramProjectId: input.projectId },
-        ],
-      },
-      { $set: { deplogramProjectId: input.projectId, updatedAt: new Date() } },
-      { new: true },
-    ).lean();
-    if (!assignedInstance) {
-      throw new ConflictException('This instance was assigned to another Deplogram project concurrently.');
-    }
+    // Multiple projects share this cluster. Their process, route and active
+    // release metadata are keyed by projectId, not stored as one instance-wide
+    // project binding.
+    const projectRoute = await this.ensureProjectRoute(
+      partnerId,
+      input.projectId,
+      input.instanceId,
+      input.customDomains ?? [],
+    );
 
     const buffer = Buffer.from(input.artifactBase64, 'base64');
     if (!buffer.length || buffer.length > MAX_ARTIFACT_BYTES) {
@@ -167,6 +276,8 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       deploymentId: input.deploymentId,
       instanceId: input.instanceId,
       projectId: input.projectId,
+      routeLabel: projectRoute.routeLabel,
+      customDomains: projectRoute.customDomains ?? [],
       sourceArtifactFileId,
       sourceArtifactSha256: actualSha,
       artifactFileId: null,
@@ -197,7 +308,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     };
     const result = await releases.insertOne(doc);
     await this.enqueueRelease(String(result.insertedId), partnerId);
-    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
+    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance, projectRoute.routeLabel));
   }
 
   async rollback(partnerId: string, releaseId: string, deploymentId: string, ownerUserId?: string) {
@@ -250,6 +361,8 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       deploymentId,
       instanceId: source.instanceId,
       projectId: source.projectId,
+      routeLabel: source.routeLabel,
+      customDomains: source.customDomains ?? [],
       sourceArtifactFileId: null,
       sourceArtifactSha256: null,
       artifactFileId: source.artifactFileId,
@@ -282,7 +395,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     const instance = await InstanceModel.findOne({ _id: source.instanceId, partnerId, deletedAt: null })
       .select({ hostname: 1 })
       .lean() as any;
-    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance));
+    return this.publicRelease({ ...doc, _id: result.insertedId }, this.instanceUrl(instance, source.routeLabel));
   }
 
   async get(releaseId: string, partnerId: string, ownerUserId?: string) {
@@ -291,20 +404,23 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       partnerId,
     });
     if (!release) throw new NotFoundException('Release not found');
-    const instance = await InstanceModel.findOne({
-      _id: release.instanceId,
-      partnerId,
-      ...(ownerUserId ? { userId: ownerUserId } : {}),
-      deletedAt: null,
-    }).select({ deplogramActiveReleaseId: 1, hostname: 1 }).lean() as any;
+    const [instance, projectRoute] = await Promise.all([
+      InstanceModel.findOne({
+        _id: release.instanceId,
+        partnerId,
+        ...(ownerUserId ? { userId: ownerUserId } : {}),
+        deletedAt: null,
+      }).select({ hostname: 1 }).lean() as any,
+      this.getProjectRoute(partnerId, release.projectId),
+    ]);
     // Partner IDs are shared across Deplogram workspaces for wholesale
     // billing. A release lookup must therefore fail closed when its instance
     // does not belong to the resolved workspace service principal.
     if (ownerUserId && !instance) throw new NotFoundException('Release not found');
     return this.publicRelease({
       ...release,
-      isActive: instance?.deplogramActiveReleaseId === String(release._id),
-    }, this.instanceUrl(instance));
+      isActive: projectRoute?.activeReleaseId === String(release._id),
+    }, this.instanceUrl(instance, projectRoute?.routeLabel ?? release.routeLabel));
   }
 
   async getArtifact(release: any): Promise<Buffer> {
@@ -484,7 +600,10 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       .find({ status: 'RUNNING', updatedAt: { $lte: cutoff } })
       .sort({ updatedAt: 1, _id: 1 })
       .limit(Math.max(1, Math.min(limit, 500)))
-      .project({ _id: 1, partnerId: 1, instanceId: 1, previousReleaseId: 1, activatedAt: 1 })
+      .project({
+        _id: 1, partnerId: 1, projectId: 1, instanceId: 1,
+        routeLabel: 1, candidatePort: 1, previousReleaseId: 1, activatedAt: 1,
+      })
       .toArray();
 
     let activated = 0;
@@ -492,18 +611,48 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     for (const release of candidates) {
       if (!release._id || typeof release.partnerId !== 'string' || !release.partnerId) continue;
       const releaseId = String(release._id);
-      const instance = await InstanceModel.findOne({
-        _id: release.instanceId,
-        partnerId: release.partnerId,
-        deletedAt: null,
-      }).select({
-        _id: 1,
-        status: 1,
-        deplogramActiveReleaseId: 1,
-        deplogramPendingReleaseId: 1,
-      }).lean() as any;
+      const [instance, projectRoute] = await Promise.all([
+        InstanceModel.findOne({
+          _id: release.instanceId,
+          partnerId: release.partnerId,
+          deletedAt: null,
+        }).select({
+          _id: 1, status: 1, routes: 1, deplogramPendingReleaseId: 1,
+        }).lean() as any,
+        this.getProjectRoute(release.partnerId, String(release.projectId)),
+      ]);
 
-      if (instance?.status === 'RUNNING' && instance.deplogramActiveReleaseId === releaseId) {
+      const routeLabel = String(release.routeLabel || projectRoute?.routeLabel || '');
+      const routed = Array.isArray(instance?.routes)
+        ? instance.routes.find((route: any) => route?.label === routeLabel)
+        : null;
+      const routeCommitted = Boolean(
+        instance?.status === 'RUNNING' &&
+        routed &&
+        Number(routed.originPort) === Number(release.candidatePort),
+      );
+
+      // The route table is the durable per-project production state. This
+      // remains correct even when another project's deployment was the last
+      // one to update the legacy instance-wide active-release pointer.
+      if (
+        routeCommitted &&
+        projectRoute?.pendingReleaseId === releaseId &&
+        Number(projectRoute.pendingPort) === Number(release.candidatePort)
+      ) {
+        await this.activateProjectRoute(
+          release.partnerId,
+          String(release.projectId),
+          releaseId,
+          Number(release.candidatePort),
+        );
+      }
+      const activeRoute = routeCommitted && (
+        projectRoute?.activeReleaseId === releaseId ||
+        projectRoute?.pendingReleaseId === releaseId
+      );
+
+      if (instance?.status === 'RUNNING' && activeRoute) {
         const finalized = await collection.updateOne(
           { _id: release._id, partnerId: release.partnerId, status: 'RUNNING', updatedAt: { $lte: cutoff } },
           { $set: {
@@ -519,14 +668,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
           activated += 1;
           if (instance.deplogramPendingReleaseId === releaseId) {
             await InstanceModel.updateOne(
-              { _id: instance._id, partnerId: release.partnerId, deplogramActiveReleaseId: releaseId, deplogramPendingReleaseId: releaseId },
+              { _id: instance._id, partnerId: release.partnerId, deplogramPendingReleaseId: releaseId },
               { $set: { deplogramPendingReleaseId: null, updatedAt: new Date() } },
             );
           }
           await this.recordEvent(releaseId, release.partnerId, {
             step: 'deploy',
             state: 'succeeded',
-            message: 'Recovery finalized release metadata because the instance production pointer already referenced this release',
+            message: 'Recovery finalized the project release because its route table points to the healthy candidate',
           });
           if (release.previousReleaseId) {
             await collection.updateOne(
@@ -539,10 +688,10 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       }
 
       const reason = !instance
-        ? 'Target instance is missing or no longer belongs to this workspace'
+        ? 'Target cluster is missing or no longer belongs to this workspace'
         : instance.status !== 'RUNNING'
-          ? 'Target instance is not running; runtime and edge state cannot be verified'
-          : 'Production pointer does not reference this release; edge route and candidate process read-back are unavailable, so automatic replay is unsafe';
+          ? 'Target cluster is not running; runtime and edge state cannot be verified'
+          : 'The project route table does not confirm that the candidate was activated; automatic replay is unsafe';
       const quarantined = await collection.updateOne(
         { _id: release._id, partnerId: release.partnerId, status: 'RUNNING', updatedAt: { $lte: cutoff } },
         { $set: {
@@ -630,6 +779,13 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     if (!path.startsWith('/') || path.length > 256 || /[\r\n]/.test(path)) {
       throw new ConflictException('Health path must be a local absolute path');
     }
+    if (input.customDomains !== undefined && (
+      !Array.isArray(input.customDomains) ||
+      input.customDomains.length > 20 ||
+      input.customDomains.some((domain) => typeof domain !== 'string' || domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(domain.trim()))
+    )) {
+      throw new ConflictException('Custom domains must contain at most 20 valid hostnames');
+    }
   }
 
   private objectId(value: string): ObjectId {
@@ -637,10 +793,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     return new ObjectId(value);
   }
 
-  private instanceUrl(instance: any): string | null {
+  private instanceUrl(instance: any, routeLabel?: string): string | null {
     const hostname = String(instance?.hostname ?? '').trim().toLowerCase();
     if (!hostname || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(hostname)) return null;
-    return `https://${hostname}.nairacloud.xyz`;
+    const label = String(routeLabel ?? 'web').trim().toLowerCase();
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(label)) return null;
+    const host = label === 'web' ? hostname : `${label}-${hostname}`;
+    if (host.length > 63) return null;
+    return `https://${host}.nairacloud.xyz`;
   }
 
   async recordEvent(

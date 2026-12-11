@@ -112,45 +112,17 @@ export class NairaCloudDeploymentService {
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
 
-    // Older free-tier projects may still point at the same shared instance.
-    // NairaCloud release ownership is one project per instance, so migrate
-    // every additional project to its own real instance before submitting a
-    // release. This is idempotent: after the target is updated, later deploys
-    // see a single project assigned to that resource.
-    let targetResourceId = project.target.resourceId;
-    const workspaceProjects = await db.listProjects(workspace.id);
-    const sharedByOtherProject = workspaceProjects.some(
-      (candidate) =>
-        candidate.id !== project.id &&
-        candidate.target?.provider === 'nairacloud' &&
-        candidate.target.resourceId === targetResourceId,
-    );
-    if (sharedByOtherProject) {
-      const previousResource = await db.getInfrastructureResource(workspace.id, targetResourceId);
-      const allocation = await this.freeTier.allocate(userId, project.name, {
-        excludeProjectId: project.id,
-        forceNew: true,
-      });
-
-      // Clear the old provider-side project lock before moving this project.
-      // The other project(s) still targeting that instance can then claim it
-      // safely on their next release, while this project gets an isolated VM.
-      if (previousResource?.legacyResourceId) {
-        await this.nairacloudDeployments.releaseInstance(
-          workspace.id,
-          previousResource.legacyResourceId,
-        );
-      }
-
+    // Resolve the workspace's canonical shared cluster on every deploy.
+    // This also migrates legacy projects away from the former one-instance-
+    // per-project allocation without provisioning another cluster.
+    const allocation = await this.freeTier.allocate(userId, project.name);
+    const targetResourceId = allocation.resource.id;
+    if (project.target.resourceId !== targetResourceId) {
       await this.database.updateProjectTarget(project.id, {
         provider: 'nairacloud',
-        resourceId: allocation.resource.id,
+        resourceId: targetResourceId,
         label: allocation.resource.name,
       });
-      targetResourceId = allocation.resource.id;
-      this.logger.warn(
-        `Migrated project ${project.id} from shared resource ${previousResource?.id ?? 'unknown'} to dedicated resource ${targetResourceId}`,
-      );
     }
 
     const readiness = await this.ensureInstanceReady(workspace.id, targetResourceId);
@@ -272,6 +244,12 @@ export class NairaCloudDeploymentService {
       );
     }
     if (resource.status === 'running') return resource;
+    if (resource.status === 'stopped') {
+      await this.controlPlane.actionInstance(resource.legacyResourceId, 'start', workspaceId);
+      const updated = await db.updateInfrastructureResourceStatus(workspaceId, resource.id, 'provisioning');
+      if (updated) resource = updated;
+      return 'provisioning';
+    }
     if (resource.status === 'failed' || resource.status === 'deleting') {
       throw new UnprocessableEntityException(
         'The compute instance for this deployment is no longer available. Redeploy to allocate a new one.',

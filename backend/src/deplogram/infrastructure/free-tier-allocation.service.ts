@@ -1,4 +1,4 @@
-import { Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -36,13 +36,11 @@ function normalizeStatus(status: string | undefined): InfrastructureResourceStat
 }
 
 /**
- * Dynamic free-tier compute allocation.
+ * Shared workspace compute allocation.
  *
- * Free-tier workspaces can deploy up to three projects. Each project receives
- * its own NairaCloud instance: the release worker binds one project to one
- * instance and maintains one active-release pointer per instance. Sharing an
- * instance between projects would violate that isolation contract and cause
- * later projects to be rejected or overwrite another project's release.
+ * A workspace owns one NairaCloud cluster. Every Deplogram project in that
+ * workspace is routed to the same instance; the project count does not affect
+ * allocation. CPU, memory, storage and provider quotas bound total capacity.
  */
 @Injectable()
 export class FreeTierAllocationService {
@@ -53,10 +51,12 @@ export class FreeTierAllocationService {
     private readonly controlPlane: NairaCloudControlPlaneClient,
   ) {}
 
+  /** One durable NairaCloud cluster per Deplogram workspace. Every project
+   * in the workspace shares this instance; project count never provisions
+   * extra compute. Capacity is enforced by the cluster plan at runtime. */
   async allocate(
     userId: string,
     projectName: string,
-    options: { excludeProjectId?: string; forceNew?: boolean } = {},
   ): Promise<{
     resource: InfrastructureResource;
     tier: 'free';
@@ -71,65 +71,58 @@ export class FreeTierAllocationService {
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
     const resources = await db.listInfrastructureResources(workspace.id, 'instance');
-
-    const managed = resources.filter(
+    const projects = await db.listProjects(workspace.id);
+    const candidates = resources.filter(
       (resource) =>
         resource.kind === 'instance' &&
         resource.provider === 'nairacloud' &&
         Boolean(resource.legacyResourceId) &&
+        resource.status !== 'failed' &&
         resource.status !== 'deleting',
     );
-
-    // The release worker has a strict one-project-per-instance binding.
-    // Reuse only an unassigned instance; never attach a second project to a
-    // resource already referenced by another project's target.
-    const projects = await db.listProjects(workspace.id);
-    const otherProjects = projects.filter((project) => project.id !== options.excludeProjectId);
-    const assignedResourceIds = new Set(
-      otherProjects
-        .map((project) => project.target?.resourceId)
-        .filter((resourceId): resourceId is string => Boolean(resourceId)),
-    );
-    const projectCount = otherProjects.filter(
-      (project) => project.target?.provider === 'nairacloud' && Boolean(project.target.resourceId),
-    ).length;
-    if (projectCount >= 3) {
-      throw new UnprocessableEntityException(
-        'The free tier supports up to 3 projects per workspace. Upgrade your plan to deploy another project.',
-      );
+    // Prefer the healthy cluster already carrying the most project bindings.
+    // This minimizes movement for workspaces created under the old
+    // one-instance-per-project allocator.
+    const projectCounts = new Map<string, number>();
+    for (const project of projects) {
+      if (project.target?.provider === 'nairacloud' && project.target.resourceId) {
+        projectCounts.set(project.target.resourceId, (projectCounts.get(project.target.resourceId) ?? 0) + 1);
+      }
     }
+    const existing = candidates.sort((a, b) =>
+      Number(b.status === 'running') - Number(a.status === 'running') ||
+      (projectCounts.get(b.id) ?? 0) - (projectCounts.get(a.id) ?? 0),
+    )[0];
 
-    const reusable = options.forceNew
-      ? undefined
-      : managed.find(
-          (resource) =>
-            (resource.status === 'running' || resource.status === 'provisioning') &&
-            !assignedResourceIds.has(resource.id),
-        );
-    if (reusable) {
+    // Do not allocate another instance just because the existing cluster is
+    // stopped, provisioning, or already hosts other projects. The workspace
+    // owns one cluster; its lifecycle and plan determine available capacity.
+    if (existing) {
+      // Move Deplogram's desired targets onto the canonical cluster. Legacy
+      // instances are deliberately left intact until their workloads have
+      // been redeployed and can be safely retired.
+      for (const project of projects) {
+        if (
+          project.target?.provider === 'nairacloud' &&
+          project.target.resourceId !== existing.id
+        ) {
+          await db.updateProjectTarget(project.id, {
+            provider: 'nairacloud',
+            resourceId: existing.id,
+            label: existing.name,
+          });
+        }
+      }
       return {
-        resource: reusable,
+        resource: existing,
         tier: 'free',
-        message:
-          resourceMessage(reusable.status) ??
-          'You are on the free tier. We are using an unassigned compute instance for this project.',
+        message: resourceMessage(existing.status) ??
+          'This workspace already has its shared compute cluster. All projects use this cluster.',
       };
     }
 
-    // Failed/deleting resources do not consume the active free compute quota.
-    // Each active project gets a dedicated instance because NairaCloud's
-    // release model enforces one Deplogram project per instance.
-    const activeManaged = managed.filter(
-      (resource) => resource.status !== 'failed' && resource.status !== 'deleting',
-    );
-    if (activeManaged.length >= 3) {
-      throw new UnprocessableEntityException(
-        'The free tier supports up to 3 dedicated compute instances per workspace. Upgrade your plan to deploy another project.',
-      );
-    }
-
     const plan = await this.selectFreePlan(workspace.id);
-    let instance;
+    let instance: any;
     try {
       const created = await this.controlPlane.createInstance(
         {
@@ -144,24 +137,24 @@ export class FreeTierAllocationService {
       instance = created.instance;
     } catch (error) {
       this.logger.error(
-        `Free-tier provisioning failed for workspace ${workspace.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        `Shared cluster provisioning failed for workspace ${workspace.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
       );
       throw new ServiceUnavailableException(
-        'Free compute is temporarily unavailable. Please try again in a moment.',
+        'Your shared compute cluster could not be provisioned. Please try again in a moment.',
       );
     }
 
     const upstreamId = instance?.id ?? instance?._id;
     if (!upstreamId) {
       throw new ServiceUnavailableException(
-        'The compute provider accepted the request without returning an instance identifier.',
+        'The compute provider accepted the request without returning a cluster identifier.',
       );
     }
 
     const resource = await db.createInfrastructureResource({
       workspaceId: workspace.id,
       kind: 'instance',
-      name: instance?.hostname || `${projectName}-free`,
+      name: instance?.hostname || `${projectName}-cluster`,
       status: normalizeStatus(instance?.status),
       provider: 'nairacloud',
       region: instance?.region ?? null,
@@ -170,14 +163,25 @@ export class FreeTierAllocationService {
       memoryMb: instance?.plan?.ramMb ?? instance?.allocatedRamMb ?? instance?.ramMb ?? plan.ramMb ?? null,
       diskGb: instance?.plan?.storageGb ?? instance?.allocatedStorageGb ?? instance?.storageGb ?? plan.storageGb ?? null,
     });
+    // Existing projects in a workspace with no healthy legacy cluster
+    // should also target this replacement cluster on their next deployment.
+    for (const project of projects) {
+      if (project.target?.provider === 'nairacloud' && project.target.resourceId !== resource.id) {
+        await db.updateProjectTarget(project.id, {
+          provider: 'nairacloud',
+          resourceId: resource.id,
+          label: resource.name,
+        });
+      }
+    }
     this.logger.log(
-      `Allocated free instance ${resource.id} (${resource.legacyResourceId}) for workspace ${workspace.id}`,
+      `Provisioned shared cluster ${resource.id} (${resource.legacyResourceId}) for workspace ${workspace.id}`,
     );
     return {
       resource,
       tier: 'free',
       message:
-        'You are on the free tier. We are provisioning a free compute instance now — your deployment starts automatically as soon as it is ready.',
+        'Your shared compute cluster is provisioning. All your projects will be hosted on this cluster.',
     };
   }
 
@@ -199,10 +203,10 @@ export class FreeTierAllocationService {
 
 function resourceMessage(status: InfrastructureResourceStatus): string | null {
   if (status === 'running') {
-    return 'You are on the free tier. We are deploying to the free compute instance already allocated to this workspace.';
+    return 'Your shared compute cluster is running. New and existing projects deploy into this cluster.';
   }
   if (status === 'provisioning' || status === 'unknown') {
-    return 'You are on the free tier. Your free compute instance is still provisioning — the deployment starts automatically when it is ready.';
+    return 'You are on the free tier. Your shared compute cluster is still provisioning — deployments will start when it is ready.';
   }
   return null;
 }

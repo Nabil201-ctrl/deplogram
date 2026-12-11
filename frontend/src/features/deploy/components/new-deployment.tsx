@@ -147,12 +147,10 @@ export function NewDeployment() {
       form.setError("name", { type: "server", message: `${name} is taken${availability.suggestion ? ` — try ${availability.suggestion}` : ""}.` }, { shouldFocus: true })
       return
     }
-    const autoTarget = !v.targetInstanceId || v.targetInstanceId === "auto"
     const result = await create.mutateAsync({
       name,
       repositoryId: v.repositoryId,
       branch: v.branch,
-      ...(autoTarget ? {} : { target: { provider: "nairacloud" as const, resourceId: v.targetInstanceId } }),
       runtime: v.runtime,
       config: {
         installCommand: v.installCommand || null,

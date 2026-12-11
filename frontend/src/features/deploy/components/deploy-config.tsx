@@ -8,7 +8,6 @@ import { cn } from "@/lib/utils"
 import { formatRelativeTime, shortSha } from "@/lib/format"
 import { siteConfig } from "@/lib/site"
 import { runtimes } from "@/content/runtimes"
-import { apiFetch } from "@/lib/api-client"
 import { staticRuntimes, useNameAvailability, type Branch, type Detection, type Repository } from "@/features/deploy/deploy"
 import { projectNameSchema, type NewDeploymentValues } from "@/features/deploy/components/schema"
 import { EnvTable } from "@/features/deploy/components/env-table"
@@ -213,121 +212,6 @@ function NameStatus() {
   )
 }
 
-const workspaceComputeResourceSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  status: z.string(),
-  provider: z.string(),
-  region: z.string().nullable(),
-})
-
-function ComputeTargetRow() {
-  const { control, register, setValue } = useFormContext<NewDeploymentValues>()
-  const selectedId = useWatch({ control, name: "targetInstanceId" })
-  const [instances, setInstances] = React.useState<z.infer<typeof workspaceComputeResourceSchema>[]>([])
-  const [loading, setLoading] = React.useState(true)
-  const [error, setError] = React.useState(false)
-  const running = React.useMemo(() => instances.filter((instance) => instance.status === "running"), [instances])
-  const isAuto = !selectedId || selectedId === "auto"
-  const activeInstance = running.find((instance) => instance.id === selectedId)
-
-  React.useEffect(() => {
-    let active = true
-    setLoading(true)
-    apiFetch("/v1/infrastructure/resources?kind=instance", {
-      schema: z.array(workspaceComputeResourceSchema),
-    })
-      .then((items) => {
-        if (active) {
-          setInstances(items)
-          setError(false)
-        }
-      })
-      .catch(() => {
-        if (active) setError(true)
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
-
-  // Default to automatic free-tier allocation. Only keep a chosen instance if still running.
-  React.useEffect(() => {
-    if (loading || !selectedId || selectedId === "auto") return
-    if (running.some((instance) => instance.id === selectedId)) return
-    setValue("targetInstanceId", "auto", { shouldDirty: true, shouldValidate: true })
-  }, [loading, selectedId, running, setValue])
-
-  const label = isAuto
-    ? "Free tier · auto-allocate"
-    : activeInstance
-      ? `${activeInstance.name} · ${activeInstance.provider}${activeInstance.region ? ` · ${activeInstance.region}` : ""}`
-      : "Free tier · auto-allocate"
-
-  return (
-    <SettingRow
-      label="Compute"
-      error={error ? "Couldn't load workspace instances — free-tier auto-allocation will be used." : undefined}
-      aside={
-        loading ? (
-          <Spinner className="size-3.5 shrink-0 text-muted-foreground" />
-        ) : isAuto ? (
-          <span className="shrink-0 font-mono text-[0.6875rem] text-success">auto</span>
-        ) : (
-          <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">instance</span>
-        )
-      }
-    >
-      <input type="hidden" {...register("targetInstanceId")} />
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <button
-              type="button"
-              disabled={loading}
-              className={cn(inlineInput, "flex items-center justify-between gap-2 text-left")}
-            />
-          }
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <Icon name="server" size="xs" className="shrink-0 text-muted-foreground" />
-            <span className="truncate">{loading ? "Loading compute targets…" : label}</span>
-          </span>
-          <Icon name="chevrons-up-down" size="xs" className="shrink-0 text-muted-foreground" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-80">
-          <DropdownMenuItem onClick={() => setValue("targetInstanceId", "auto", { shouldDirty: true, shouldValidate: true })}>
-            <Icon name="sparkles" size="xs" className="text-muted-foreground" />
-            <span className="grid min-w-0 flex-1">
-              <span className="truncate text-xs font-medium">Free tier — auto-allocate</span>
-              <span className="truncate text-[0.6875rem] text-muted-foreground">Provision managed compute automatically</span>
-            </span>
-            {isAuto && <Icon name="check" size="xs" className="shrink-0" />}
-          </DropdownMenuItem>
-          {running.map((instance) => (
-            <DropdownMenuItem
-              key={instance.id}
-              onClick={() => setValue("targetInstanceId", instance.id, { shouldDirty: true, shouldValidate: true })}
-            >
-              <Icon name="server" size="xs" className="text-muted-foreground" />
-              <span className="grid min-w-0 flex-1">
-                <span className="truncate font-mono text-xs">{instance.name}</span>
-                <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">
-                  {instance.provider}
-                  {instance.region ? ` · ${instance.region}` : ""}
-                </span>
-              </span>
-              {selectedId === instance.id && <Icon name="check" size="xs" className="shrink-0" />}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </SettingRow>
-  )
-}
 
 function ConfigSettings({ repositoryId, branch }: { repositoryId: string; branch: string }) {
   const { control, register } = useFormContext<NewDeploymentValues>()
@@ -342,7 +226,16 @@ function ConfigSettings({ repositoryId, branch }: { repositoryId: string; branch
           <span className="surface-band flex h-8 shrink-0 items-center rounded-r-md px-2 font-mono text-[0.8125rem] text-muted-foreground">.{siteConfig.deployDomain}</span>
         </span>
       </SettingRow>
-      <ComputeTargetRow />
+      <div className="surface-raised flex items-start gap-3 rounded-xl border border-border/60 px-3.5 py-3">
+        <Icon name="server" size="sm" className="mt-0.5 shrink-0 text-muted-foreground" />
+        <div className="grid min-w-0 gap-1">
+          <p className="text-sm font-medium">Shared workspace cluster</p>
+          <p className="text-xs text-muted-foreground">
+            All your projects run on the same cluster and share its CPU, memory and storage. Deplogram selects the workspace cluster automatically; creating another project does not provision another one.
+          </p>
+        </div>
+        <span className="ml-auto shrink-0 rounded-full border border-border px-2 py-1 text-[0.6875rem] text-muted-foreground">Shared</span>
+      </div>
       <SettingRow label="Install" htmlFor="cfg-install">
         <input id="cfg-install" {...register("installCommand")} spellCheck={false} placeholder="npm ci" className={inlineInput} />
       </SettingRow>
