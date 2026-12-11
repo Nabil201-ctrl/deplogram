@@ -16,6 +16,7 @@ import * as bcrypt from 'bcryptjs';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 
 import { Database, type AuthResult, type SessionInfo } from './database.js';
+import { MONGO_SCHEMA } from './mongo-schema.js';
 import type { CodePad, CodePadFile, CodePadRunLogLine, CodePadSummary, DeployPadResult } from './database.js';
 import { detectGitHubRuntime, detectRuntime, emptyDetection, normalizeRootDirectory } from '../git/runtime-detection.js';
 import type { DetectableFile } from '../git/runtime-detection.js';
@@ -340,21 +341,11 @@ export class MongoDatabase implements Database {
     );
     this.client = await Promise.race([MongoClient.connect(uri), timeout]);
     this.db = this.client.db();
-    await this.collection('users').createIndex({ email: 1 }, { unique: true });
-    await this.collection('workspaces').createIndex({ ownerId: 1 });
-    await this.collection('sessions').createIndex({ id: 1 }, { unique: true });
-    await this.collection('sessions').createIndex({ userId: 1, revokedAt: 1 });
-    await this.collection('projects').createIndex({ workspaceId: 1, id: 1 }, { unique: true });
-    await this.collection('repositories').createIndex({ userId: 1, id: 1 }, { unique: true });
-    await this.collection('activity').createIndex({ workspaceId: 1, at: -1 });
-    await this.collection('requests').createIndex({ deploymentId: 1, at: -1 });
-    await this.collection('infrastructureTenantMappings').createIndex({ legacyUserId: 1 }, { unique: true });
-    await this.collection('infrastructureOrganizationMappings').createIndex({ legacyOrganizationId: 1 }, { unique: true });
-    await this.collection('infrastructureSshKeys').createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true });
-    await this.collection('infrastructureResources').createIndex({ workspaceId: 1, kind: 1, legacyResourceId: 1 }, { unique: true, partialFilterExpression: { legacyResourceId: { $type: 'string' } } });
-    await this.collection('storage_items').createIndex({ path: 1 }, { unique: true });
-    await this.collection('storage_items').createIndex({ kind: 1 });
-    await this.collection('storage_links').createIndex({ token: 1 }, { unique: true });
+    for (const [collectionName, indexes] of Object.entries(MONGO_SCHEMA)) {
+      await this.collection(collectionName).createIndexes(
+        indexes.map(({ keys, options }) => ({ key: keys, ...options })),
+      );
+    }
     this.connected = true;
     this.logger.log('Connected to MongoDB');
   }
@@ -1172,7 +1163,7 @@ export class MongoDatabase implements Database {
     const docs = await this.collection('requests')
       .find()
       .sort({ at: -1 })
-      .limit(1000)
+      .limit(MAX_REQUEST_LOG)
       .toArray();
     if (docs.length === 0) return [];
 
@@ -1211,7 +1202,7 @@ export class MongoDatabase implements Database {
     const docs = await this.collection('requests')
       .find({ deploymentId: { $in: deploymentIds } })
       .sort({ at: -1 })
-      .limit(1000)
+      .limit(MAX_REQUEST_LOG)
       .toArray();
     return docs.map((doc: any) => ({
       at: doc.at,
@@ -2428,7 +2419,10 @@ export class MongoDatabase implements Database {
 
   async getBuildArtifactStorageUsage(workspaceId: string): Promise<number> {
     const prefix = `${workspaceId}/`;
-    const result = await this.collection('storage').aggregate([
+    // User files are stored in storage_items. The old `storage` collection was
+    // never populated by the StorageService, which made both storage meters
+    // permanently report zero on Mongo-backed deployments.
+    const result = await this.collection('storage_items').aggregate([
       { $match: { path: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } } },
       { $match: { path: /\/build\// } },
       { $group: { _id: null, total: { $sum: '$size' } } },
@@ -2438,7 +2432,7 @@ export class MongoDatabase implements Database {
 
   async getObjectStorageUsage(workspaceId: string): Promise<number> {
     const prefix = `${workspaceId}/`;
-    const result = await this.collection('storage').aggregate([
+    const result = await this.collection('storage_items').aggregate([
       { $match: { path: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } } },
       { $match: { path: { $not: /\/build\// } } },
       { $group: { _id: null, total: { $sum: '$size' } } },

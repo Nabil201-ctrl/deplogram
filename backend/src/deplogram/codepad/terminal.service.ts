@@ -26,6 +26,7 @@ interface RemoteTerminalSession {
   userId: string;
   kind: 'remote';
   instanceId: string;
+  workspaceId: string;
   remoteSessionId: string;
   lines: Array<{ n: number; at: string; level: RuntimeLogLevel; source: RuntimeLogSource; text: string }>;
   n: number;
@@ -46,7 +47,7 @@ export class TerminalService {
   ) {}
 
   /** Resolve the NairaCloud instance id for a pad, if the pad's project has a nairacloud target. */
-  private async resolveInstanceId(padId: string, userId: string): Promise<string | null> {
+  private async resolveInstanceId(padId: string, userId: string): Promise<{ instanceId: string; workspaceId: string } | null> {
     const pad = await this.db.getPad(padId);
     if (!pad || !(await this.db.ownsPad(userId, padId))) return null;
     if (!pad.projectId) return null;
@@ -59,7 +60,7 @@ export class TerminalService {
     if (!resource || resource.kind !== 'instance' || resource.provider !== 'nairacloud' || !resource.legacyResourceId) {
       return null;
     }
-    return resource.legacyResourceId;
+    return { instanceId: resource.legacyResourceId, workspaceId: workspace.id };
   }
 
   /** Start a bash terminal session for a pad. Returns the session id. */
@@ -72,13 +73,14 @@ export class TerminalService {
 
     if (instanceId) {
       // Start bash on the user's NairaCloud instance instead of locally.
-      const { sessionId } = await this.execution.execInstanceStart(instanceId, 'bash');
+      const { sessionId } = await this.execution.execInstanceStart(instanceId.instanceId, 'bash', instanceId.workspaceId);
       const session: RemoteTerminalSession = {
         id,
         padId,
         userId,
         kind: 'remote',
-        instanceId,
+        instanceId: instanceId.instanceId,
+        workspaceId: instanceId.workspaceId,
         remoteSessionId: sessionId,
         lines: [],
         n: 0,
@@ -150,7 +152,7 @@ export class TerminalService {
     if (!session || session.userId !== userId) return undefined;
 
     if (session.kind === 'remote') {
-      const result = await this.execution.execInstanceLogs(session.remoteSessionId, after);
+      const result = await this.execution.execInstanceLogs(session.remoteSessionId, after, session.workspaceId);
       session.lines = result.lines.map((l) => ({
         n: l.n,
         at: l.at,
@@ -176,7 +178,7 @@ export class TerminalService {
 
     if (session.kind === 'remote') {
       try {
-        await this.execution.execInstanceKill(session.remoteSessionId);
+        await this.execution.execInstanceKill(session.remoteSessionId, session.workspaceId);
       } catch {
         // Ignore kill errors
       }

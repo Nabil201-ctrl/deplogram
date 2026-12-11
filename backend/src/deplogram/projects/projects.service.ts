@@ -198,7 +198,10 @@ export class ProjectsService {
       ? (range as MetricsRange)
       : '24h';
     const start = startOfRange(metricsRange);
-    const periodRequests = (await this.db.getRequests())
+    // Read through the project-scoped query so metrics cannot lose requests
+    // during a workspace-wide result cap or accidentally aggregate another
+    // project's traffic.
+    const periodRequests = (await this.db.requestsOfProject(projectId))
       .filter(
         (point) =>
           point.projectId === projectId &&
@@ -340,7 +343,6 @@ export class ProjectsService {
       point.requests += 1;
       if (request.error) {
         point.errors += 1;
-        serverError += 1;
       } else {
         ok += 1;
       }

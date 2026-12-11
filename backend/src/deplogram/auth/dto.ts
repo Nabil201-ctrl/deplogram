@@ -32,9 +32,9 @@ export class SignUpDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ example: 'analytical-engine', minLength: 8 })
+  @ApiProperty({ example: 'Analytical-engine9', minLength: 12 })
   @IsString()
-  @MinLength(8)
+  @MinLength(12)
   password: string;
 }
 

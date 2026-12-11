@@ -1247,12 +1247,12 @@ export class PostgresDatabase {
   }
 
   async getRequests(): Promise<TrafficPoint[]> {
-    const { rows } = await this.pool.query('SELECT at, project_id, error, city, status, latency_ms, path FROM traffic ORDER BY at DESC LIMIT 1000');
+    const { rows } = await this.pool.query('SELECT at, project_id, error, city, status, latency_ms, path FROM traffic ORDER BY at DESC LIMIT 5000');
     return rows.map((r) => ({ at: r.at, projectId: r.project_id, error: r.error, city: r.city, status: r.status, latencyMs: r.latency_ms, path: r.path }));
   }
 
   async requestsOfProject(projectId: string): Promise<TrafficPoint[]> {
-    const { rows } = await this.pool.query('SELECT at, project_id, error, city, status, latency_ms, path FROM traffic WHERE project_id = $1 ORDER BY at DESC LIMIT 1000', [projectId]);
+    const { rows } = await this.pool.query('SELECT at, project_id, error, city, status, latency_ms, path FROM traffic WHERE project_id = $1 ORDER BY at DESC LIMIT 5000', [projectId]);
     return rows.map((r) => ({ at: r.at, projectId: r.project_id, error: r.error, city: r.city, status: r.status, latencyMs: r.latency_ms, path: r.path }));
   }
 

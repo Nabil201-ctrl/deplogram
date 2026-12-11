@@ -11,8 +11,11 @@ import {
   Req,
   Res,
   UnauthorizedException,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { randomBytes } from 'node:crypto';
 import {
   ApiTags,
   ApiOperation,
@@ -27,6 +30,11 @@ import { SignInDto, SignUpDto, ViewerDto } from './dto.js';
 
 /** How long a session cookie lasts (30 days). */
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
+const OAUTH_STATE_MAX_AGE_SECONDS = 60 * 10;
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_ATTEMPT_LIMIT = 10;
+
+type AttemptWindow = { count: number; resetAt: number };
 
 /**
  * Authentication is owned by the backend. Sessions are signed JWTs stored in a
@@ -37,6 +45,8 @@ const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 @ApiTags('auth')
 @Controller('v1/auth')
 export class AuthController {
+  private readonly attempts = new Map<string, AttemptWindow>();
+
   constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   @Post('sign-in')
@@ -60,6 +70,8 @@ export class AuthController {
     if (!email || !password) {
       throw new BadRequestException('Enter your email and password');
     }
+    const attemptKey = this.authAttemptKey(req, email);
+    this.consumeAttempt(attemptKey);
 
     let viewer: Viewer;
     try {
@@ -67,6 +79,7 @@ export class AuthController {
     } catch {
       throw new UnauthorizedException('Invalid email or password');
     }
+    this.attempts.delete(attemptKey);
     const sessionToken = await this.db.createSession(viewer.id, this.sessionInfo(req));
     res.setHeader('Set-Cookie', this.sessionCookie(sessionToken));
     return viewer;
@@ -101,9 +114,10 @@ export class AuthController {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new BadRequestException('Enter a valid email address');
     }
-    if (password.length < 8) {
-      throw new BadRequestException('Password must be at least 8 characters');
+    if (!this.isStrongPassword(password)) {
+      throw new BadRequestException('Password must be at least 12 characters and include upper-case, lower-case, and a number');
     }
+    this.consumeAttempt(this.authAttemptKey(req, email));
 
     let viewer: Viewer;
     let sessionToken: string;
@@ -143,6 +157,8 @@ export class AuthController {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const redirectUri = `${this.publicBaseUrl()}/v1/auth/google/callback`;
     if (!clientId) throw new BadRequestException('Google OAuth is not configured');
+    const state = randomBytes(32).toString('hex');
+    res.setHeader('Set-Cookie', this.oauthStateCookie(state));
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -150,6 +166,7 @@ export class AuthController {
       response_type: 'code',
       access_type: 'offline',
       prompt: 'consent',
+      state,
     });
     res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
   }
@@ -158,6 +175,7 @@ export class AuthController {
   @Get('google/callback')
   async googleCallback(
     @Query('code') code: string,
+    @Query('state') state: string | undefined,
     @Query('error') error: string | undefined,
     @Req() req: Request,
     @Res() res: Response,
@@ -168,6 +186,12 @@ export class AuthController {
     }
     if (!code) {
       res.redirect(`${process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000'}/signin?error=google_no_code`);
+      return;
+    }
+    const expectedState = req.cookies?.deplogram_oauth_state;
+    if (!state || !expectedState || state !== expectedState) {
+      res.setHeader('Set-Cookie', this.expiredOAuthStateCookie());
+      res.redirect(`${process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000'}/signin?error=google_state`);
       return;
     }
 
@@ -220,7 +244,7 @@ export class AuthController {
     }
 
     const sessionToken = await this.db.createSession(viewer.id, this.sessionInfo(req));
-    res.setHeader('Set-Cookie', this.sessionCookie(sessionToken));
+    res.setHeader('Set-Cookie', [this.sessionCookie(sessionToken), this.expiredOAuthStateCookie()]);
     res.redirect(`${process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000'}/dashboard`);
   }
 
@@ -241,28 +265,65 @@ export class AuthController {
   }
 
   private sessionCookie(token: string): string {
-    return this.cookie(token, SESSION_MAX_AGE_SECONDS);
+    return this.cookie(SESSION_COOKIE, token, SESSION_MAX_AGE_SECONDS);
+  }
+
+  private oauthStateCookie(state: string): string {
+    return this.cookie('deplogram_oauth_state', state, OAUTH_STATE_MAX_AGE_SECONDS, true);
+  }
+
+  private expiredOAuthStateCookie(): string {
+    return this.cookie('deplogram_oauth_state', '', 0, true);
   }
 
   private expiredSessionCookie(): string {
-    return this.cookie('', 0);
+    return this.cookie(SESSION_COOKIE, '', 0);
   }
 
   /**
    * `SameSite=None; Secure` in production so the cookie also travels between
    * deplogram.app and the API's own origin; `Lax` locally, where there is no HTTPS.
    */
-  private cookie(value: string, maxAge: number): string {
+  private cookie(name: string, value: string, maxAge: number, httpOnly = true): string {
     const secure =
       process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
     const parts = [
-      `${SESSION_COOKIE}=${value}`,
+      `${name}=${value}`,
       'Path=/',
-      'HttpOnly',
       `Max-Age=${maxAge}`,
     ];
+    if (httpOnly) parts.push('HttpOnly');
     if (secure) parts.push('Secure');
     parts.push(`SameSite=${secure ? 'None' : 'Lax'}`);
     return parts.join('; ');
+  }
+
+  private authAttemptKey(req: Request, email: string): string {
+    return `${req.ip ?? 'unknown'}:${email.toLowerCase()}`;
+  }
+
+  private consumeAttempt(key: string): void {
+    const now = Date.now();
+    const existing = this.attempts.get(key);
+    const window = !existing || existing.resetAt <= now
+      ? { count: 0, resetAt: now + AUTH_WINDOW_MS }
+      : existing;
+    window.count += 1;
+    this.attempts.set(key, window);
+    if (window.count > AUTH_ATTEMPT_LIMIT) {
+      throw new HttpException('Too many authentication attempts. Try again later.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    if (this.attempts.size > 10_000) {
+      for (const [candidate, candidateWindow] of this.attempts) {
+        if (candidateWindow.resetAt <= now) this.attempts.delete(candidate);
+      }
+    }
+  }
+
+  private isStrongPassword(password: string): boolean {
+    return password.length >= 12
+      && /[a-z]/.test(password)
+      && /[A-Z]/.test(password)
+      && /\d/.test(password);
   }
 }

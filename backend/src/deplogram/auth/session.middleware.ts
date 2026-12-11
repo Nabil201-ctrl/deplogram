@@ -33,7 +33,12 @@ export class SessionMiddleware implements NestMiddleware {
     Promise.resolve()
       .then(() => db.getSession(token))
       .then((session) => {
-        if (!session) return;
+        if (!session) {
+          // Remove expired, revoked, or malformed session cookies so the
+          // browser does not keep sending an unusable credential forever.
+          res.setHeader('Set-Cookie', this.expiredSessionCookie());
+          return;
+        }
         (req as AuthenticatedRequest).userId = session.userId;
         return db.getUser(session.userId);
       })
@@ -54,6 +59,18 @@ export class SessionMiddleware implements NestMiddleware {
         if (db && token) void db.touchSession(token);
         next();
       });
+  }
+
+  private expiredSessionCookie(): string {
+    const secure = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+    return [
+      `${SESSION_COOKIE}=`,
+      'Path=/',
+      'HttpOnly',
+      'Max-Age=0',
+      ...(secure ? ['Secure'] : []),
+      `SameSite=${secure ? 'None' : 'Lax'}`,
+    ].join('; ');
   }
 }
 

@@ -7,7 +7,7 @@ import { AuthenticatedRequest } from './session.middleware.js';
 /** Returns the authenticated viewer for the current request, or throws 401. */
 export function requireUser(req: Request): Viewer {
   const user = (req as AuthenticatedRequest).user;
-  if (!user) throw new UnauthorizedException('No signed-in user');
+  if (!user) throw new UnauthorizedException('Authentication required');
   return user;
 }
 

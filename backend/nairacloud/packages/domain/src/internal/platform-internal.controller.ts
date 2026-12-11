@@ -29,6 +29,7 @@ import { CreateInstanceDto } from '../instances/dto/instance.dto';
 import { InstancesService } from '../instances/instances.service';
 import { UsageService } from '../usage/usage.service';
 import { PlatformServiceHmacGuard } from './platform-service-hmac.guard';
+import { PlatformCommandService } from './platform-command.service';
 import { ReleaseDeploymentsService, type SubmitReleaseInput } from '../builds/release-deployments.service';
 
 export function platformOrganizationIdForWorkspace(workspaceId: string): string {
@@ -79,7 +80,41 @@ export class PlatformInternalController {
     private readonly instances: InstancesService,
     private readonly usage: UsageService,
     private readonly releases: ReleaseDeploymentsService,
+    private readonly commands: PlatformCommandService,
   ) {}
+
+  @Post('workspaces/:workspaceId/organizations/:organizationId/instances/:id/exec')
+  async exec(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('id') id: string,
+    @Body('command') command: string,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.commands.start(context.userId, context.scope, id, command);
+  }
+
+  @Get('workspaces/:workspaceId/organizations/:organizationId/exec/:sessionId/logs')
+  async execLogs(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('sessionId') sessionId: string,
+    @Query('after') after = '0',
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.commands.logs(context.scope, sessionId, Math.max(0, Number(after) || 0));
+  }
+
+  @Delete('workspaces/:workspaceId/organizations/:organizationId/exec/:sessionId')
+  @HttpCode(204)
+  async killExec(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('sessionId') sessionId: string,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    this.commands.kill(context.scope, sessionId);
+  }
 
 
   @Get('health')

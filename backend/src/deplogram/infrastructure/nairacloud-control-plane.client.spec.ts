@@ -156,6 +156,42 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     expect(new Headers(init.headers).get('authorization')).toBeNull();
   });
 
+  it('signs telemetry series requests with milliseconds and the query string', async () => {
+    configureInternalApi();
+    const series = {
+      range: '24h',
+      granularity: 'hour',
+      points: [],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true, data: series }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.getWorkspaceUsageSeries('workspace-alpha', '24h')).resolves.toEqual(series);
+
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    const target = new URL(String(url));
+    const headers = new Headers(init.headers);
+    const timestamp = headers.get('x-nairacloud-timestamp')!;
+    const nonce = headers.get('x-nairacloud-nonce')!;
+    const bodyHash = createHash('sha256').update('').digest('hex');
+    const canonical = [
+      'deplogram-platform',
+      timestamp,
+      nonce,
+      'GET',
+      `${target.pathname}${target.search}`,
+      bodyHash,
+    ].join('\n');
+    const expected = createHmac('sha256', 'integration-test-secret').update(canonical).digest('hex');
+
+    expect(timestamp).toMatch(/^\d{13}$/);
+    expect(target.search).toBe('?range=24h');
+    expect(headers.get('x-nairacloud-signature')).toBe(expected);
+  });
+
   it('fails closed when the service secret is missing', async () => {
     vi.stubEnv('NAIRACLOUD_API_URL', 'https://infra.nairacloud.test');
     vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'deplogram-platform');

@@ -6,11 +6,12 @@ import { BuildsModule } from '../builds/builds.module';
 import { AgentHmacGuard } from './agent-hmac.guard';
 import { InternalController } from './internal.controller';
 import { PlatformInternalController } from './platform-internal.controller';
+import { PlatformCommandService } from './platform-command.service';
 import { PlatformServiceHmacGuard } from './platform-service-hmac.guard';
 
 @Module({
   imports: [NodesModule, UsageModule, InstancesModule, BuildsModule],
   controllers: [InternalController, PlatformInternalController],
-  providers: [AgentHmacGuard, PlatformServiceHmacGuard],
+  providers: [AgentHmacGuard, PlatformServiceHmacGuard, PlatformCommandService],
 })
 export class InternalModule {}

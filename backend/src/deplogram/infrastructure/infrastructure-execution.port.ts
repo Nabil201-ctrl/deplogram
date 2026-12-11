@@ -67,7 +67,7 @@ export interface InfrastructureExecutionPort {
   getRelease(releaseId: string, workspaceId: string): Promise<InfrastructureReleaseSnapshot>;
 
   /** Start a command session on a remote instance. Returns a session id. */
-  execInstanceStart(instanceId: string, command: string): Promise<{ sessionId: string }>;
+  execInstanceStart(instanceId: string, command: string, workspaceId?: string): Promise<{ sessionId: string }>;
 
   /** Send input bytes to a remote command session's stdin. */
   execInstanceInput(sessionId: string, input: string): Promise<void>;
@@ -76,6 +76,7 @@ export interface InfrastructureExecutionPort {
   execInstanceLogs(
     sessionId: string,
     after: number,
+    workspaceId?: string,
   ): Promise<{
     lines: Array<{ n: number; at: string; level: string; source: string; text: string }>;
     done: boolean;
@@ -83,5 +84,5 @@ export interface InfrastructureExecutionPort {
   }>;
 
   /** Kill a remote command session. */
-  execInstanceKill(sessionId: string): Promise<void>;
+  execInstanceKill(sessionId: string, workspaceId?: string): Promise<void>;
 }

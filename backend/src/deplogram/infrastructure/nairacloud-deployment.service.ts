@@ -419,6 +419,18 @@ export class NairaCloudDeploymentService {
       if (release.status === 'ACTIVE' && release.isActive) {
         await db.finishDeployment(deployment.id, 'RUNNING');
         await db.markLive(deployment.projectId, deployment.id);
+        // NairaCloud performs the release health check on the user's instance,
+        // outside Deplogram's HTTP process. Keep that successful probe in the
+        // same access-log stream used by the metrics page so a newly activated
+        // project does not incorrectly appear to have no requests at all.
+        await db.appendRequest(
+          deployment,
+          false,
+          'unknown',
+          200,
+          0,
+          project?.config?.healthPath?.trim() || '/',
+        );
         // Auto-create platform DNS A/AAAA records for the live hostname.
         if (instanceHostname && instanceIp && project) {
           const customDomains = project.config?.customDomains ?? [];

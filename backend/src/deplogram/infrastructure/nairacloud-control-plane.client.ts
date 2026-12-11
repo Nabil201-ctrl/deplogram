@@ -97,15 +97,17 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
       throw new ServiceUnavailableException('Internal infrastructure URL must be a valid HTTPS origin.');
     }
     const body = payload === undefined ? '' : JSON.stringify(payload);
-    // The platform service guard validates a Unix timestamp in seconds (the
-    // same unit as the node-agent HMAC protocol). Sending milliseconds here
-    // makes every request look stale and fail with HTTP 401.
-    const timestamp = String(Math.floor(Date.now() / 1000));
+    // The platform service guard validates a 13-digit Unix timestamp in
+    // milliseconds. Keep this in sync with the verifier; the node-agent HMAC
+    // protocol uses seconds, but this is a different service boundary.
+    const timestamp = String(Date.now());
     const nonce = randomBytes(24).toString('hex');
     const bodyHash = createHash('sha256').update(body).digest('hex');
-    // The guard signs `req.originalUrl.split('?')[0]`, so query parameters must
-    // be excluded from the canonical string or every filtered request 401s.
-    const canonical = [this.serviceId, timestamp, nonce, method, target.pathname, bodyHash].join('\n');
+    // The guard signs `req.originalUrl`, including the query string. Omitting
+    // it causes filtered requests such as telemetry series?range=24h to fail
+    // authentication even though the unfiltered endpoint works.
+    const canonicalPath = `${target.pathname}${target.search}`;
+    const canonical = [this.serviceId, timestamp, nonce, method, canonicalPath, bodyHash].join('\n');
     const signature = createHmac('sha256', this.serviceSecret).update(canonical).digest('hex');
     let response: Response;
     try {
@@ -342,8 +344,10 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
   // Remote terminal sessions were part of the retired partner API. The private
   // HMAC control plane has no exec endpoint, so report the capability as
   // unavailable rather than silently running commands on the API host.
-  async execInstanceStart(_instanceId: string, _command: string): Promise<{ sessionId: string }> {
-    throw new ServiceUnavailableException('Remote terminal sessions are not available on this environment.');
+  async execInstanceStart(instanceId: string, command: string, workspaceId?: string): Promise<{ sessionId: string }> {
+    if (!workspaceId) throw new ServiceUnavailableException('A workspace is required for remote execution.');
+    const org = this.organizationIdForWorkspace(workspaceId);
+    return this.internalRequest('POST', `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(org)}/instances/${encodeURIComponent(instanceId)}/exec`, { command });
   }
 
   async execInstanceInput(_sessionId: string, _input: string): Promise<void> {
@@ -351,17 +355,22 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
   }
 
   async execInstanceLogs(
-    _sessionId: string,
-    _after: number,
+    sessionId: string,
+    after: number,
+    workspaceId?: string,
   ): Promise<{
     lines: Array<{ n: number; at: string; level: string; source: string; text: string }>;
     done: boolean;
     exitCode: number | null;
   }> {
-    throw new ServiceUnavailableException('Remote terminal sessions are not available on this environment.');
+    if (!workspaceId) throw new ServiceUnavailableException('A workspace is required for remote execution.');
+    const org = this.organizationIdForWorkspace(workspaceId);
+    return this.internalRequest('GET', `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(org)}/exec/${encodeURIComponent(sessionId)}/logs?after=${Math.max(0, Math.floor(after))}`);
   }
 
-  async execInstanceKill(_sessionId: string): Promise<void> {
-    throw new ServiceUnavailableException('Remote terminal sessions are not available on this environment.');
+  async execInstanceKill(sessionId: string, workspaceId?: string): Promise<void> {
+    if (!workspaceId) throw new ServiceUnavailableException('A workspace is required for remote execution.');
+    const org = this.organizationIdForWorkspace(workspaceId);
+    await this.internalRequest('DELETE', `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(org)}/exec/${encodeURIComponent(sessionId)}`);
   }
 }
