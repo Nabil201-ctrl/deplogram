@@ -104,6 +104,7 @@ function Workspace({ pad }: { pad: Pad }) {
   const deploy = useDeployPad(pad.id)
   const isMobile = useIsMobile()
   const [view, setView] = React.useState<"code" | "output" | "preview">("code")
+  const [outputMode, setOutputMode] = React.useState<"run" | "terminal">("run")
   const [adding, setAdding] = React.useState(false)
 
   // The working copy: what's in the editor (value) and what the server has (saved).
@@ -173,6 +174,7 @@ function Workspace({ pad }: { pad: Pad }) {
     try {
       const { id } = await run.mutateAsync()
       setRunId(id)
+      setOutputMode("run")
       setPreviewKey((k) => k + 1)
       setView((current) => (current === "code" ? "output" : current))
     } catch (caught) {
@@ -187,6 +189,7 @@ function Workspace({ pad }: { pad: Pad }) {
     try {
       const { id } = await termCommand.mutateAsync(command)
       setTermId(id)
+      setOutputMode("terminal")
       setView("output")
     } catch (caught) {
       notify.error(caught, { title: "Couldn't run terminal command" })
@@ -369,9 +372,11 @@ function Workspace({ pad }: { pad: Pad }) {
     loading={runId != null && logs.isPending}
     mod={mod}
     entry={pad.entry}
-    termId={termId}
     terminalLines={terminalLines}
     terminalActive={terminalActive}
+    terminalSending={termCommand.isPending}
+    mode={outputMode}
+    onModeChange={setOutputMode}
     termInput={termInput}
     setTermInput={setTermInput}
     onRunTerminalCommand={() => void startTerminalCommand()}
@@ -435,7 +440,10 @@ function Workspace({ pad }: { pad: Pad }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void setView("output")}
+            onClick={() => {
+              setOutputMode("terminal")
+              setView("output")
+            }}
           >
             <Icon name="terminal" />
             Terminal
@@ -824,9 +832,11 @@ function OutputPanel({
   loading,
   mod,
   entry,
-  termId,
   terminalLines,
   terminalActive,
+  terminalSending,
+  mode,
+  onModeChange,
   termInput,
   setTermInput,
   onRunTerminalCommand,
@@ -836,9 +846,11 @@ function OutputPanel({
   loading: boolean
   mod: string
   entry: string
-  termId: string | null
   terminalLines: TerminalOutputLine[]
   terminalActive: boolean
+  terminalSending: boolean
+  mode: "run" | "terminal"
+  onModeChange: (mode: "run" | "terminal") => void
   termInput: string
   setTermInput: (v: string) => void
   onRunTerminalCommand: () => void
@@ -848,16 +860,14 @@ function OutputPanel({
   const lines: LogLine[] = React.useMemo(() => logs?.lines.map((l) => ({ n: l.n, at: l.at, text: l.text, stream: l.stream })) ?? [], [logs])
   const running = runId != null && !logs?.done
   const outcome = logs?.done ? (logs.exitCode === 0 ? "ok" : "failed") : null
-  const [termMode, setTermMode] = React.useState<boolean>(!!termId)
-
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
       <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-border/60 px-3 text-xs">
           <Segmented
             label="Output"
             size="sm"
-            value={termMode ? "terminal" : "run"}
-            onChange={(v) => setTermMode(v === "terminal")}
+            value={mode}
+            onChange={onModeChange}
             options={[
               { value: "run", label: "Run output" },
               { value: "terminal", label: "Terminal" },
@@ -885,7 +895,7 @@ function OutputPanel({
           </span>
         )}
       </div>
-      {termMode ? (
+      {mode === "terminal" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="surface-sunken min-h-0 flex-1 space-y-1 overflow-y-auto p-3 font-mono text-xs text-muted-foreground">
             {terminalLines.length === 0 && (
@@ -904,7 +914,7 @@ function OutputPanel({
             ))}
             {terminalActive && (
               <span className="inline-flex items-center gap-1.5 text-brand-ink">
-                <StatusDot tone="progress" motion="progress" size="sm" /> running…
+                <StatusDot tone="success" size="sm" /> shell connected
               </span>
             )}
           </div>
@@ -924,8 +934,8 @@ function OutputPanel({
                 type="button"
                 size="xs"
                 onClick={() => void onRunTerminalCommand()}
-                disabled={!termInput.trim() || terminalActive}
-                loading={terminalActive}
+                disabled={!termInput.trim() || terminalSending}
+                loading={terminalSending}
               >
                 Run
               </Button>

@@ -8,7 +8,7 @@ import {
   ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
-import { IsString, IsOptional, IsInt, IsObject, IsBoolean, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsString, IsOptional, IsInt, IsObject, IsBoolean, Matches, Max, MaxLength, Min, IsArray, ArrayMaxSize } from 'class-validator';
 import {
   AppError,
   Audit,
@@ -75,7 +75,7 @@ class SubmitReleaseDto {
   @MaxLength(128)
   instanceId!: string;
 
-  @ApiProperty({ example: 'proj_abc123', description: 'Deplogram project that exclusively owns this instance production route' })
+  @ApiProperty({ example: 'proj_abc123', description: 'Deplogram project whose isolated route and process run on the shared workspace cluster' })
   @IsString()
   @MaxLength(128)
   projectId!: string;
@@ -140,6 +140,14 @@ class SubmitReleaseDto {
   @IsString()
   @MaxLength(256)
   healthPath?: string;
+
+  @ApiPropertyOptional({ type: [String], description: 'Custom hostnames routed to this project on the shared cluster' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(253, { each: true })
+  customDomains?: string[];
 }
 
 @ApiTags('Partners')
@@ -158,7 +166,7 @@ export class BuildsController {
   @Audit({ action: 'partner.release.submit', resource: 'DeplogramRelease' })
   @ApiOperation({
     summary: 'Upload an immutable deployment artifact and activate it on a partner-owned NairaCloud instance',
-    description: 'Accepts a gzip tar artifact (25 MiB maximum). The worker verifies its SHA-256, stages it on a separate port, checks health, then atomically switches the instance edge route. The previous release remains available for rollback.',
+    description: "Accepts a gzip tar artifact (25 MiB maximum). The worker verifies its SHA-256, stages it on a separate port, checks health, then atomically switches only this project's edge route. Other projects on the same instance remain live.",
   })
   async submitRelease(@CurrentUser() user: AuthenticatedUser, @Body() dto: SubmitReleaseDto) {
     return this.releases.submit(user.id, dto);

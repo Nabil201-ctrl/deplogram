@@ -36,10 +36,10 @@ export class ClustersController {
 
   @Post()
   @ApiOperation({
-    summary: 'Create a cluster. Validates recommendation, then queues provisioning (PRD v2 §3.3)',
+    summary: 'Create a marketplace app on a real NairaCloud compute instance',
   })
   async createCluster(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateClusterDto) {
-    return this.clusters.createCluster(user.id, dto, { role: user.role });
+    return this.clusters.createCluster(user.id, dto, { role: user.role, orgId: user.orgId });
   }
 
   @Get()
@@ -49,27 +49,27 @@ export class ClustersController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get cluster status + logs (WS)' })
+  @ApiOperation({ summary: 'Get the underlying NairaCloud instance status' })
   async getCluster(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
-    return this.clusters.getCluster(user.id, id);
+    return this.clusters.getCluster(user.id, id, user.role);
   }
 
   @Delete(':id')
   @ApiOperation({ summary: 'Delete a cluster' })
   async deleteCluster(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
-    return this.clusters.deleteCluster(user.id, id);
+    return this.clusters.deleteCluster(user.id, id, user.role);
   }
 
   @Post(':id/start')
   @ApiOperation({ summary: 'Start a stopped cluster' })
   async startCluster(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
-    return this.clusters.startCluster(user.id, id);
+    return this.clusters.startCluster(user.id, id, user.role);
   }
 
   @Post(':id/stop')
   @ApiOperation({ summary: 'Stop a running cluster' })
   async stopCluster(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
-    return this.clusters.stopCluster(user.id, id);
+    return this.clusters.stopCluster(user.id, id, user.role);
   }
 
   @Post(':id/rebuild')
@@ -79,6 +79,6 @@ export class ClustersController {
     @Param('id') id: string,
     @Body() dto?: { image?: string },
   ) {
-    return this.clusters.rebuildCluster(user.id, id, dto?.image);
+    return this.clusters.rebuildCluster(user.id, id, dto?.image, user.role);
   }
 }

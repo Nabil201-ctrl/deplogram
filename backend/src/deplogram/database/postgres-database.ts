@@ -913,6 +913,13 @@ export class PostgresDatabase {
     return this.getProject(id);
   }
 
+  async updateProjectTarget(
+    id: string,
+    target: import('../types.js').ProjectDeploymentTarget,
+  ): Promise<Project | undefined> {
+    return this.updateProject(id, { target } as any);
+  }
+
   async deleteProject(id: string): Promise<void> {
     const project = await this.getProject(id);
     await this.pool.query('DELETE FROM deployments WHERE project_id = $1', [id]);

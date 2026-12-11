@@ -111,7 +111,21 @@ export class NairaCloudDeploymentService {
 
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
-    const readiness = await this.ensureInstanceReady(workspace.id, project.target.resourceId);
+
+    // Resolve the workspace's canonical shared cluster on every deploy.
+    // This also migrates legacy projects away from the former one-instance-
+    // per-project allocation without provisioning another cluster.
+    const allocation = await this.freeTier.allocate(userId, project.name);
+    const targetResourceId = allocation.resource.id;
+    if (project.target.resourceId !== targetResourceId) {
+      await this.database.updateProjectTarget(project.id, {
+        provider: 'nairacloud',
+        resourceId: targetResourceId,
+        label: allocation.resource.name,
+      });
+    }
+
+    const readiness = await this.ensureInstanceReady(workspace.id, targetResourceId);
     if (readiness === 'provisioning') {
       // Free-tier instance is still being created. Keep the deployment queued;
       // the next dashboard poll calls sync() and submits the release once ready.
@@ -230,6 +244,12 @@ export class NairaCloudDeploymentService {
       );
     }
     if (resource.status === 'running') return resource;
+    if (resource.status === 'stopped') {
+      await this.controlPlane.actionInstance(resource.legacyResourceId, 'start', workspaceId);
+      const updated = await db.updateInfrastructureResourceStatus(workspaceId, resource.id, 'provisioning');
+      if (updated) resource = updated;
+      return 'provisioning';
+    }
     if (resource.status === 'failed' || resource.status === 'deleting') {
       throw new UnprocessableEntityException(
         'The compute instance for this deployment is no longer available. Redeploy to allocate a new one.',

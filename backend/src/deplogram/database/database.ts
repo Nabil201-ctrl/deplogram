@@ -324,6 +324,10 @@ export abstract class Database {
       target?: ProjectDeploymentTarget | null;
     },
   ): Promise<Project | undefined>;
+  abstract updateProjectTarget(
+    id: string,
+    target: ProjectDeploymentTarget,
+  ): Promise<Project | undefined>;
   abstract deleteProject(id: string): Promise<void>;
   abstract getEnvVars(projectId: string): Promise<EnvVarRecord[]>;
   abstract saveEnvVars(

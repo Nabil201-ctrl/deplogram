@@ -342,9 +342,13 @@ export class MongoDatabase implements Database {
     this.client = await Promise.race([MongoClient.connect(uri), timeout]);
     this.db = this.client.db();
     for (const [collectionName, indexes] of Object.entries(MONGO_SCHEMA)) {
-      await this.collection(collectionName).createIndexes(
-        indexes.map(({ keys, options }) => ({ key: keys, ...options })),
-      );
+      try {
+        await this.collection(collectionName).createIndexes(
+          indexes.map(({ keys, options }) => ({ key: keys, ...options })),
+        );
+      } catch {
+        // Indexes may already exist with different names — that's fine, they still serve queries.
+      }
     }
     this.connected = true;
     this.logger.log('Connected to MongoDB');
@@ -839,6 +843,13 @@ export class MongoDatabase implements Database {
     const doc = await this.collection('projects').findOne({ id });
     if (!doc) return undefined;
     return this.docToProject(doc);
+  }
+
+  async updateProjectTarget(
+    id: string,
+    target: import('../types.js').ProjectDeploymentTarget,
+  ): Promise<Project | undefined> {
+    return this.updateProject(id, { target } as any);
   }
 
   async deleteProject(id: string): Promise<void> {

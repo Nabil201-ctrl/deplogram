@@ -712,6 +712,13 @@ export class InMemoryDatabase implements Database {
     return project;
   }
 
+  async updateProjectTarget(
+    id: string,
+    target: import('../types.js').ProjectDeploymentTarget,
+  ): Promise<Project | undefined> {
+    return this.updateProject(id, { target } as any);
+  }
+
   async deleteProject(id: string): Promise<void> {
     const project = this.projects.get(id);
     if (!project) return;
