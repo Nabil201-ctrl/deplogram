@@ -813,6 +813,11 @@ export class MongoDatabase implements Database {
     return docs.map((d: any) => this.docToProject(d));
   }
 
+  async allProjects(): Promise<Project[]> {
+    const docs = await this.collection('projects').find({}).toArray();
+    return docs.map((d: any) => this.docToProject(d));
+  }
+
   async updateProject(
     id: string,
     update: {
@@ -889,6 +894,7 @@ export class MongoDatabase implements Database {
     const now = options.createdAt ?? isoNow();
     const project = await this.getProject(projectId);
     if (!project) throw new Error('Project not found');
+    const previous = await this.latestDeployment(projectId);
     const deployment: DeploymentDoc = {
       _id: deploymentId,
       id: deploymentId,
@@ -903,7 +909,7 @@ export class MongoDatabase implements Database {
       durationSeconds: null,
       url: null,
       config: this.normalizeDeploymentConfig(project.config),
-      previousLiveId: null,
+      previousLiveId: previous?.live ? previous.id : null,
     };
     await this.collection('deployments').insertOne(deployment);
     return {

@@ -16,8 +16,10 @@ import {
   Body,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
+import { DeploymentService } from '../deployments/deployments.service.js';
 import type { GitDetection } from '../types.js';
 import {
   ApiTags,
@@ -49,7 +51,65 @@ import { requireUser } from '../auth/require-auth.js';
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/git')
 export class GitController {
-  constructor(@Inject(DatabaseService) private readonly store: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly store: DatabaseService,
+    private readonly deployments: DeploymentService,
+  ) {}
+
+  /**
+   * Receives GitHub push events. Configure a repository webhook to POST here
+   * with content type application/json and GITHUB_WEBHOOK_SECRET.
+   */
+  @Post('webhook')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Queue deployments from verified GitHub push events' })
+  async webhook(@Req() req: Request) {
+    const secret = process.env.GITHUB_WEBHOOK_SECRET;
+    if (!secret) throw new ServiceUnavailableException('GitHub webhook integration is not configured.');
+
+    const signature = req.headers['x-hub-signature-256'];
+    const value = Array.isArray(signature) ? signature[0] : signature;
+    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+    if (!value || !rawBody || !value.startsWith('sha256=')) {
+      throw new BadRequestException('Missing GitHub webhook signature.');
+    }
+    const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
+    const supplied = value.slice('sha256='.length);
+    if (supplied.length !== expected.length || !timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
+      throw new BadRequestException('Invalid GitHub webhook signature.');
+    }
+
+    if (req.headers['x-github-event'] !== 'push') return { accepted: true, ignored: 'event' };
+    const payload = req.body as {
+      ref?: string;
+      after?: string;
+      head_commit?: { message?: string; author?: { name?: string; username?: string } } | null;
+      repository?: { id?: number; full_name?: string };
+    };
+    const branch = payload.ref?.startsWith('refs/heads/') ? payload.ref.slice('refs/heads/'.length) : '';
+    const repositoryId = payload.repository?.id ? `repo_${payload.repository.id}` : '';
+    const fullName = payload.repository?.full_name ?? '';
+    const sha = payload.after ?? '';
+    if (!branch || !sha || (!repositoryId && !fullName)) return { accepted: true, ignored: 'payload' };
+
+    const projects = await this.store.allProjects();
+    let triggered = 0;
+    let duplicates = 0;
+    for (const project of projects) {
+      if (project.branch !== branch || (project.repository !== repositoryId && project.repository !== fullName)) continue;
+      if (!project.workspaceId) continue;
+      const workspace = await this.store.getWorkspace(project.workspaceId);
+      if (!workspace) continue;
+      const result = await this.deployments.triggerGitPush(workspace.ownerId, project, {
+        sha,
+        message: payload.head_commit?.message ?? `Deploy ${sha.slice(0, 7)}`,
+        author: { name: payload.head_commit?.author?.name ?? payload.head_commit?.author?.username ?? 'GitHub', avatarUrl: null },
+      });
+      if (result.duplicate) duplicates += 1;
+      else triggered += 1;
+    }
+    return { accepted: true, triggered, duplicates };
+  }
 
   @Get('connection')
   @HttpCode(200)

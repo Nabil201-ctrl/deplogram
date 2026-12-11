@@ -6,6 +6,7 @@ import { notify } from "@/components/feedback"
 
 const instanceSchema = z.object({
   id: z.string(),
+  deplogramResourceId: z.string().optional(),
   hostname: z.string().optional().nullable(),
   image: z.string().optional().nullable(),
   status: z.string(),

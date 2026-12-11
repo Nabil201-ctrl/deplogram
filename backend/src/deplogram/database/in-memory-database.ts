@@ -650,6 +650,10 @@ export class InMemoryDatabase implements Database {
     return [...this.projects.values()].filter((p) => p.workspaceId === workspaceId);
   }
 
+  async allProjects(): Promise<Project[]> {
+    return [...this.projects.values()];
+  }
+
   async updateProject(
     id: string,
     update: {

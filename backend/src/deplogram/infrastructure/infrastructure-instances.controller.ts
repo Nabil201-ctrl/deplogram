@@ -51,6 +51,8 @@ class InstanceActionDto {
 type UpstreamInstance = {
   id?: string;
   _id?: string;
+  /** Deplogram's workspace-scoped resource ID, used by customer-facing routes. */
+  deplogramResourceId?: string;
   hostname?: string;
   image?: string;
   status?: string;
@@ -90,13 +92,23 @@ export class InfrastructureInstancesController {
     const start = (Math.max(1, Number(query.page) || 1) - 1) * (Number(query.limit) || 20);
     const page = resources.slice(start, start + (Number(query.limit) || 20));
     const items = await Promise.all(page.map(async (resource) => {
-      if (!resource.legacyResourceId) return null;
-      return this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
+      const instance = await this.controlPlane.getInstance(resource.legacyResourceId!, workspace.id);
+      return { ...instance, deplogramResourceId: resource.id };
     }));
     return {
-      items: items.filter((item): item is UpstreamInstance => item !== null),
+      items,
       meta: { page: Number(query.page) || 1, limit: Number(query.limit) || 20, total: resources.length },
     };
+  }
+
+  @Get('plans')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'List compute plans available to the current workspace' })
+  async plans(@Req() request: Request) {
+    const userId = requireUser(request).id;
+    const workspace = await this.db.currentWorkspace(userId);
+    const plans = await this.controlPlane.listPlans(workspace.id);
+    return plans.map((plan) => ({ ...plan, _id: plan.id }));
   }
 
   @Get(':id')
@@ -109,7 +121,8 @@ export class InfrastructureInstancesController {
     const workspace = await this.db.currentWorkspace(userId);
     const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
-    return this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
+    const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
+    return { ...instance, deplogramResourceId: resource.id };
   }
 
   @Post()

@@ -170,6 +170,9 @@ export class DatabaseService implements OnModuleInit {
   listProjects(workspaceId: string): Promise<import('../types.js').Project[]> {
     return this.db.listProjects(workspaceId);
   }
+  allProjects(): Promise<import('../types.js').Project[]> {
+    return this.db.allProjects();
+  }
   updateProject(
     id: string,
     update: {

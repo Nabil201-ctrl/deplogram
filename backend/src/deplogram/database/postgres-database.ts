@@ -863,6 +863,13 @@ export class PostgresDatabase {
     return projects;
   }
 
+  async allProjects(): Promise<Project[]> {
+    const { rows } = await this.pool.query('SELECT * FROM projects ORDER BY updated_at DESC');
+    const projects: Project[] = [];
+    for (const row of rows) projects.push(await this.projectRowToProject(row));
+    return projects;
+  }
+
   private async projectRowToProject(row: any): Promise<Project> {
     const deployments = await this.deploymentsOfProject(row.id);
     const latest = deployments[0];

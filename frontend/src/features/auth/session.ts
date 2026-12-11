@@ -98,16 +98,21 @@ export function useSignOut() {
 export type SendOtpInput = { email: string }
 export function useSendOtp() {
   return useMutation({
-    mutationFn: (input: SendOtpInput) => apiFetch("/auth/otp/send", { method: "POST", json: input, schema: z.null() }),
+    mutationFn: (input: SendOtpInput) =>
+      apiFetch("/auth/otp/send", {
+        method: "POST",
+        json: input,
+        schema: z.object({ message: z.string() }),
+      }),
   })
 }
 
 /** POST /auth/otp/verify { email, code } → verifies the 6-digit code. */
 export type VerifyOtpInput = { email: string; code: string }
-export type VerifyOtpOutput = { verified: boolean; email: string }
+export type VerifyOtpOutput = { valid: boolean }
 export function useVerifyOtp() {
   return useMutation({
     mutationFn: (input: VerifyOtpInput) =>
-      apiFetch("/auth/otp/verify", { method: "POST", json: input, schema: z.object({ verified: z.boolean(), email: z.string() }) }),
+      apiFetch("/auth/otp/verify", { method: "POST", json: input, schema: z.object({ valid: z.boolean() }).refine((value) => value.valid, "Invalid verification code") }),
   })
 }

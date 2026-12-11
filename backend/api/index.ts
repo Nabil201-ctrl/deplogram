@@ -21,7 +21,7 @@ async function bootstrap(): Promise<express.Express> {
   if (!initPromise) {
     initPromise = (async () => {
       const server = express();
-      const app = await NestFactory.create(AppModule, new ExpressAdapter(server));
+      const app = await NestFactory.create(AppModule, new ExpressAdapter(server), { rawBody: true });
       configureApp(app);
       await app.init();
       cachedServer = server;

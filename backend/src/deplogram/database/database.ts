@@ -309,6 +309,8 @@ export abstract class Database {
   ): Promise<Project>;
   abstract getProject(id: string): Promise<Project | undefined>;
   abstract listProjects(workspaceId: string): Promise<Project[]>;
+  /** All projects, used only by trusted inbound integrations such as GitHub webhooks. */
+  abstract allProjects(): Promise<Project[]>;
   abstract updateProject(
     id: string,
     update: {

@@ -115,7 +115,7 @@ export default function NewInstancePage() {
         ...(cleanHost ? { hostname: cleanHost } : {}),
         ...(!isSshKey && rootPassword ? { rootPassword } : {}),
       })
-      const instanceId = created?.instance?.id || created?.id
+          const instanceId = created?.instance?.deplogramResourceId || created?.instance?.id || created?.id
       router.push(instanceId ? `/dashboard/instances/${instanceId}` : "/dashboard/instances")
     } catch (caught) {
       notify.error(caught instanceof Error ? caught : new Error(String(caught)), {

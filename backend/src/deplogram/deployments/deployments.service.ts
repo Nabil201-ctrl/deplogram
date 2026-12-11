@@ -103,6 +103,28 @@ export class DeploymentService {
     return this.nairaCloudDeployments.sync(deployment, userId);
   }
 
+  /** Queue and immediately reconcile a deployment created by a verified GitHub push webhook. */
+  async triggerGitPush(
+    userId: string,
+    project: import('../types.js').Project,
+    commit: { sha: string; message: string; author: { name: string; avatarUrl: string | null } },
+  ): Promise<{ deployment: Deployment; duplicate: boolean }> {
+    const workspace = await this.db.currentWorkspace(userId);
+    const existing = (await this.db.allDeployments(workspace.id)).find(
+      (deployment) => deployment.projectId === project.id && deployment.commit.sha === commit.sha && deployment.trigger === 'git',
+    );
+    if (existing) return { deployment: existing, duplicate: true };
+
+    const deployment = await this.db.createDeployment(project.id, {
+      trigger: 'git',
+      commitSha: commit.sha,
+      commitMessage: commit.message,
+      author: commit.author,
+    });
+    const reconciled = await this.nairaCloudDeployments.sync(deployment, userId);
+    return { deployment: reconciled, duplicate: false };
+  }
+
   // ── logs ─────────────────────────────────────────────────────────────────────
 
   async getLogs(id: string, after: number, userId: string): Promise<DeploymentLogs> {

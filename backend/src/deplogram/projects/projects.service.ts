@@ -48,9 +48,13 @@ export class ProjectsService {
     return summaries;
   }
 
-  async getProject(id: string): Promise<Project | undefined> {
+  async getProject(id: string, userId?: string): Promise<Project | undefined> {
     const project = await this.db.getProject(id);
     if (!project) return undefined;
+    if (userId) {
+      const workspace = await this.db.currentWorkspace(userId);
+      if (project.workspaceId !== workspace.id) return undefined;
+    }
     // Free tier: allocate a shared compute instance if the project has no
     // target yet, then sync deployment state with NairaCloud.
     if (!project.target || project.target.provider !== 'nairacloud') {
@@ -66,7 +70,7 @@ export class ProjectsService {
         }
       }
     }
-    return this.db.getProject(id);
+    return this.summarize(project, true) as Promise<Project>;
   }
 
   async createProject(userId: string, input: {

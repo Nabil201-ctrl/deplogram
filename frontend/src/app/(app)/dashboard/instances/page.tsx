@@ -92,7 +92,8 @@ function InstanceCard({
   onDelete: (instance: Instance) => void
   busy: boolean
 }) {
-  const href = `/dashboard/instances/${instance.id}`
+  const resourceId = instance.deplogramResourceId ?? instance.id
+  const href = `/dashboard/instances/${resourceId}`
   const meta = statusMeta(instance.status)
   const isRunning = meta.bucket === "running"
   const isStopped = meta.bucket === "stopped"
@@ -145,26 +146,26 @@ function InstanceCard({
                   <Icon name="server" /> Open instance
                 </DropdownMenuItem>
                 {isRunning && (
-                  <DropdownMenuItem render={<Link href={`/dashboard/projects?deployTo=${instance.id}`} />}>
+                  <DropdownMenuItem render={<Link href={`/dashboard/projects?deployTo=${resourceId}`} />}>
                     <Icon name="rocket" /> Deploy app
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
                 {!isRunning && (
-                  <DropdownMenuItem onClick={() => onAction(instance.id, "start")}>
+                  <DropdownMenuItem onClick={() => onAction(resourceId, "start")}>
                     <Icon name="play" /> Start
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem onClick={() => onAction(instance.id, "restart")} disabled={isStopped}>
+                <DropdownMenuItem onClick={() => onAction(resourceId, "restart")} disabled={isStopped}>
                   <Icon name="refresh" /> Restart
                 </DropdownMenuItem>
                 {isRunning && (
-                  <DropdownMenuItem onClick={() => onAction(instance.id, "stop")}>
+                  <DropdownMenuItem onClick={() => onAction(resourceId, "stop")}>
                     <Icon name="minus" /> Stop
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onClick={() => onDelete(instance)}>
+                <DropdownMenuItem variant="destructive" onClick={() => onDelete({ ...instance, id: resourceId })}>
                   <Icon name="trash" /> Delete instance
                 </DropdownMenuItem>
               </DropdownMenuContent>

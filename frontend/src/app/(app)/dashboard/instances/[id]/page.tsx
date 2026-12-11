@@ -113,6 +113,7 @@ export default function InstanceDetailPage() {
   }
 
   const instance = query.data
+  const resourceId = instance.deplogramResourceId ?? instance.id
   const meta = statusMeta(instance.status)
   const busy = startInstance.isPending || stopInstance.isPending || restartInstance.isPending || deleteInstance.isPending
   const sshCommand = instance.ip ? `ssh root@${instance.ip}` : null
@@ -125,9 +126,9 @@ export default function InstanceDetailPage() {
 
   const runAction = async (action: "start" | "stop" | "restart") => {
     try {
-      if (action === "start") await startInstance.mutateAsync(instance.id)
-      if (action === "stop") await stopInstance.mutateAsync(instance.id)
-      if (action === "restart") await restartInstance.mutateAsync(instance.id)
+      if (action === "start") await startInstance.mutateAsync(resourceId)
+      if (action === "stop") await stopInstance.mutateAsync(resourceId)
+      if (action === "restart") await restartInstance.mutateAsync(resourceId)
     } catch (caught) {
       notify.error(caught, { title: `Failed to ${action} instance.` })
     }
@@ -142,7 +143,7 @@ export default function InstanceDetailPage() {
       confirmText: name,
       confirmLabel: "Delete instance",
       action: async () => {
-        await deleteInstance.mutateAsync(instance.id)
+        await deleteInstance.mutateAsync(resourceId)
         router.replace("/dashboard/instances")
       },
     })
