@@ -19,6 +19,10 @@ const nairaCloudPrice = (slug: string): number => {
       return 4_000;
     case 'basic':
       return 6_000;
+    case 'standard':
+      return 13_000;
+    case 'pro':
+      return 19_000;
     default:
       return 0;
   }
@@ -92,6 +96,34 @@ const PLANS: PublicPlan[] = [
     totalStorageGb: 35,
     bandwidthGb: 50,
     priceNgn: planPrice('basic'),
+  },
+  {
+    id: 'plan-standard',
+    name: 'Standard',
+    slug: 'standard',
+    description: 'One shared cluster for all your services, with 4 vCPU · 4 GB RAM · 20 GB build artifact storage · 40 GB object storage · 20 GB remaining storage · 80 GB total storage · 500 GB bandwidth.',
+    cpu: 4,
+    ramMb: 4_096,
+    buildArtifactStorageGb: 20,
+    objectStorageGb: 40,
+    remainingStorageGb: 20,
+    totalStorageGb: 80,
+    bandwidthGb: 500,
+    priceNgn: planPrice('standard'),
+  },
+  {
+    id: 'plan-pro',
+    name: 'Pro',
+    slug: 'pro',
+    description: 'One shared cluster for all your services, with 4 vCPU · 8 GB RAM · 25 GB build artifact storage · 50 GB object storage · 25 GB remaining storage · 100 GB total storage · 500 GB bandwidth.',
+    cpu: 4,
+    ramMb: 8_192,
+    buildArtifactStorageGb: 25,
+    objectStorageGb: 50,
+    remainingStorageGb: 25,
+    totalStorageGb: 100,
+    bandwidthGb: 500,
+    priceNgn: planPrice('pro'),
   },
 ];
 
