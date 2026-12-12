@@ -68,58 +68,46 @@ export class RuntimeService {
   ): Promise<{ status: number; headers: Record<string, string>; body: string }> {
     const { deployment, targetUrl } = await this.resolveTarget(projectId);
     const start = Date.now();
-    let error = false;
-    let status = 0;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const path = input.path.split('?')[0];
+    let result: { status: number; headers: Record<string, string>; body: string };
 
     try {
       const target = new URL(targetUrl);
-      const upstreamUrl = `${target.origin}${input.path}`;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-      const response = await fetch(upstreamUrl, {
+      const response = await fetch(`${target.origin}${input.path}`, {
         method: input.method,
         headers: input.headers,
         body: input.body ?? undefined,
         signal: controller.signal,
         redirect: 'manual',
       });
-      clearTimeout(timeout);
-      status = response.status;
-      error = status >= 400;
-
       const headers: Record<string, string> = {};
       response.headers.forEach((value, key) => {
         headers[key] = value;
       });
-      const body = await response.text();
-
-      await this.logRequest(deployment, {
-        error,
-        responseBytes: Buffer.byteLength(body),
-        city: 'unknown',
-        status,
-        latencyMs: Date.now() - start,
-        path: input.path,
-      });
-
-      return { status, headers, body };
+      result = { status: response.status, headers, body: await response.text() };
     } catch (err) {
-      const body = 'Upstream unavailable';
-      status = 502;
-      error = true;
-      await this.logRequest(deployment, {
-        error,
-        responseBytes: Buffer.byteLength(body),
-        city: 'unknown',
-        status,
-        latencyMs: Date.now() - start,
-        path: input.path,
-      });
       this.logger.error(
-        `Proxy failed for project ${projectId} path ${input.path}: ${err instanceof Error ? err.message : String(err)}`,
+        `Proxy failed for project ${projectId}: ${err instanceof Error ? err.name : 'Unknown error'}`,
       );
-      return { status: 502, headers: {}, body: 'Upstream unavailable' };
+      result = { status: 502, headers: {}, body: 'Upstream unavailable' };
+    } finally {
+      clearTimeout(timeout);
     }
+
+    try {
+      await this.logRequest(deployment, {
+        error: result.status >= 400,
+        responseBytes: Buffer.byteLength(result.body),
+        city: 'unknown',
+        status: result.status,
+        latencyMs: Date.now() - start,
+        path,
+      });
+    } catch {
+      this.logger.warn(`Could not record request metrics for project ${projectId}.`);
+    }
+    return result;
   }
 }

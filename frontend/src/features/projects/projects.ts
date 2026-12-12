@@ -1,4 +1,4 @@
-import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { z } from "zod"
 
 import { apiFetch } from "@/lib/api-client"
@@ -322,8 +322,9 @@ export type MetricsRange = z.infer<typeof metricsRangeSchema>
 
 export const projectMetricsSchema = z.object({
   range: metricsRangeSchema,
+  asOf: z.string().optional(),
   summary: z.object({ requests: z.number(), errorRate: z.number(), p95: z.number(), uptime: z.number() }),
-  /** One point per bucket (5 min for 1h, 1 h for 24h, 6 h for 7d). */
+  /** UTC-aligned buckets (5 min for 1h, 1 h for 24h, 1 day for 7d). */
   series: z.array(
     z.object({
       t: z.string(),
@@ -355,7 +356,6 @@ export function useProjectMetrics(id: string, range: MetricsRange, deploymentId?
     queryKey: [...projectKeys.metrics(id, range), deploymentId],
     enabled: Boolean(id),
     queryFn: () => apiFetch(`/v1/projects/${id}/metrics?range=${range}${deploymentId ? `&deploymentId=${encodeURIComponent(deploymentId)}` : ""}`, { schema: projectMetricsSchema }),
-    placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   })
 }
@@ -376,8 +376,10 @@ export const codePadMetricsSchema = z.object({
       t: z.string(),
       cpu: z.number(),
       memory: z.number(),
+      samples: z.number().optional(),
     })
   ),
+  latest: z.object({ t: z.string(), cpu: z.number(), memory: z.number() }).nullable().optional(),
 })
 export type CodePadMetrics = z.infer<typeof codePadMetricsSchema>
 
@@ -385,9 +387,9 @@ export type CodePadMetrics = z.infer<typeof codePadMetricsSchema>
 export function useCodePadMetrics(padId: string, range: MetricsRange) {
   return useQuery({
     queryKey: projectKeys.codePadMetrics(padId, range),
+    enabled: Boolean(padId),
     queryFn: () => apiFetch(`/v1/pads/${padId}/metrics?range=${range}`, { schema: codePadMetricsSchema }),
-    placeholderData: keepPreviousData,
-    refetchInterval: 30_000,
+    refetchInterval: 5_000,
   })
 }
 

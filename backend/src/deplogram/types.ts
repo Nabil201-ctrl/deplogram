@@ -447,13 +447,14 @@ export interface StatusBreakdown {
 
 export interface Metrics {
   range: MetricsRange;
+  asOf: string;
   summary: MetricsSummary;
-  /** One point per bucket (5 min for 1h, 1 h for 24h, 6 h for 7d). */
+  /** UTC-aligned buckets (5 min for 1h, 1 h for 24h, 1 day for 7d). */
   series: MetricsPoint[];
   statuses: StatusBreakdown;
   /** Busiest paths. */
   paths: { path: string; requests: number; p95: number }[];
-  /** Container memory limit in MB. */
+  /** Assigned instance memory limit in MB. Zero indicates an unknown limit. */
   memoryLimit: number;
   /** Whether real provider CPU/RAM samples were available for this project. */
   compute?: { available: boolean; samples: number; cpuLimit: number };

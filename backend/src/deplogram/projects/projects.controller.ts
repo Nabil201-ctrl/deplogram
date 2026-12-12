@@ -278,12 +278,13 @@ export class ProjectsController {
 
   @Get(':id/metrics')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Get traffic, latency and resources for the live deployment' })
+  @ApiOperation({ summary: 'Get recorded project traffic and assigned instance metrics' })
   @ApiParam({ name: 'id', type: String, example: 'proj_storefront' })
   @ApiQuery({ name: 'range', type: String, required: false, enum: ['1h', '24h', '7d'], example: '24h' })
-  @ApiResponse({ status: 200, description: 'Deployment metrics', type: Object })
+  @ApiQuery({ name: 'deploymentId', type: String, required: false, description: 'Filter traffic to one deployment' })
+  @ApiResponse({ status: 200, description: 'Project metrics', type: Object })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
-  @ApiResponse({ status: 404, description: 'Project not found' })
+  @ApiResponse({ status: 404, description: 'Project or deployment not found' })
   async getMetrics(@Req() req: Request, @Param('id') id: string, @Query('range') range: string, @Query('deploymentId') deploymentId?: string) {
     const userId = requireUser(req).id;
     const project = await this.projects.getProject(id, userId);

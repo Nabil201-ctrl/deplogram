@@ -42,7 +42,7 @@ export const MONGO_SCHEMA: Record<string, MongoIndexDefinition[]> = {
   ],
   pads: [{ keys: { userId: 1, updatedAt: -1 }, options: { name: 'pads_user_updated' } }],
   runs: [{ keys: { padId: 1, createdAt: -1 }, options: { name: 'runs_pad_created' } }],
-  codepad_resource_samples: [{ keys: { padId: 1, sampledAt: -1 }, options: { name: 'codepad_samples_pad_sampled' } }],
+  codepad_resource_samples: [{ keys: { padId: 1, source: 1, at: 1 }, options: { name: 'codepad_samples_pad_source_at' } }],
   storage_items: [
     { keys: { path: 1 }, options: { unique: true, name: 'storage_items_path_unique' } },
     { keys: { kind: 1, createdAt: -1 }, options: { name: 'storage_items_kind_created' } },

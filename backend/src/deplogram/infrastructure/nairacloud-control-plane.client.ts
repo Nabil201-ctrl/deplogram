@@ -2,6 +2,8 @@ import { Injectable, BadGatewayException, ServiceUnavailableException } from '@n
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { InfrastructureExecutionPort } from './infrastructure-execution.port.js';
 
+type InstanceExecLogs = Awaited<ReturnType<InfrastructureExecutionPort['execInstanceLogs']>>;
+
 type ControlPlaneConfig = {
   baseUrl?: string;
   timeoutMs?: number;
@@ -57,6 +59,7 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     timeoutMs: Math.min(30_000, Math.max(1_000, Number(process.env.NAIRACLOUD_API_TIMEOUT_MS) || 8000)),
   };
   private readonly fetcher: typeof fetch = fetch;
+  private supportsExecLogCursor = true;
   private readonly serviceId = process.env.DEPLOGRAM_SERVICE_ID ?? '';
   private readonly serviceSecret = process.env.DEPLOGRAM_SERVICE_SECRET ?? '';
 
@@ -98,12 +101,11 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
       throw new ServiceUnavailableException('Internal infrastructure URL must be a valid HTTPS origin.');
     }
     const body = payload === undefined ? '' : JSON.stringify(payload);
-    // The platform guard signs the path without the query string
-    // (req.originalUrl.split('?')[0]). Keep this in sync with the verifier.
+    // The platform verifier includes the query string in req.originalUrl.
     const timestamp = String(Date.now());
     const nonce = randomBytes(24).toString('hex');
     const bodyHash = createHash('sha256').update(body).digest('hex');
-    const canonical = [this.serviceId, timestamp, nonce, method, target.pathname, bodyHash].join('\n');
+    const canonical = [this.serviceId, timestamp, nonce, method, target.pathname + target.search, bodyHash].join('\n');
     const signature = createHmac('sha256', this.serviceSecret).update(canonical).digest('hex');
     let response: Response;
     try {
@@ -125,7 +127,11 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
       throw new BadGatewayException('Unable to reach the private NairaCloud infrastructure service.');
     }
     const responseText = await response.text();
-    if (!response.ok) throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}.`);
+    if (!response.ok) {
+      throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}.`, {
+        cause: response.status,
+      });
+    }
     if (!responseText) return undefined as T;
     try { return this.unwrap<T>(JSON.parse(responseText)); }
     catch { throw new BadGatewayException('Private infrastructure service returned an invalid response.'); }
@@ -374,18 +380,25 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     await this.internalRequest('POST', `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(org)}/exec/${encodeURIComponent(sessionId)}/input`, { input });
   }
 
-  async execInstanceLogs(
-    sessionId: string,
-    after: number,
-    workspaceId?: string,
-  ): Promise<{
-    lines: Array<{ n: number; at: string; level: string; source: string; text: string }>;
-    done: boolean;
-    exitCode: number | null;
-  }> {
+  async execInstanceLogs(sessionId: string, after: number, workspaceId?: string): Promise<InstanceExecLogs> {
     if (!workspaceId) throw new ServiceUnavailableException('A workspace is required for remote execution.');
     const org = this.organizationIdForWorkspace(workspaceId);
-    return this.internalRequest('GET', `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(org)}/exec/${encodeURIComponent(sessionId)}/logs?after=${Math.max(0, Math.floor(after))}`);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(org)}/exec/${encodeURIComponent(sessionId)}/logs`;
+    const cursor = Math.max(0, Math.floor(after));
+    if (cursor === 0) return this.internalRequest('GET', path);
+
+    if (this.supportsExecLogCursor) {
+      try {
+        return await this.internalRequest('GET', `${path}?after=${cursor}`);
+      } catch (error) {
+        if (!(error instanceof BadGatewayException) || error.cause !== 401) throw error;
+      }
+    }
+
+    // Older gateways accept the default unfiltered route under the same signature.
+    const all = await this.internalRequest<InstanceExecLogs>('GET', path);
+    this.supportsExecLogCursor = false;
+    return { ...all, lines: all.lines.filter((line) => line.n > cursor) };
   }
 
   async execInstanceKill(sessionId: string, workspaceId?: string): Promise<void> {

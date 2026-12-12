@@ -19,7 +19,7 @@ import jwt, { type JwtPayload } from 'jsonwebtoken';
 
 import { Database, type AuthResult, type SessionInfo } from './database.js';
 import { MONGO_SCHEMA } from './mongo-schema.js';
-import type { CodePad, CodePadFile, CodePadRunLogLine, CodePadSummary, DeployPadResult } from './database.js';
+import type { CodePad, CodePadFile, CodePadMetrics, CodePadRunLogLine, CodePadSummary, DeployPadResult } from './database.js';
 import { detectGitHubRuntime, detectRuntime, emptyDetection, normalizeRootDirectory } from '../git/runtime-detection.js';
 import type { DetectableFile } from '../git/runtime-detection.js';
 import {
@@ -328,7 +328,6 @@ export class MongoDatabase implements Database {
   private db: Db | null = null;
   private connected = false;
   private readonly childProcesses = new Map<string, { stop: () => void }>();
-  private readonly previousUsage = new Map<string, { cpuTime: number; at: number }>();
 
   private collection(name: string): any {
     if (!this.db) throw new Error('Mongo not connected');
@@ -1926,34 +1925,6 @@ export class MongoDatabase implements Database {
       env: { ...process.env, PORT: '3000' },
     });
 
-    // Sample resource usage every 5 seconds while the run is active.
-    const sampleInterval = setInterval(async () => {
-      try {
-        const usage = process.resourceUsage();
-        const totalCpuTime = usage.userCPUTime + usage.systemCPUTime;
-        const now = Date.now();
-        const previous = this.previousUsage.get(runId);
-        let cpu = 0;
-        if (previous) {
-          const deltaCpuTime = totalCpuTime - previous.cpuTime; // microseconds
-          const deltaTime = now - previous.at; // milliseconds
-          if (deltaTime > 0) {
-            cpu = Math.round((deltaCpuTime / 1000) / deltaTime * 100); // percent
-          }
-        }
-        this.previousUsage.set(runId, { cpuTime: totalCpuTime, at: now });
-
-        const memory = Math.round(process.memoryUsage().rss / (1024 * 1024)); // MB
-        await this.recordCodePadSample(id, runId, cpu, memory, isoNow());
-      } catch {
-        // Ignore sampling errors.
-      }
-    }, 5000);
-    child.on('exit', () => {
-      clearInterval(sampleInterval);
-      this.previousUsage.delete(runId);
-    });
-
     child.stdout.on('data', (data: Buffer) => {
       const text = data.toString();
       const lines = text.split('\n').filter((l) => l.length > 0);
@@ -2033,62 +2004,72 @@ export class MongoDatabase implements Database {
     };
   }
 
-  async recordCodePadSample(padId: string, runId: string, cpu: number, memory: number, at: string): Promise<void> {
-    await this.collection('codepad_resource_samples').insertOne({
-      id: newId('crs'),
-      padId,
-      runId,
-      cpu,
-      memory,
-      at,
-    });
+  async recordCodePadSample(padId: string, runId: string, cpu: number, memory: number, at: string, id = newId('crs')): Promise<void> {
+    await this.collection('codepad_resource_samples').updateOne(
+      { _id: id },
+      { $setOnInsert: { id, padId, runId, source: 'pad-runtime', cpu, memory, at } },
+      { upsert: true },
+    );
   }
 
-  async getCodePadMetrics(padId: string, range: string): Promise<{
-    range: string;
-    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
-    series: Array<{ t: string; cpu: number; memory: number }>;
-  }> {
-    const METRICS_RANGES: readonly string[] = ['1h', '24h', '7d'];
-    const metricsRange = METRICS_RANGES.includes(range) ? range : '24h';
-    const start = Date.now() - (metricsRange === '1h' ? 60 * 60 * 1000 : metricsRange === '24h' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000);
-    const bucketSize = metricsRange === '1h' ? 5 * 60 * 1000 : metricsRange === '24h' ? 60 * 60 * 1000 : 6 * 60 * 60 * 1000;
-    const bucketCount = metricsRange === '1h' ? 12 : metricsRange === '24h' ? 24 : 28;
+  async getCodePadMetrics(padId: string, range: string): Promise<CodePadMetrics> {
+    const metricsRange = range === '1h' || range === '7d' ? range : '24h';
+    const hour = 60 * 60 * 1000;
+    const duration = metricsRange === '1h' ? hour : metricsRange === '24h' ? 24 * hour : 7 * 24 * hour;
+    const bucketSize = metricsRange === '1h' ? hour / 12 : metricsRange === '24h' ? hour : 6 * hour;
+    const end = Date.now();
+    const start = end - duration;
+    const firstBucket = Math.floor(start / bucketSize) * bucketSize;
 
-    const samples = await this.collection('codepad_resource_samples')
-      .find({ padId, at: { $gte: new Date(start).toISOString() } })
+    // Legacy MongoDB samples measured the API server's CPU and RSS.
+    const samples: Array<{ at: string; cpu: number; memory: number }> = await this.collection('codepad_resource_samples')
+      .find({ padId, source: 'pad-runtime', at: { $gte: new Date(start).toISOString(), $lt: new Date(end).toISOString() } })
       .sort({ at: 1 })
       .toArray();
 
-    const series = [];
-    for (let index = 0; index < bucketCount; index += 1) {
-      const bucketStart = start + index * bucketSize;
-      const bucketEnd = bucketStart + bucketSize;
-      const bucketSamples = samples.filter((s: { at: string; cpu: number; memory: number }) => {
-        const t = Date.parse(s.at);
-        return t >= bucketStart && t < bucketEnd;
-      });
-      const avgCpu = bucketSamples.length > 0 ? bucketSamples.reduce((a: number, b: { cpu: number }) => a + b.cpu, 0) / bucketSamples.length : 0;
-      const avgMemory = bucketSamples.length > 0 ? bucketSamples.reduce((a: number, b: { memory: number }) => a + b.memory, 0) / bucketSamples.length : 0;
-      series.push({
-        t: new Date(bucketStart).toISOString(),
-        cpu: Math.round(avgCpu),
-        memory: Math.round(avgMemory),
-      });
+    const series = Array.from({ length: Math.ceil((end - firstBucket) / bucketSize) }, (_, index) => ({
+      t: new Date(firstBucket + index * bucketSize).toISOString(),
+      cpu: 0,
+      memory: 0,
+      samples: 0,
+    }));
+    let totalCpu = 0;
+    let totalMemory = 0;
+    let peakCpu = 0;
+    let peakMemory = 0;
+    let sampleCount = 0;
+    let latest: CodePadMetrics['latest'] = null;
+    for (const sample of samples) {
+      const bucket = series[Math.floor((Date.parse(sample.at) - firstBucket) / bucketSize)];
+      if (!bucket || !Number.isFinite(sample.cpu) || !Number.isFinite(sample.memory) || sample.cpu < 0 || sample.memory < 0) continue;
+
+      bucket.cpu += sample.cpu;
+      bucket.memory += sample.memory;
+      bucket.samples += 1;
+      totalCpu += sample.cpu;
+      totalMemory += sample.memory;
+      peakCpu = Math.max(peakCpu, sample.cpu);
+      peakMemory = Math.max(peakMemory, sample.memory);
+      sampleCount += 1;
+      latest = { t: sample.at, cpu: sample.cpu, memory: sample.memory };
     }
 
-    const allCpu = samples.map((s: { cpu: number }) => s.cpu);
-    const allMemory = samples.map((s: { memory: number }) => s.memory);
+    const average = (sum: number, count: number) => count === 0 ? 0 : Math.round(100 * sum / count) / 100;
     return {
       range: metricsRange,
       summary: {
-        avgCpu: allCpu.length > 0 ? Math.round(allCpu.reduce((a: number, b: number) => a + b, 0) / allCpu.length) : 0,
-        peakCpu: allCpu.length > 0 ? Math.round(Math.max(...allCpu)) : 0,
-        avgMemory: allMemory.length > 0 ? Math.round(allMemory.reduce((a: number, b: number) => a + b, 0) / allMemory.length) : 0,
-        peakMemory: allMemory.length > 0 ? Math.round(Math.max(...allMemory)) : 0,
-        sampleCount: samples.length,
+        avgCpu: average(totalCpu, sampleCount),
+        peakCpu,
+        avgMemory: average(totalMemory, sampleCount),
+        peakMemory,
+        sampleCount,
       },
-      series,
+      series: series.map((bucket) => ({
+        ...bucket,
+        cpu: average(bucket.cpu, bucket.samples),
+        memory: average(bucket.memory, bucket.samples),
+      })),
+      latest,
     };
   }
 

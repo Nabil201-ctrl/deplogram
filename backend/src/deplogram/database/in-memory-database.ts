@@ -1772,9 +1772,10 @@ export class InMemoryDatabase implements Database {
     return { project: this.summarizePadProject(project), deployment };
   }
 
-  async recordCodePadSample(padId: string, runId: string, cpu: number, memory: number, at: string): Promise<void> {
+  async recordCodePadSample(padId: string, runId: string, cpu: number, memory: number, at: string, id = newId('crs')): Promise<void> {
     const samples = this.codepadResourceSamples.get(padId) ?? [];
-    samples.push({ id: newId('crs'), padId, runId, cpu, memory, at });
+    if (samples.some((sample) => sample.id === id)) return;
+    samples.push({ id, padId, runId, cpu, memory, at });
     this.codepadResourceSamples.set(padId, samples);
   }
 

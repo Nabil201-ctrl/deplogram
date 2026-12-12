@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DatabaseService } from '../database/database.service.js';
 import { FreeTierAllocationService } from '../infrastructure/free-tier-allocation.service.js';
@@ -10,9 +10,9 @@ import { TerminalService } from './terminal.service.js';
 describe('TerminalService ownership and cluster routing', () => {
   let service: TerminalService;
   const execution = {
-    execInstanceStart: vi.fn(async () => ({ sessionId: 'remote-session' })),
+    execInstanceStart: vi.fn<InfrastructureExecutionPort['execInstanceStart']>(async () => ({ sessionId: 'remote-session' })),
     execInstanceInput: vi.fn(async () => undefined),
-    execInstanceLogs: vi.fn(async () => ({
+    execInstanceLogs: vi.fn<InfrastructureExecutionPort['execInstanceLogs']>(async () => ({
       lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'private output' }],
       done: false,
       exitCode: null,
@@ -41,6 +41,7 @@ describe('TerminalService ownership and cluster routing', () => {
     getPad: vi.fn(async () => ({ id: 'pad_owner', name: 'Owner pad' })),
     ownsPad: vi.fn(async (userId: string) => userId === 'owner'),
     currentWorkspace: vi.fn(async () => ({ id: 'workspace_1' })),
+    recordCodePadSample: vi.fn(async () => undefined),
   };
 
   beforeEach(() => {
@@ -51,6 +52,44 @@ describe('TerminalService ownership and cluster routing', () => {
       allocation as unknown as FreeTierAllocationService,
       controlPlane as unknown as NairaCloudControlPlaneClient,
     );
+  });
+
+  afterEach(() => {
+    service.onModuleDestroy();
+    vi.useRealTimers();
+  });
+
+  it('collects measured runs in the background without publishing sample frames as logs', async () => {
+    vi.useFakeTimers();
+    const id = await service.startRun('pad_owner', 'owner', 'node index.js');
+    const command = execution.execInstanceStart.mock.calls.at(-1)?.[1];
+    const encoded = command?.split("'")[1] ?? '';
+    const marker = /^set -- '([a-f0-9]+)'/.exec(Buffer.from(encoded, 'base64').toString())?.[1];
+    expect(marker).toBeDefined();
+    const at = new Date().toISOString();
+    execution.execInstanceLogs.mockResolvedValueOnce({
+      lines: [
+        { n: 1, at, level: 'info', source: 'app', text: 'ready\n' },
+        { n: 2, at, level: 'info', source: 'app', text: `\x1e${marker} 1 22.25 90\x1f\n` },
+      ],
+      done: true,
+      exitCode: 0,
+    });
+    db.recordCodePadSample.mockRejectedValueOnce(new Error('temporarily unavailable'));
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(db.recordCodePadSample).toHaveBeenCalledExactlyOnceWith('pad_owner', id, 22.25, 90, at, `${id}:1`);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(db.recordCodePadSample).toHaveBeenCalledTimes(2);
+    expect(db.recordCodePadSample).toHaveBeenLastCalledWith('pad_owner', id, 22.25, 90, at, `${id}:1`);
+    expect(execution.execInstanceLogs).toHaveBeenCalledTimes(1);
+    expect(await service.getTerminalLogs(id, 'owner', 0)).toEqual({
+      lines: [{ n: 1, at, level: 'info', source: 'app', text: 'ready\n' }],
+      done: true,
+      exitCode: 0,
+    });
+    expect(await service.getTerminalLogs(id, 'attacker', 0)).toBeUndefined();
   });
 
   it('starts a terminal on the canonical shared workspace cluster', async () => {

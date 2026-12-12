@@ -55,6 +55,13 @@ import {
 
 // ── CodePad domain types (distinct from the backend Deployment "Pad") ──────────
 
+export interface CodePadMetrics {
+  range: string;
+  summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
+  series: Array<{ t: string; cpu: number; memory: number; samples?: number }>;
+  latest?: { t: string; cpu: number; memory: number } | null;
+}
+
 export interface CodePadFile {
   path: string;
   content: string;
@@ -476,17 +483,11 @@ export abstract class Database {
     cpu: number,
     memory: number,
     at: string,
+    sampleId?: string,
   ): Promise<void>;
 
   /** Get aggregated CodePad resource metrics for a pad over a time range. */
-  abstract getCodePadMetrics(
-    padId: string,
-    range: string,
-  ): Promise<{
-    range: string;
-    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
-    series: Array<{ t: string; cpu: number; memory: number }>;
-  }>;
+  abstract getCodePadMetrics(padId: string, range: string): Promise<CodePadMetrics>;
 
   // ── storage ──────────────────────────────────────────────────────────────────
 

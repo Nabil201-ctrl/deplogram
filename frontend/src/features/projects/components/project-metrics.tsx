@@ -6,7 +6,8 @@ import { formatCompact, formatNumber, formatPercent } from "@/lib/format"
 import { useProject, useProjectMetrics, useCodePadMetrics, type MetricsRange, type ProjectMetrics as Metrics } from "@/features/projects/projects"
 import { ProjectGate } from "@/features/projects/components/project-gate"
 import { PageHeader } from "@/components/app-shell/page"
-import { EmptyState } from "@/components/app-shell/empty-state"
+import { ErrorState } from "@/components/app-shell/error-state"
+import { CodePadMetricsCharts } from "@/features/codepad/components/codepad-metrics-charts"
 import { Segmented } from "@/components/shared/segmented"
 import { AreaTimeSeries, ChartCard, ChartLegend, DotProgressList, SegmentedMeter, Stat, StatGroup, TickMeter, type ChartSeries } from "@/components/charts"
 
@@ -28,16 +29,28 @@ const latencySeries: ChartSeries<"p95" | "p50">[] = [
 function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
   const series = data.series.map((s) => ({ date: s.t, ...s }))
   const xFormat = timeOf(range)
-  const computeSeries = series.filter(point => point.samples === undefined || point.samples > 0)
-  const latestMemory = computeSeries.at(-1)?.memory ?? 0
+  const computeSeries = series.map(point => point.samples === 0 ? { ...point, cpu: null, memory: null } : point)
+  const latencyPoints = series.map(point => point.requests === 0 ? { ...point, p50: null, p95: null } : point)
+  const latestCompute = computeSeries.filter(point => point.memory !== null).at(-1)
+  const latestMemory = latestCompute?.memory
+  const memoryLabel = latestMemory == null ? "—" : data.memoryLimit > 0
+    ? `${formatNumber(latestMemory)} / ${formatNumber(data.memoryLimit)} MB`
+    : `${formatNumber(latestMemory)} MB`
   const total = Object.values(data.statuses).reduce((a, b) => a + b, 0)
   return (
     <div className="grid gap-4">
-      {(!data.compute || !data.compute.available) && (
-        <p role="status" className="rounded-lg border border-border/60 px-3 py-2 text-sm text-muted-foreground">CPU and memory charts are waiting for real telemetry from the assigned compute instance. Traffic and latency metrics remain available.</p>
-      )}
+      <div className="space-y-1 text-sm text-muted-foreground">
+        <p>Request metrics cover traffic recorded by the Deplogram runtime proxy.</p>
+        {data.asOf && <p>Window ending {longTime(data.asOf)}</p>}
+        {data.summary.requests === 0 && <p>No proxy requests recorded in this period.</p>}
+        {data.compute?.available && latestCompute ? (
+          <p>Latest compute bucket started {longTime(latestCompute.t)}.</p>
+        ) : (
+          <p>Instance CPU and memory telemetry is unavailable for this period.</p>
+        )}
+      </div>
       <StatGroup>
-        <Stat label="Requests" value={formatCompact(data.summary.requests)} hint={`in the last ${range}`} />
+        <Stat label="Recorded requests" value={formatCompact(data.summary.requests)} hint={`in the last ${range}`} />
         <Stat label="Error rate" value={data.summary.requests ? formatPercent(data.summary.errorRate, 2) : "—"} hint="5xx responses" />
         <Stat label="p95 latency" value={data.summary.requests ? String(data.summary.p95) : "—"} unit="ms" hint="95% of requests faster" />
         <Stat label="Responses without a server error" value={data.summary.requests ? formatPercent(data.summary.uptime, 2) : "—"} hint="Recorded HTTP responses" />
@@ -48,16 +61,16 @@ function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
           <AreaTimeSeries data={series} series={trafficSeries} format={formatCompact} xFormat={xFormat} tooltipLabelFormat={longTime} height={210} />
         </ChartCard>
         <ChartCard title="Latency" icon="clock" action={<ChartLegend series={latencySeries} />}>
-          <AreaTimeSeries data={series} series={latencySeries} format={(v) => `${Math.round(v)}ms`} xFormat={xFormat} tooltipLabelFormat={longTime} height={210} />
+          <AreaTimeSeries data={latencyPoints} series={latencySeries} showPoints format={(v) => `${Math.round(v)}ms`} xFormat={xFormat} tooltipLabelFormat={longTime} height={210} />
         </ChartCard>
         {data.compute?.available && (
           <>
             <ChartCard title="Instance CPU" icon="cpu" action={<span className="font-mono text-xs">{data.compute.cpuLimit > 0 ? `${data.compute.cpuLimit} vCPU` : "Compute"}</span>}>
-              <AreaTimeSeries data={computeSeries} series={[{ key: "cpu", label: "CPU", color: "chart-2" }]} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
+              <AreaTimeSeries data={computeSeries} showPoints series={[{ key: "cpu", label: "CPU", color: "chart-2" }]} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
             </ChartCard>
-            <ChartCard title="Instance memory" icon="server" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} / {data.memoryLimit} MB</span>}>
-              <TickMeter value={latestMemory / Math.max(1, data.memoryLimit)} label="Memory used" className="mt-4" />
-              <AreaTimeSeries data={computeSeries} series={[{ key: "memory", label: "Memory", color: "chart-2" }]} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
+            <ChartCard title="Instance memory" icon="server" action={<span className="font-mono text-xs">{memoryLabel}</span>}>
+              {latestMemory != null && data.memoryLimit > 0 && <TickMeter value={latestMemory / data.memoryLimit} label="Memory used" className="mt-4" />}
+              <AreaTimeSeries data={computeSeries} showPoints series={[{ key: "memory", label: "Memory", color: "chart-2" }]} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
             </ChartCard>
           </>
         )}
@@ -93,55 +106,19 @@ function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
   )
 }
 
-const codepadCpuSeries: ChartSeries<"cpu">[] = [{ key: "cpu", label: "CPU", color: "chart-5" }]
-const codepadMemorySeries: ChartSeries<"memory">[] = [{ key: "memory", label: "Memory", color: "chart-4" }]
-
-function CodePadCharts({ data, range }: { data: { range: string; summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number }; series: Array<{ t: string; cpu: number; memory: number }> }; range: MetricsRange }) {
-  const series = data.series.map((s) => ({ date: s.t, ...s }))
-  const xFormat = timeOf(range)
-  const latestCpu = data.series.at(-1)?.cpu ?? 0
-  const latestMemory = series.at(-1)?.memory ?? 0
-  return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      {data.summary.sampleCount === 0 ? (
-        <EmptyState icon="cpu" title="No CodePad resource samples yet." description="Run the pad to collect CPU and memory metrics." />
-      ) : (
-        <>
-          <StatGroup>
-            <Stat label="Avg CPU" value={data.summary.avgCpu} unit="%" hint={`peak: ${data.summary.peakCpu}%`} />
-            <Stat label="Peak CPU" value={data.summary.peakCpu} unit="%" hint="maximum observed" />
-            <Stat label="Avg Memory" value={formatNumber(data.summary.avgMemory)} unit="MB" hint={`peak: ${data.summary.peakMemory} MB`} />
-            <Stat label="Peak Memory" value={formatNumber(data.summary.peakMemory)} unit="MB" hint="maximum observed" />
-            <Stat label="Samples" value={data.summary.sampleCount} hint="resource readings" />
-          </StatGroup>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <ChartCard title="CodePad CPU" icon="cpu" action={<span className="font-mono text-xs">{latestCpu}%</span>}>
-              <AreaTimeSeries data={series} series={codepadCpuSeries} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
-            </ChartCard>
-            <ChartCard title="CodePad Memory" icon="cpu" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} MB</span>}>
-              <TickMeter value={latestMemory / 512} label="Memory used" className="mt-4" />
-              <AreaTimeSeries data={series} series={codepadMemorySeries} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
-            </ChartCard>
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
-
 /** Project › Metrics: traffic, latency and resources of the live deployment, over 1h / 24h / 7d. */
 export function ProjectMetrics({ projectId, padId }: { projectId: string; padId?: string }) {
   const query = useProject(projectId)
   const [range, setRange] = React.useState<MetricsRange>("24h")
   const metrics = useProjectMetrics(projectId, range)
-  const codePad = padId ? useCodePadMetrics(padId, range) : undefined
+  const codePad = useCodePadMetrics(padId ?? "", range)
   return (
     <ProjectGate query={query}>
       {(project) => (
         <div className="grid gap-4">
           <PageHeader
             title="Metrics"
-            description={project.url ? `Traffic and resources for ${project.url}.` : "Metrics start once the project is live."}
+            description={project.url ? `Traffic and resources for ${project.url}.` : "Recorded traffic and assigned instance telemetry."}
             actions={
               <Segmented
                 label="Time range"
@@ -155,22 +132,19 @@ export function ProjectMetrics({ projectId, padId }: { projectId: string; padId?
               />
             }
           />
-          {!project.url && metrics.data?.summary.requests === 0 ? (
-            <EmptyState icon="analytics" title="Nothing to measure yet." description="Requests, latency and resources appear here once the project is serving traffic." />
-          ) : metrics.isPending ? (
+          {metrics.isPending ? (
             <div className="grid gap-4 lg:grid-cols-2">
               {Array.from({ length: 4 }, (_, i) => (
                 <ChartCard key={i} title="…" loading skeletonHeight={200} />
               ))}
             </div>
-          ) : metrics.error ? (
-            <EmptyState icon="analytics" title="Metrics couldn't be loaded." description="The metrics API returned an error. Check the deployment telemetry connection and retry." />
+          ) : metrics.isError && !metrics.data ? (
+            <ErrorState title="Metrics couldn't be loaded." onRetry={() => metrics.refetch()} retrying={metrics.isRefetching} />
           ) : metrics.data ? (
             <>
-              <div className={metrics.isPlaceholderData ? "opacity-60 transition-opacity" : "transition-opacity"}>
-                <Charts data={metrics.data} range={range} />
-              </div>
-              {padId && codePad && (
+              {metrics.isRefetchError && <p role="status" className="text-sm text-muted-foreground">Refresh failed. Showing the last loaded metrics.</p>}
+              <Charts data={metrics.data} range={metrics.data.range} />
+              {padId && (
                 <div className="mt-8">
                   <h2 className="text-sm font-semibold text-muted-foreground">CodePad Resource Usage</h2>
                   {codePad.isPending ? (
@@ -180,9 +154,9 @@ export function ProjectMetrics({ projectId, padId }: { projectId: string; padId?
                       ))}
                     </div>
                   ) : codePad.error ? (
-                    <EmptyState icon="cpu" title="CodePad metrics couldn't be loaded." description="Run the pad to collect CPU and memory metrics." />
+                    <ErrorState title="CodePad metrics couldn't be loaded." onRetry={() => codePad.refetch()} retrying={codePad.isRefetching} />
                   ) : codePad.data ? (
-                    <CodePadCharts data={codePad.data} range={range} />
+                    <CodePadMetricsCharts data={codePad.data} />
                   ) : null}
                 </div>
               )}

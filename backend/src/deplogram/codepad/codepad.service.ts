@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
-import type { CodePad, CodePadFile, CodePadSummary } from '../database/database.js';
+import type { CodePad, CodePadFile, CodePadMetrics, CodePadSummary } from '../database/database.js';
 import { TerminalService } from './terminal.service.js';
 import type { Deployment, ProjectSummary } from '../types.js';
 import { INFRASTRUCTURE_EXECUTION_PORT } from '../infrastructure/infrastructure-execution.port.js';
@@ -145,7 +145,7 @@ export class CodePadService {
       launch,
     ].join(' && ');
     if (command.length > 200_000) throw new BadRequestException('This pad is too large to run.');
-    return { id: await this.terminal.startTerminal(padId, userId, command) };
+    return { id: await this.terminal.startRun(padId, userId, command) };
   }
 
   async stopRun(userId: string, runId: string, padId?: string): Promise<void> {
@@ -184,11 +184,7 @@ export class CodePadService {
     };
   }
 
-  async getCodePadMetrics(padId: string, range: string): Promise<{
-    range: string;
-    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
-    series: Array<{ t: string; cpu: number; memory: number }>;
-  }> {
+  async getCodePadMetrics(padId: string, range: string): Promise<CodePadMetrics> {
     return this.store.getCodePadMetrics(padId, range);
   }
 

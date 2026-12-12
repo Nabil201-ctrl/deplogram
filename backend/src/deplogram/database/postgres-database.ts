@@ -1861,10 +1861,10 @@ export class PostgresDatabase {
     return { project: this.summarizeProject(project), deployment };
   }
 
-  async recordCodePadSample(padId: string, runId: string, cpu: number, memory: number, at: string): Promise<void> {
+  async recordCodePadSample(padId: string, runId: string, cpu: number, memory: number, at: string, id = newId('crs')): Promise<void> {
     await this.pool.query(
-      'INSERT INTO codepad_resource_samples (id, pad_id, run_id, cpu, memory, at) VALUES ($1,$2,$3,$4,$5,$6)',
-      [newId('crs'), padId, runId, cpu, memory, at],
+      'INSERT INTO codepad_resource_samples (id, pad_id, run_id, cpu, memory, at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING',
+      [id, padId, runId, cpu, memory, at],
     );
   }
 

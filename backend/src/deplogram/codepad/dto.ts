@@ -193,7 +193,10 @@ export class CodePadMetricsDto {
 
   @ApiProperty({
     type: [Object],
-    example: [{ t: '2026-10-20T03:00:00.000Z', cpu: 10, memory: 200 }],
+    example: [{ t: '2026-10-20T03:00:00.000Z', cpu: 10, memory: 200, samples: 1 }],
   })
-  series: Array<{ t: string; cpu: number; memory: number }>;
+  series: Array<{ t: string; cpu: number; memory: number; samples?: number }>;
+
+  @ApiPropertyOptional({ type: Object, nullable: true })
+  latest?: { t: string; cpu: number; memory: number } | null;
 }

@@ -1,18 +1,19 @@
-import { randomUUID } from 'node:crypto';
 import { NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalService } from './terminal.service.js';
 
-import { DatabaseService } from '../database/database.service.js';
+import type { DatabaseService } from '../database/database.service.js';
+import { InMemoryDatabase } from '../database/in-memory-database.js';
+import type { InfrastructureExecutionPort } from '../infrastructure/infrastructure-execution.port.js';
 import { CodePadService } from './codepad.service.js';
 
 describe('CodePadService ownership', () => {
-  let db: DatabaseService;
+  let db: InMemoryDatabase;
   let service: CodePadService;
-  let ownerId: string;
-  let otherUserId: string;
+  const ownerId = 'owner';
+  const otherUserId = 'other';
   const terminal = {
-    startTerminal: vi.fn(async () => 'term_test'),
+    startRun: vi.fn(async () => 'term_test'),
     sendInput: vi.fn(async () => undefined),
     getTerminalLogs: vi.fn(async (_sessionId: string, userId: string) => userId !== 'owner' ? undefined : ({
       lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'ready' }],
@@ -22,22 +23,14 @@ describe('CodePadService ownership', () => {
     killTerminal: vi.fn(async () => undefined),
   };
 
-  beforeEach(async () => {
-    process.env.MONGODB_URI = `mongodb://127.0.0.1:27017/deplogram_codepad_${randomUUID()}`;
-    db = new DatabaseService();
-    await db.connect();
+  beforeEach(() => {
+    db = new InMemoryDatabase();
     vi.clearAllMocks();
-    service = new CodePadService(db, terminal as unknown as TerminalService);
-    ownerId = (await db.signUp({
-      name: 'Pad Owner',
-      email: `owner-${randomUUID()}@example.test`,
-      password: 'test-password-123',
-    })).viewer.id;
-    otherUserId = (await db.signUp({
-      name: 'Other User',
-      email: `other-${randomUUID()}@example.test`,
-      password: 'test-password-123',
-    })).viewer.id;
+    service = new CodePadService(
+      db as unknown as DatabaseService,
+      terminal as unknown as TerminalService,
+      {} as InfrastructureExecutionPort,
+    );
   });
 
   it('allows the owner to read a pad but hides it from other users', async () => {
@@ -65,11 +58,25 @@ describe('CodePadService ownership', () => {
     await expect(service.deployPad(otherUserId, pad.id)).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it.each(['node', 'python'] as const)('starts %s runs through the measured remote execution path', async (runtime) => {
+    const pad = await service.createPad(ownerId, 'Measured pad', runtime);
+
+    await expect(service.startRun(ownerId, pad.id)).resolves.toEqual({ id: 'term_test' });
+    expect(terminal.startRun).toHaveBeenCalledExactlyOnceWith(
+      pad.id, ownerId, expect.stringContaining(runtime === 'node' ? "node 'index.js'" : "python3 'main.py'"),
+    );
+  });
+
   it('scopes run logs to the owner of the pad', async () => {
     const pad = await service.createPad(ownerId, 'Private pad', 'static');
     const run = await service.startRun(ownerId, pad.id);
 
     await expect(service.getRunLogs(otherUserId, run.id, 0)).rejects.toBeInstanceOf(NotFoundException);
-    await expect(service.getRunLogs(ownerId, run.id, 0)).resolves.toMatchObject({ done: true, exitCode: 0 });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_000);
+    try {
+      await expect(service.getRunLogs(ownerId, run.id, 0)).resolves.toMatchObject({ done: true, exitCode: 0 });
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

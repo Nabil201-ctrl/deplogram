@@ -21,7 +21,7 @@ import { formatCompact } from "@/lib/format"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { chartColor, type ChartSeries, type ValueFormat } from "@/components/charts/types"
 
-type Row = Record<string, string | number>
+type Row = Record<string, string | number | null>
 
 type TimeSeriesProps<K extends string> = {
   data: readonly Row[]
@@ -29,6 +29,7 @@ type TimeSeriesProps<K extends string> = {
   /** Key of the x value in each row; ISO dates by default. */
   xKey?: string
   height?: number
+  showPoints?: boolean
   /** Value format for the y-axis and tooltip. */
   format?: ValueFormat
   /** Short x label for ticks and the active pill ("Oct 3"). */
@@ -73,7 +74,7 @@ function ChartTooltipCard({
           <div key={s.key} className="flex items-center gap-2">
             <span className="size-2 rounded-full" style={{ background: chartColor(s.color) }} />
             <span className="text-foreground/80">{s.label}</span>
-            <span className="ml-auto pl-4 font-medium text-foreground tabular-nums">{format(Number(byKey.get(s.key) ?? 0))}</span>
+            <span className="ml-auto pl-4 font-medium text-foreground tabular-nums">{byKey.has(s.key) ? format(Number(byKey.get(s.key))) : "—"}</span>
           </div>
         ))}
       </div>
@@ -153,7 +154,7 @@ function useAxes<K extends string>({ xKey = "date", format = formatCompact, xFor
  * The first series is the hero; later ones (e.g. "previous period") sit quieter.
  */
 export function AreaTimeSeries<K extends string>(props: TimeSeriesProps<K>) {
-  const { data, series, xKey = "date", height = 260, className } = props
+  const { data, series, xKey = "date", height = 260, className, showPoints = false } = props
   const id = React.useId().replace(/:/g, "")
   const axes = useAxes(props)
 
@@ -195,7 +196,7 @@ export function AreaTimeSeries<K extends string>(props: TimeSeriesProps<K>) {
               strokeDasharray={hero ? undefined : "4 4"}
               fill={`url(#${id}-fill-${s.key})`}
               mask={`url(#${id}-mask)`}
-              dot={false}
+              dot={showPoints ? { r: 2, strokeWidth: 0, fill: chartColor(s.color) } : false}
               activeDot={{ r: 4.5, strokeWidth: 2, className: "fill-background", stroke: chartColor(s.color) }}
               animationDuration={1100}
               animationEasing="ease-out"

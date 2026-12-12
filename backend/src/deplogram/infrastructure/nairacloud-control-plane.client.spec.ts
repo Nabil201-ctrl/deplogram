@@ -192,6 +192,23 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     expect(headers.get('x-nairacloud-signature')).toBe(expected);
   });
 
+  it('filters exec logs locally when a gateway rejects the signed cursor query', async () => {
+    configureInternalApi();
+    const lines = [
+      { n: 1, at: '2026-12-12T12:00:00Z', level: 'info', source: 'app', text: 'first' },
+      { n: 2, at: '2026-12-12T12:00:01Z', level: 'info', source: 'app', text: 'second' },
+    ];
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('', { status: 401 }))
+      .mockImplementation(async () => new Response(JSON.stringify({ lines, done: true, exitCode: 0 })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new NairaCloudControlPlaneClient();
+    await expect(client.execInstanceLogs('session_1', 1, 'workspace-alpha')).resolves.toMatchObject({ lines: [lines[1]] });
+    await expect(client.execInstanceLogs('session_1', 2, 'workspace-alpha')).resolves.toMatchObject({ lines: [] });
+    expect(fetchMock.mock.calls.map(([url]) => (url as URL).search)).toEqual(['?after=1', '', '']);
+  });
+
   it('fails closed when the service secret is missing', async () => {
     vi.stubEnv('NAIRACLOUD_API_URL', 'https://infra.nairacloud.test');
     vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'deplogram-platform');

@@ -10,7 +10,7 @@
  */
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 
-import { Database } from './database.js';
+import { Database, type CodePadMetrics } from './database.js';
 import { MongoDatabase } from './mongo-database.js';
 import type { GitDirectoryEntry } from '../types.js';
 
@@ -437,17 +437,11 @@ export class DatabaseService implements OnModuleInit {
     cpu: number,
     memory: number,
     at: string,
+    sampleId?: string,
   ): Promise<void> {
-    return this.db.recordCodePadSample(padId, runId, cpu, memory, at);
+    return this.db.recordCodePadSample(padId, runId, cpu, memory, at, sampleId);
   }
-  getCodePadMetrics(
-    padId: string,
-    range: string,
-  ): Promise<{
-    range: string;
-    summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number };
-    series: Array<{ t: string; cpu: number; memory: number }>;
-  }> {
+  getCodePadMetrics(padId: string, range: string): Promise<CodePadMetrics> {
     return this.db.getCodePadMetrics(padId, range);
   }
 

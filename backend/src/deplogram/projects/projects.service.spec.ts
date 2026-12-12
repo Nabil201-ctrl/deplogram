@@ -245,3 +245,64 @@ describe('ProjectsService workspace access', () => {
     expect(db.deleteProject).toHaveBeenCalledWith('project_1');
   });
 });
+
+describe('ProjectsService metrics', () => {
+  it('keeps partially overlapping provider buckets and weights assigned-instance averages by sample count', async () => {
+    const end = Date.parse('2026-12-12T12:02:30Z');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(end);
+    try {
+      const db = {
+        getProject: vi.fn().mockResolvedValue({
+          workspaceId: 'ws_1', target: { provider: 'nairacloud', resourceId: 'resource_1' },
+        }),
+        getInfrastructureResource: vi.fn().mockResolvedValue({
+          provider: 'nairacloud', kind: 'instance', legacyResourceId: 'instance_1', cpu: 2, memoryMb: 2048,
+        }),
+        requestsOfProject: vi.fn().mockResolvedValue([
+          { projectId: 'proj_1', at: '2026-12-12T11:02:29Z', status: 200, path: '/', latencyMs: 99 },
+          { projectId: 'proj_1', at: '2026-12-12T11:02:30Z', status: 200, path: '/', latencyMs: 10 },
+          { projectId: 'proj_1', at: '2026-12-12T12:01:00Z', status: 503, path: '/', latencyMs: 22 },
+          { projectId: 'proj_1', at: '2026-12-12T12:02:30Z', status: 503, path: '/', latencyMs: 99 },
+        ]),
+      };
+      const controlPlane = {
+        getWorkspaceUsageSeries: vi.fn().mockResolvedValue({
+          points: [
+            { instanceId: 'instance_1', periodStart: '2026-12-12T11:01:00Z', cpuPct: 90, ramMb: 900, samples: 8 },
+            { instanceId: 'instance_1', periodStart: '2026-12-12T11:02:00Z', cpuPct: 10, ramMb: 100, samples: 1 },
+            { instanceId: 'instance_1', periodStart: '2026-12-12T11:03:00Z', cpuPct: 30, ramMb: 300, samples: 3 },
+            { instanceId: 'instance_2', periodStart: '2026-12-12T11:03:00Z', cpuPct: 99, ramMb: 999, samples: 3 },
+          ],
+        }),
+      };
+      const service = new ProjectsService(db as never, {} as never, controlPlane as never);
+
+      const metrics = await service.getMetrics('proj_1', '1h');
+
+      expect(db.getInfrastructureResource).toHaveBeenCalledWith('ws_1', 'resource_1');
+      expect(metrics.asOf).toBe('2026-12-12T12:02:30.000Z');
+      expect(metrics.summary).toMatchObject({ requests: 2, errorRate: 0.5, p95: 22 });
+      expect(metrics.series[0]).toMatchObject({
+        t: '2026-12-12T11:00:00.000Z', requests: 1, cpu: 25, memory: 250, samples: 4,
+      });
+      expect(metrics.series[1].samples).toBe(0);
+      expect(metrics.series.at(-1)).toMatchObject({ t: '2026-12-12T12:00:00.000Z', requests: 1, errors: 1 });
+      expect(metrics.compute).toEqual({ available: true, cpuLimit: 2, samples: 4 });
+      expect(metrics.memoryLimit).toBe(2048);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('rejects metrics for a deployment belonging to another project', async () => {
+    const db = {
+      getProject: vi.fn().mockResolvedValue({}),
+      getDeployment: vi.fn().mockResolvedValue({ projectId: 'proj_2' }),
+      requestsOfProject: vi.fn(),
+    };
+    const service = new ProjectsService(db as never, {} as never, {} as never);
+
+    await expect(service.getMetrics('proj_1', '24h', 'deploy_2')).rejects.toBeInstanceOf(NotFoundException);
+    expect(db.requestsOfProject).not.toHaveBeenCalled();
+  });
+});

@@ -23,11 +23,18 @@ import { ownsDomain, pointsToHost, validDomain } from './custom-domain-dns.js';
 
 const METRICS_RANGES: readonly MetricsRange[] = ['1h', '24h', '7d'];
 
-/** Container memory limit in MB — matches the free-tier instance plan. */
-const DEFAULT_MEMORY_LIMIT_MB = 512;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const METRICS_WINDOWS: Record<MetricsRange, { duration: number; bucketSize: number; providerBucketSize: number }> = {
+  '1h': { duration: HOUR_MS, bucketSize: 5 * 60 * 1000, providerBucketSize: 60 * 1000 },
+  '24h': { duration: DAY_MS, bucketSize: HOUR_MS, providerBucketSize: HOUR_MS },
+  '7d': { duration: 7 * DAY_MS, bucketSize: DAY_MS, providerBucketSize: DAY_MS },
+};
 
 @Injectable()
 export class ProjectsService {
+  private readonly logger = new Logger(ProjectsService.name);
+
   constructor(
     private readonly db: DatabaseService,
     private readonly nairacloudDeployments: NairaCloudDeploymentService,
@@ -203,13 +210,22 @@ export class ProjectsService {
 
   async getMetrics(projectId: string, range: string, deploymentId?: string): Promise<Metrics> {
     const project = await this.db.getProject(projectId);
-    if (!project) throw new Error('Unknown project');
+    if (!project) throw new NotFoundException('That project does not exist.');
+    if (deploymentId !== undefined) {
+      const deployment = await this.db.getDeployment(deploymentId);
+      if (deployment?.projectId !== projectId) {
+        throw new NotFoundException('That deployment does not exist for this project.');
+      }
+    }
     const metricsRange: MetricsRange = METRICS_RANGES.includes(
       range as MetricsRange,
     )
       ? (range as MetricsRange)
       : '24h';
-    const start = startOfRange(metricsRange);
+    const { duration, bucketSize, providerBucketSize } = METRICS_WINDOWS[metricsRange];
+    const end = Date.now();
+    const start = end - duration;
+    const firstBucket = Math.floor(start / bucketSize) * bucketSize;
     // Read through the project-scoped query so metrics cannot lose requests
     // during a workspace-wide result cap or accidentally aggregate another
     // project's traffic.
@@ -218,56 +234,62 @@ export class ProjectsService {
         (point) =>
           point.projectId === projectId &&
           Date.parse(point.at) >= start &&
-          Date.parse(point.at) < Date.now(),
+          Date.parse(point.at) < end,
       );
 
     const { summary, series, statuses, paths } = this.aggregate(
       periodRequests,
-      metricsRange, start,
+      firstBucket, end, bucketSize,
     );
 
     // CPU/RAM are sourced from the same NairaCloud agent samples used by
     // workspace usage. Resolve the Deplogram resource binding first; never
     // expose provider instance identifiers to the browser.
     let compute: Metrics['compute'] = { available: false, samples: 0, cpuLimit: 0 };
-    let memoryLimit = DEFAULT_MEMORY_LIMIT_MB;
+    let memoryLimit = 0;
     if (!deploymentId && project.target?.provider === 'nairacloud' && project.workspaceId) {
       try {
-        const resources = await this.db.listInfrastructureResources(project.workspaceId, 'instance');
-        const resource = resources.find((item) => item.id === project.target?.resourceId);
-        const providerInstanceId = resource?.provider === 'nairacloud' ? resource.legacyResourceId : null;
+        const resource = await this.db.getInfrastructureResource(project.workspaceId, project.target.resourceId);
+        const providerInstanceId = resource?.provider === 'nairacloud' && resource.kind === 'instance'
+          ? resource.legacyResourceId
+          : null;
         if (resource?.memoryMb) memoryLimit = resource.memoryMb;
         compute = { available: false, samples: 0, cpuLimit: resource?.cpu ?? 0 };
         if (providerInstanceId) {
           const telemetry = await this.controlPlane.getWorkspaceUsageSeries(project.workspaceId, metricsRange);
           const instancePoints = telemetry.points.filter((point) => point.instanceId === providerInstanceId);
-          const buckets = new Map<number, { cpuWeighted: number; samples: number; ramMb: number }>();
+          const buckets = new Map<number, { cpuWeighted: number; samples: number; ramWeighted: number }>();
           for (const point of instancePoints) {
             const at = Date.parse(point.periodStart);
-            const index = Math.floor((at - start) / bucketSizeOf(metricsRange));
-            if (!Number.isFinite(at) || index < 0 || index >= series.length || point.samples <= 0) continue;
-            const bucket = buckets.get(index) ?? { cpuWeighted: 0, samples: 0, ramMb: 0 };
+            if (!Number.isFinite(at) || at + providerBucketSize <= start || at >= end ||
+                !Number.isInteger(point.samples) || point.samples <= 0 ||
+                !Number.isFinite(point.cpuPct) || point.cpuPct < 0 ||
+                !Number.isFinite(point.ramMb) || point.ramMb < 0) continue;
+            const index = Math.floor((at - firstBucket) / bucketSize);
+            if (index < 0 || index >= series.length) continue;
+            const bucket = buckets.get(index) ?? { cpuWeighted: 0, samples: 0, ramWeighted: 0 };
             bucket.cpuWeighted += point.cpuPct * point.samples;
             bucket.samples += point.samples;
-            bucket.ramMb = Math.max(bucket.ramMb, point.ramMb);
+            bucket.ramWeighted += point.ramMb * point.samples;
             buckets.set(index, bucket);
           }
           let sampleCount = 0;
           for (const [index, bucket] of buckets) {
-            series[index].cpu = Math.round((bucket.cpuWeighted / Math.max(1, bucket.samples)) * 100) / 100;
+            series[index].cpu = Math.round((bucket.cpuWeighted / bucket.samples) * 100) / 100;
             series[index].samples = bucket.samples;
-            series[index].memory = Math.round(bucket.ramMb);
+            series[index].memory = Math.round(bucket.ramWeighted / bucket.samples);
             sampleCount += bucket.samples;
           }
           compute = { available: sampleCount > 0, samples: sampleCount, cpuLimit: resource?.cpu ?? 0 };
         }
-      } catch {
-        // Traffic metrics remain available when the telemetry provider is down.
+      } catch (error) {
+        this.logger.warn(`Instance telemetry unavailable for project ${projectId}: ${error instanceof Error ? error.message : 'Unknown error'}`);
       }
     }
 
     return {
       range: metricsRange,
+      asOf: new Date(end).toISOString(),
       summary,
       series,
       statuses,
@@ -318,16 +340,16 @@ export class ProjectsService {
 
   private aggregate(
     requests: import('../types.js').TrafficPoint[],
-    range: MetricsRange,
-    start: number,
+    firstBucket: number,
+    end: number,
+    bucketSize: number,
   ) {
-    const bucketSize = bucketSizeOf(range);
-    const bucketCount = bucketsOf(range);
+    const bucketCount = Math.ceil((end - firstBucket) / bucketSize);
 
     const series = [];
     const latenciesPerBucket: number[][] = [];
     for (let index = 0; index < bucketCount; index += 1) {
-      const bucketStart = start + index * bucketSize;
+      const bucketStart = firstBucket + index * bucketSize;
       series.push({
         t: new Date(bucketStart).toISOString(),
         requests: 0,
@@ -337,9 +359,6 @@ export class ProjectsService {
         cpu: 0,
         memory: 0,
         samples: 0,
-      // NOTE: CPU and memory are currently placeholders (0) until the runtime
-      // reports per-bucket resource telemetry through the NairaCloud control plane.
-      // memoryLimit is the free-tier instance plan limit (512 MB).
       });
       latenciesPerBucket.push([]);
     }
@@ -352,7 +371,7 @@ export class ProjectsService {
     const perPath = new Map<string, { requests: number; p95sum: number[] }>();
     for (const request of requests) {
       const at = new Date(request.at).getTime();
-      const index = Math.min(Math.floor((at - start) / bucketSize), bucketCount - 1);
+      const index = Math.floor((at - firstBucket) / bucketSize);
       const point = series[index];
       point.requests += 1;
       if (request.status >= 500) {
@@ -396,7 +415,6 @@ export class ProjectsService {
       series,
       statuses: { ok, redirect, clientError, serverError },
       paths,
-      memoryLimit: DEFAULT_MEMORY_LIMIT_MB,
     };
   }
 
@@ -437,28 +455,6 @@ export class ProjectsService {
     }));
     return { ...project, domainChecks };
   }
-}
-
-function bucketsOf(range: MetricsRange): number {
-  return range === '1h' ? 12 : range === '24h' ? 24 : 28;
-}
-
-function bucketSizeOf(range: MetricsRange): number {
-  return range === '1h'
-    ? 5 * 60 * 1000
-    : range === '24h'
-      ? 60 * 60 * 1000
-      : 6 * 60 * 60 * 1000;
-}
-
-function startOfRange(range: MetricsRange): number {
-  const milliseconds =
-    range === '1h'
-      ? 60 * 60 * 1000
-      : range === '24h'
-        ? 24 * 60 * 60 * 1000
-        : 7 * 24 * 60 * 60 * 1000;
-  return Date.now() - milliseconds;
 }
 
 function percentile(values: number[], percent: number): number {
