@@ -464,6 +464,7 @@ export class PostgresDatabase {
       name: row.name,
       image: row.image ?? null,
       createdAt: row.created_at,
+      lastActiveAt: row.last_active_at ?? row.created_at,
     };
   }
 
@@ -767,19 +768,40 @@ export class PostgresDatabase {
     if (rows.length === 0) {
       const id = newId('ws');
       const now = isoNow();
-      await this.pool.query('INSERT INTO workspaces (id, name, kind, plan, owner_id, created_at) VALUES ($1,$2,$3,$4,$5,$6)', [id, 'Personal', 'personal', 'free', userId, now]);
+      await this.pool.query('INSERT INTO workspaces (id, name, kind, plan, owner_id, created_at, last_active_at) VALUES ($1,$2,$3,$4,$5,$6,$7)', [id, 'Personal', 'personal', 'free', userId, now, now]);
       await this.pool.query('INSERT INTO workspace_members (workspace_id, user_id) VALUES ($1,$2)', [id, userId]);
-      return { id, name: 'Personal', kind: 'personal', plan: 'free', ownerId: userId };
+      return { id, name: 'Personal', kind: 'personal', plan: 'free', ownerId: userId, lastActiveAt: now, clusterClosedAt: null, dormantWarningSentAt: null, dormantWarning2SentAt: null };
     }
     const row = rows[0];
-    const { rows: p } = await this.pool.query('SELECT name, kind, plan, owner_id FROM workspaces WHERE id = $1 LIMIT 1', [row.id]);
-    return { id: row.id, name: p[0].name, kind: p[0].kind, plan: p[0].plan, ownerId: p[0].owner_id };
+    const { rows: p } = await this.pool.query('SELECT name, kind, plan, owner_id, last_active_at, cluster_closed_at, dormant_warning_sent_at, dormant_warning2_sent_at FROM workspaces WHERE id = $1 LIMIT 1', [row.id]);
+    return { id: row.id, name: p[0].name, kind: p[0].kind, plan: p[0].plan, ownerId: p[0].owner_id, lastActiveAt: p[0].last_active_at ?? p[0].created_at, clusterClosedAt: p[0].cluster_closed_at ?? null, dormantWarningSentAt: p[0].dormant_warning_sent_at ?? null, dormantWarning2SentAt: p[0].dormant_warning2_sent_at ?? null };
   }
 
   async getWorkspace(id: string): Promise<Workspace | undefined> {
-    const { rows } = await this.pool.query('SELECT name, kind, plan, owner_id FROM workspaces WHERE id = $1 LIMIT 1', [id]);
+    const { rows } = await this.pool.query('SELECT name, kind, plan, owner_id, last_active_at, cluster_closed_at, dormant_warning_sent_at, dormant_warning2_sent_at FROM workspaces WHERE id = $1 LIMIT 1', [id]);
     if (rows.length === 0) return undefined;
-    return { id, name: rows[0].name, kind: rows[0].kind, plan: rows[0].plan, ownerId: rows[0].owner_id };
+    return { id, name: rows[0].name, kind: rows[0].kind, plan: rows[0].plan, ownerId: rows[0].owner_id, lastActiveAt: rows[0].last_active_at ?? rows[0].created_at, clusterClosedAt: rows[0].cluster_closed_at ?? null, dormantWarningSentAt: rows[0].dormant_warning_sent_at ?? null, dormantWarning2SentAt: rows[0].dormant_warning2_sent_at ?? null };
+  }
+
+  async listAllWorkspaces(): Promise<Workspace[]> {
+    const { rows } = await this.pool.query('SELECT id, name, kind, plan, owner_id, last_active_at, cluster_closed_at, dormant_warning_sent_at, dormant_warning2_sent_at FROM workspaces');
+    return rows.map((r: any) => ({ id: r.id, name: r.name, kind: r.kind, plan: r.plan, ownerId: r.owner_id, lastActiveAt: r.last_active_at ?? r.created_at, clusterClosedAt: r.cluster_closed_at ?? null, dormantWarningSentAt: r.dormant_warning_sent_at ?? null, dormantWarning2SentAt: r.dormant_warning2_sent_at ?? null }));
+  }
+
+  async updateWorkspace(
+    workspaceId: string,
+    update: { lastActiveAt?: string; clusterClosedAt?: string | null; dormantWarningSentAt?: string | null; dormantWarning2SentAt?: string | null },
+  ): Promise<void> {
+    const sets: string[] = [];
+    const params: any[] = [];
+    let i = 1;
+    if (update.lastActiveAt !== undefined) { sets.push(`last_active_at = $${i++}`); params.push(update.lastActiveAt); }
+    if (update.clusterClosedAt !== undefined) { sets.push(`cluster_closed_at = $${i++}`); params.push(update.clusterClosedAt); }
+    if (update.dormantWarningSentAt !== undefined) { sets.push(`dormant_warning_sent_at = $${i++}`); params.push(update.dormantWarningSentAt); }
+    if (update.dormantWarning2SentAt !== undefined) { sets.push(`dormant_warning2_sent_at = $${i++}`); params.push(update.dormantWarning2SentAt); }
+    if (sets.length === 0) return;
+    params.unshift(workspaceId);
+    await this.pool.query(`UPDATE workspaces SET ${sets.join(', ')} WHERE id = $${i}`, params);
   }
 
   // ── projects ─────────────────────────────────────────────────────────────────

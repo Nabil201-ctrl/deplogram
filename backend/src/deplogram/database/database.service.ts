@@ -141,6 +141,15 @@ export class DatabaseService implements OnModuleInit {
   getWorkspace(id: string): Promise<import('../types.js').Workspace | undefined> {
     return this.db.getWorkspace(id);
   }
+  listAllWorkspaces(): Promise<import('../types.js').Workspace[]> {
+    return this.db.listAllWorkspaces();
+  }
+  updateWorkspace(
+    workspaceId: string,
+    update: { lastActiveAt?: string; clusterClosedAt?: string | null; dormantWarningSentAt?: string | null; dormantWarning2SentAt?: string | null },
+  ): Promise<void> {
+    return this.db.updateWorkspace(workspaceId, update);
+  }
 
   // ── projects ─────────────────────────────────────────────────────────────────
 

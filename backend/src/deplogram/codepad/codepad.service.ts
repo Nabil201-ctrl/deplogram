@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
   ServiceUnavailableException,
@@ -35,6 +36,8 @@ function safePadPath(value: string): string {
 
 @Injectable()
 export class CodePadService {
+  private readonly logger = new Logger(CodePadService.name);
+
   constructor(
     private readonly store: DatabaseService,
     private readonly terminal: TerminalService,
@@ -99,7 +102,7 @@ export class CodePadService {
    * The run id is the authenticated remote terminal session id, so logs and
    * stop operations address the same process on the customer's cluster.
    */
-  async startRun(userId: string, padId: string): Promise<{ id: string }> {
+  async startRun(userId: string, padId: string): Promise<{ id: string; clusterReopened?: boolean }> {
     const pad = await this.getPad(userId, padId);
     if (pad.runtime === 'static') {
       const id = await this.store.startPadRun(padId);
@@ -108,6 +111,16 @@ export class CodePadService {
     }
 
     if (!this.execution) throw new ServiceUnavailableException('Remote execution is not configured.');
+
+    // If the user's cluster was closed due to dormancy, re-open it by clearing
+    // the closed flag so the free tier allocator provisions a fresh cluster.
+    const workspace = await this.store.currentWorkspace(userId);
+    let clusterReopened = false;
+    if (workspace.clusterClosedAt) {
+      await this.store.updateWorkspace(workspace.id, { clusterClosedAt: null });
+      clusterReopened = true;
+      this.logger.log(`Re-opened closed cluster for workspace ${workspace.id} (user ${userId})`);
+    }
 
     const files = pad.files.map((file) => {
       const path = shellQuote(safePadPath(file.path));
@@ -145,7 +158,7 @@ export class CodePadService {
       launch,
     ].join(' && ');
     if (command.length > 200_000) throw new BadRequestException('This pad is too large to run.');
-    return { id: await this.terminal.startRun(padId, userId, command) };
+    return { id: await this.terminal.startRun(padId, userId, command), clusterReopened };
   }
 
   async stopRun(userId: string, runId: string, padId?: string): Promise<void> {

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
 
 export class PadFileDto {
   @ApiProperty({ example: 'index.html' })
@@ -127,6 +127,11 @@ export class StartRunDto {
   @ApiProperty({ example: 'run_abc' })
   @IsString()
   id: string;
+
+  @ApiProperty({ example: true, required: false })
+  @IsBoolean()
+  @IsOptional()
+  clusterReopened?: boolean;
 }
 
 export class StartTerminalDto {

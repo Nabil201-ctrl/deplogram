@@ -111,6 +111,7 @@ interface UserDoc {
   image: string | null;
   passwordHash: string | null;
   createdAt: string;
+  lastActiveAt: string;
 }
 
 interface SessionDoc {
@@ -137,6 +138,10 @@ interface WorkspaceDoc {
   plan: string;
   ownerId: string;
   createdAt: string;
+  lastActiveAt: string;
+  clusterClosedAt: string | null;
+  dormantWarningSentAt: string | null;
+  dormantWarning2SentAt: string | null;
 }
 
 interface ProjectDoc {
@@ -433,6 +438,7 @@ export class MongoDatabase implements Database {
       image: null,
       passwordHash,
       createdAt: now,
+      lastActiveAt: now,
     };
     await this.collection('users').insertOne(user);
     await this.ensurePersonalWorkspace(id, id, now);
@@ -462,6 +468,7 @@ export class MongoDatabase implements Database {
       image,
       passwordHash: null,
       createdAt: now,
+      lastActiveAt: now,
     };
     await this.collection('users').insertOne(user);
     await this.ensurePersonalWorkspace(id, id, now);
@@ -664,6 +671,18 @@ export class MongoDatabase implements Database {
     if (!decoded) return;
     const now = isoNow();
     await this.collection('sessions').updateOne({ id: decoded.jti }, { $set: { lastActiveAt: now } });
+    // Mark the workspace as active so the dormant account checker can track it.
+    try {
+      const workspace = await this.collection('workspaces').findOne({ ownerId: decoded.userId });
+      if (workspace) {
+        await this.collection('workspaces').updateOne(
+          { id: workspace.id },
+          { $set: { lastActiveAt: now } },
+        );
+      }
+    } catch {
+      /* ignore workspace touch failures */
+    }
   }
 
   async getSessions(userId: string): Promise<SessionDto[]> {
@@ -687,13 +706,60 @@ export class MongoDatabase implements Database {
   async currentWorkspace(userId: string): Promise<Workspace> {
     const doc = await this.collection('workspaces').findOne({ ownerId: userId });
     if (!doc) throw new Error('Workspace not found');
-    return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any, ownerId: doc.ownerId };
+    return {
+      id: doc.id,
+      name: doc.name,
+      kind: doc.kind,
+      plan: doc.plan as any,
+      ownerId: doc.ownerId,
+      lastActiveAt: doc.lastActiveAt ?? doc.createdAt,
+      clusterClosedAt: doc.clusterClosedAt ?? null,
+      dormantWarningSentAt: doc.dormantWarningSentAt ?? null,
+      dormantWarning2SentAt: doc.dormantWarning2SentAt ?? null,
+    };
   }
 
   async getWorkspace(id: string): Promise<Workspace | undefined> {
     const doc = await this.collection('workspaces').findOne({ id });
     if (!doc) return undefined;
-    return { id: doc.id, name: doc.name, kind: doc.kind, plan: doc.plan as any, ownerId: doc.ownerId };
+    return {
+      id: doc.id,
+      name: doc.name,
+      kind: doc.kind,
+      plan: doc.plan as any,
+      ownerId: doc.ownerId,
+      lastActiveAt: doc.lastActiveAt ?? doc.createdAt,
+      clusterClosedAt: doc.clusterClosedAt ?? null,
+      dormantWarningSentAt: doc.dormantWarningSentAt ?? null,
+      dormantWarning2SentAt: doc.dormantWarning2SentAt ?? null,
+    };
+  }
+
+  async listAllWorkspaces(): Promise<Workspace[]> {
+    const docs = await this.collection('workspaces').find({}).toArray();
+    return docs.map((doc: any) => ({
+      id: doc.id,
+      name: doc.name,
+      kind: doc.kind,
+      plan: doc.plan as any,
+      ownerId: doc.ownerId,
+      lastActiveAt: doc.lastActiveAt ?? doc.createdAt,
+      clusterClosedAt: doc.clusterClosedAt ?? null,
+      dormantWarningSentAt: doc.dormantWarningSentAt ?? null,
+      dormantWarning2SentAt: doc.dormantWarning2SentAt ?? null,
+    }));
+  }
+
+  async updateWorkspace(
+    workspaceId: string,
+    update: { lastActiveAt?: string; clusterClosedAt?: string | null; dormantWarningSentAt?: string | null; dormantWarning2SentAt?: string | null },
+  ): Promise<void> {
+    const set: Record<string, unknown> = {};
+    if (update.lastActiveAt !== undefined) set.lastActiveAt = update.lastActiveAt;
+    if (update.clusterClosedAt !== undefined) set.clusterClosedAt = update.clusterClosedAt;
+    if (update.dormantWarningSentAt !== undefined) set.dormantWarningSentAt = update.dormantWarningSentAt;
+    if (update.dormantWarning2SentAt !== undefined) set.dormantWarning2SentAt = update.dormantWarning2SentAt;
+    await this.collection('workspaces').updateOne({ id: workspaceId }, { $set: set });
   }
 
   private async ensurePersonalWorkspace(userId: string, ownerId: string, now: string): Promise<void> {
@@ -706,6 +772,10 @@ export class MongoDatabase implements Database {
       plan: 'free',
       ownerId,
       createdAt: now,
+      lastActiveAt: now,
+      clusterClosedAt: null,
+      dormantWarningSentAt: null,
+      dormantWarning2SentAt: null,
     };
     await this.collection('workspaces').insertOne(workspace);
   }

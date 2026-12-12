@@ -78,6 +78,7 @@ export interface User {
   name: string;
   image: string | null;
   createdAt: string;
+  lastActiveAt: string;
 }
 
 export interface Workspace {
@@ -86,6 +87,10 @@ export interface Workspace {
   kind: 'personal' | 'team';
   plan: Plan;
   ownerId: string;
+  lastActiveAt: string;
+  clusterClosedAt: string | null;
+  dormantWarningSentAt: string | null;
+  dormantWarning2SentAt: string | null;
 }
 
 export interface Viewer {

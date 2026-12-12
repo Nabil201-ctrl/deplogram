@@ -285,6 +285,11 @@ export abstract class Database {
 
   abstract currentWorkspace(userId: string): Promise<Workspace>;
   abstract getWorkspace(id: string): Promise<Workspace | undefined>;
+  abstract listAllWorkspaces(): Promise<Workspace[]>;
+  abstract updateWorkspace(
+    workspaceId: string,
+    update: { lastActiveAt?: string; clusterClosedAt?: string | null; dormantWarningSentAt?: string | null; dormantWarning2SentAt?: string | null },
+  ): Promise<void>;
 
   // ── projects ─────────────────────────────────────────────────────────────────
 

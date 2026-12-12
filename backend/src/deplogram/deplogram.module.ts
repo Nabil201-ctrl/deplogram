@@ -46,6 +46,7 @@ import { INFRASTRUCTURE_EXECUTION_PORT } from './infrastructure/infrastructure-e
 import { PlatformDnsService } from './infrastructure/platform-dns.service.js';
 import { FreeTierAllocationService } from './infrastructure/free-tier-allocation.service.js';
 import { ClusterHeartbeatService } from './infrastructure/cluster-heartbeat.service.js';
+import { DormantAccountService } from './infrastructure/dormant-account.service.js';
 import { RuntimeModule } from './runtime/runtime.module.js';
 import { DocsController } from './docs/docs.controller.js';
 import { MigrationsController } from './migrations/migrations.controller.js';
@@ -111,6 +112,7 @@ import { PlansModule } from './plans/plans.module.js';
     PlatformDnsService,
     FreeTierAllocationService,
     ClusterHeartbeatService,
+    DormantAccountService,
     MigrationsService,
   ],
   exports: [DatabaseService, DeploymentService],

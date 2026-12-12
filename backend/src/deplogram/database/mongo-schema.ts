@@ -9,8 +9,8 @@ export type MongoIndexDefinition = {
  * collection boundaries and indexes used by MongoDB for consistency and speed.
  */
 export const MONGO_SCHEMA: Record<string, MongoIndexDefinition[]> = {
-  users: [{ keys: { email: 1 }, options: { unique: true, name: 'users_email_unique' } }],
-  workspaces: [{ keys: { ownerId: 1 }, options: { name: 'workspaces_owner' } }],
+  users: [{ keys: { email: 1 }, options: { unique: true, name: 'users_email_unique' } }, { keys: { lastActiveAt: -1 }, options: { name: 'users_last_active' } }],
+  workspaces: [{ keys: { ownerId: 1 }, options: { name: 'workspaces_owner' } }, { keys: { lastActiveAt: -1 }, options: { name: 'workspaces_last_active' } }],
   workspaceOfUser: [
     { keys: { userId: 1 }, options: { unique: true, name: 'workspace_of_user_user_unique' } },
     { keys: { workspaceId: 1 }, options: { unique: true, name: 'workspace_of_user_workspace_unique' } },

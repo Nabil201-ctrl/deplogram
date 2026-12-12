@@ -101,6 +101,7 @@ interface UserRow {
   image: string | null;
   passwordHash: string | null;
   createdAt: string;
+  lastActiveAt: string;
 }
 
 interface SessionRow {
@@ -251,6 +252,7 @@ export class InMemoryDatabase implements Database {
       image: null,
       passwordHash,
       createdAt: isoNow(),
+      lastActiveAt: isoNow(),
     };
     this.users.set(user.id, user);
     await this.ensurePersonalWorkspace(user.id);
@@ -276,6 +278,7 @@ export class InMemoryDatabase implements Database {
       image,
       passwordHash: null,
       createdAt: isoNow(),
+      lastActiveAt: isoNow(),
     };
     this.users.set(user.id, user);
     await this.ensurePersonalWorkspace(user.id);
@@ -304,6 +307,7 @@ export class InMemoryDatabase implements Database {
       name: userRow.name,
       image: userRow.image,
       createdAt: userRow.createdAt,
+      lastActiveAt: userRow.lastActiveAt,
     };
     const sessionToken = await this.createSession(user.id, {
       browser: 'unknown',
@@ -542,6 +546,10 @@ export class InMemoryDatabase implements Database {
       kind: 'personal',
       plan: 'free',
       ownerId: userId,
+      lastActiveAt: isoNow(),
+      clusterClosedAt: null,
+      dormantWarningSentAt: null,
+      dormantWarning2SentAt: null,
     };
     this.workspaces.set(workspace.id, workspace);
     this.workspaceOfUser.set(userId, workspace.id);
@@ -558,6 +566,19 @@ export class InMemoryDatabase implements Database {
 
   async getWorkspace(id: string): Promise<Workspace | undefined> {
     return this.workspaces.get(id);
+  }
+
+  async listAllWorkspaces(): Promise<Workspace[]> {
+    return Array.from(this.workspaces.values());
+  }
+
+  async updateWorkspace(
+    workspaceId: string,
+    update: { lastActiveAt?: string; clusterClosedAt?: string | null; dormantWarningSentAt?: string | null; dormantWarning2SentAt?: string | null },
+  ): Promise<void> {
+    const workspace = this.workspaces.get(workspaceId);
+    if (!workspace) return;
+    this.workspaces.set(workspaceId, { ...workspace, ...update });
   }
 
   // ── projects ─────────────────────────────────────────────────────────────────
