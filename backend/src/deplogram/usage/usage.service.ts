@@ -38,57 +38,47 @@ export class UsageService {
     const projectIds = new Set(projects.map((p) => p.id));
     const deployments = await this.db.allDeployments(workspace.id);
 
-    const buildMinutes = Math.round(
-      deployments
-        .filter((d) => d.durationSeconds)
-        .reduce((sum, d) => sum + (d.durationSeconds ?? 0), 0) / 60,
-    );
+    const now = Date.now();
+    const start = periodStart();
+    const end = periodEnd();
+    const buildDurations = await Promise.all(deployments
+      .filter(deployment => deployment.providerReleaseId && Date.parse(deployment.createdAt) >= start && Date.parse(deployment.createdAt) <= now)
+      .map(async deployment => {
+        try {
+          const release = await this.controlPlane.getRelease(deployment.providerReleaseId!, workspace.id);
+          const events = (release.events ?? []).filter(event => event.step === 'build');
+          const started = events.find(event => event.state === 'running');
+          const finished = events.findLast(event => event.state === 'succeeded' || event.state === 'failed');
+          if (!started || !finished) return 0;
+          const elapsed = Date.parse(finished.at) - Date.parse(started.at);
+          return Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
+        } catch {
+          return 0;
+        }
+      }));
+    const buildMinutes = Math.round(buildDurations.reduce((sum, duration) => sum + duration, 0) / 60000 * 100) / 100;
 
-    // Bandwidth comes from NairaCloud's measured per-instance network counters.
-    // Storage is the workspace drive's real contents, not the container's whole
-    // base filesystem (which would count the OS image against the app quota).
     const resources = await this.db.listInfrastructureResources(workspace.id, 'instance');
-    const telemetry = await this.telemetry(workspace.id);
     const compute = await this.computeUsage(workspace.id, resources);
-    const bandwidthBytes = telemetry
-      ? Math.round(
-          telemetry.items.reduce((sum, item) => sum + item.usage.latestNetworkMb, 0) * 1024 * 1024,
-        )
-      : 0;
     const [storageBytes, buildArtifactBytes, objectStorageBytes] = await Promise.all([
       this.db.getStorageUsage(workspace.id),
       this.db.getBuildArtifactStorageUsage(workspace.id),
       this.db.getObjectStorageUsage(workspace.id),
     ]);
 
-    const limits = this.getLimits(plan).map((limit) => {
-      const used = this.usedStatic(
-        limit.id,
-        buildMinutes,
-        bandwidthBytes,
-        buildArtifactBytes,
-        objectStorageBytes,
-        projectIds,
-        deployments,
-      );
-      return { ...limit, used, unit: unitFor(limit.id) };
-    });
-
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);
-    const requests: Usage['requests'] = [];
-    for (let day = 29; day >= 0; day -= 1) {
-      const dayStart = today.getTime() - day * DAY_MS;
-      requests.push({
-        date: new Date(dayStart).toISOString().slice(0, 10),
-        requests: await this.countRequests(dayStart, dayStart + DAY_MS, projectIds),
-        previous: await this.countRequests(
-          shiftMonths(dayStart, -1),
-          shiftMonths(dayStart + DAY_MS, -1),
-          projectIds,
-        ),
-      });
-    }
+    const firstDay = today.getTime() - 59 * DAY_MS;
+    const daily = Array<number>(60).fill(0);
+    const traffic = (await Promise.all(projects.map(project =>
+      this.db.requestsOfProject(project.id, new Date(firstDay).toISOString())
+    ))).flat().filter(point => Date.parse(point.at) <= now && Date.parse(point.at) >= firstDay);
+    for (const point of traffic) daily[Math.floor((Date.parse(point.at) - firstDay) / DAY_MS)]++;
+    const requests = daily.slice(30).map((count, i) => ({
+      date: new Date(firstDay + (30 + i) * DAY_MS).toISOString().slice(0, 10),
+      requests: count,
+      previous: daily[i],
+    }));
 
     const builds: Usage['builds'] = [];
     for (let day = 29; day >= 0; day -= 1) {
@@ -105,28 +95,37 @@ export class UsageService {
       );
       if (index < 0) continue;
       if (isFailed(deployment.state)) builds[index].failed += 1;
-      else builds[index].succeeded += 1;
+      else if (deployment.state === 'RUNNING') builds[index].succeeded += 1;
     }
 
-    const now = Date.now();
-    const end = periodEnd();
-    const start = periodStart();
-    const requestsPeriod = (await this.db.getRequests()).filter(
-      (point) =>
-        Date.parse(point.at) >= start &&
-        // The period ends at the next monthly reset; only count traffic that
-        // has actually happened so far.
-        Date.parse(point.at) < Math.min(now, end) &&
-        projectIds.has(point.projectId),
-    );
+    const requestsPeriod = traffic.filter(point => Date.parse(point.at) >= start);
     let served = 0;
     for (const point of requestsPeriod) {
-      if (!point.error) served += 1;
+      if (point.status < 500) served += 1;
     }
 
-    const byHour = trafficByHour(requestsPeriod);
+    const byHour = trafficByHour(traffic.filter(point => Date.parse(point.at) > now - 7 * DAY_MS));
 
-    const bandwidthByProject = await this.bandwidthByProject(telemetry, projectIds, projects, resources);
+    const bytesByProject = new Map<string, number>();
+    for (const point of requestsPeriod) {
+      if (point.responseBytes === undefined) continue;
+      bytesByProject.set(point.projectId, (bytesByProject.get(point.projectId) ?? 0) + point.responseBytes);
+    }
+    const bandwidthByProject = projects.filter(project => bytesByProject.has(project.id))
+      .map(project => ({ projectId: project.id, name: project.name, bytes: bytesByProject.get(project.id)! }));
+    const bandwidthBytes = bandwidthByProject.reduce((sum, project) => sum + project.bytes, 0);
+    const limits = this.getLimits(plan).map((limit) => {
+      const used = this.usedStatic(
+        limit.id,
+        buildMinutes,
+        bandwidthBytes,
+        buildArtifactBytes,
+        objectStorageBytes,
+        projectIds,
+        deployments,
+      );
+      return { ...limit, used, unit: unitFor(limit.id) };
+    });
 
     const storageByKind = [
       { kind: 'container' as const, bytes: storageBytes },
@@ -144,6 +143,7 @@ export class UsageService {
       bandwidthByProject,
       storageByKind,
       trafficByHour: byHour,
+      periodRequests: requestsPeriod.length,
       uptime: requestsPeriod.length === 0 ? 1 : served / requestsPeriod.length,
       compute,
     };
@@ -155,8 +155,8 @@ export class UsageService {
         { id: 'active_deployments', label: 'Active deployments', limit: 3 },
         { id: 'build_minutes', label: 'Build minutes', limit: 120 },
         { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 },
-        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 1 * 1024 * 1024 * 1024 },
-        { id: 'object_storage', label: 'Object storage', limit: 1 * 1024 * 1024 * 1024 },
+        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 2 * 1024 * 1024 * 1024 },
+        { id: 'object_storage', label: 'Object storage', limit: 3 * 1024 * 1024 * 1024 },
       ],
       starter: [
         { id: 'active_deployments', label: 'Active deployments', limit: 5 },
@@ -210,55 +210,6 @@ export class UsageService {
         return buildArtifactBytes;
       case 'object_storage':
         return objectStorageBytes;
-    }
-  }
-
-  private async countRequests(start: number, end: number, projectIds: Set<string>): Promise<number> {
-    const requests = await this.db.getRequests();
-    return requests.filter((point) => {
-      const at = Date.parse(point.at);
-      return projectIds.has(point.projectId) && at >= start && at < end;
-    }).length;
-  }
-
-  private async bandwidthByProject(
-    telemetry: Awaited<ReturnType<NairaCloudControlPlaneClient['reconcileWorkspaceUsage']>> | null,
-    projectIds: Set<string>,
-    projects: Project[],
-    resources: InfrastructureResource[],
-  ): Promise<Usage['bandwidthByProject']> {
-    // Map provider instance IDs back to Deplogram projects through the
-    // workspace's resource bindings. Never expose provider IDs to the client.
-    if (!telemetry) return [];
-    const providerByResource = new Map(
-      resources
-        .filter((resource) => resource.legacyResourceId)
-        .map((resource) => [resource.id, resource.legacyResourceId!]),
-    );
-    const usageByProvider = new Map(
-      telemetry.items.map((item) => [item.instanceId, item.usage]),
-    );
-    const result: Usage['bandwidthByProject'] = [];
-    for (const project of projects) {
-      if (!projectIds.has(project.id)) continue;
-      if (project.target?.provider !== 'nairacloud') continue;
-      const providerId = providerByResource.get(project.target.resourceId);
-      if (!providerId) continue;
-      const usage = usageByProvider.get(providerId);
-      if (!usage) continue;
-      const bytes = Math.round(usage.latestNetworkMb * 1024 * 1024);
-      if (bytes <= 0) continue;
-      result.push({ projectId: project.id, name: project.name, bytes });
-    }
-    return result;
-  }
-
-  /** Workspace compute snapshot, or null when NairaCloud is unreachable. */
-  private async telemetry(workspaceId: string) {
-    try {
-      return await this.controlPlane.reconcileWorkspaceUsage(workspaceId);
-    } catch {
-      return null;
     }
   }
 
@@ -349,13 +300,4 @@ function unitFor(limitId: UsageLimitId): UsageLimit['unit'] {
   if (limitId === 'build_minutes') return 'minutes';
   if (limitId === 'bandwidth' || limitId === 'build_artifact_storage' || limitId === 'object_storage') return 'bytes';
   return 'count';
-}
-
-function shiftMonths(dayStart: number, months: number): number {
-  const date = new Date(dayStart);
-  const day = date.getUTCDate();
-  const target = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1));
-  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-  target.setUTCDate(Math.min(day, lastDay));
-  return target.getTime();
 }

@@ -2,9 +2,9 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useRouter } from "next/navigation"
 
-import { useVerifyOtp } from "@/features/auth/session"
+import { useSendOtp, useVerifyOtp, useViewer } from "@/features/auth/session"
 import { notify } from "@/components/feedback"
 import { Icon } from "@/components/shared/icon"
 import { Logo } from "@/components/shared/logo"
@@ -17,8 +17,9 @@ import { Input } from "@/components/ui/input"
  */
 export function VerifyEmail() {
   const router = useRouter()
-  const searchParams = useSearchParams()
-  const email = searchParams.get("email") ?? ""
+  const { data: viewer } = useViewer()
+  const email = viewer?.email ?? ""
+  const sendOtp = useSendOtp()
   const verifyOtp = useVerifyOtp()
 
   const [code, setCode] = React.useState("")
@@ -37,17 +38,22 @@ export function VerifyEmail() {
     }
 
     verifyOtp.mutate(
-      { email, code: code.trim() },
+      code,
       {
-        onSuccess: () => router.replace("/dashboard"),
+        onSuccess: ({ valid }) => {
+          if (valid) router.replace("/dashboard")
+          else setFieldError("This verification code is invalid or expired.")
+        },
         onError: (caught) => notify.error(caught, { title: "Verification failed" }),
       }
     )
   }
 
   const resend = () => {
-    // Trigger a resend via the sign-up page flow — the user can re-enter their email.
-    router.replace("/signup")
+    sendOtp.mutate(undefined, {
+      onSuccess: () => notify.success("Verification code sent"),
+      onError: (caught) => notify.error(caught, { title: "Couldn't resend the code" }),
+    })
   }
 
   return (
@@ -64,7 +70,7 @@ export function VerifyEmail() {
           <div className="grid gap-1.5">
             <h1 className="text-3xl font-medium tracking-tight">Verify your email</h1>
             <p className="text-sm text-muted-foreground">
-              A 6-digit code was sent to <span className="font-medium">{email}</span>. Enter it here to finish creating your account.
+              Enter the 6-digit code sent to <span className="font-medium">{email || "your account email"}</span>.
             </p>
           </div>
 
@@ -99,8 +105,8 @@ export function VerifyEmail() {
 
             <p className="text-sm text-muted-foreground">
               Didn't receive it?{" "}
-              <button type="button" onClick={resend} className="text-foreground underline-offset-2 hover:underline">
-                Sign up again
+              <button type="button" onClick={resend} disabled={!email || sendOtp.isPending} className="text-foreground underline-offset-2 hover:underline">
+                Resend code
               </button>
             </p>
           </form>

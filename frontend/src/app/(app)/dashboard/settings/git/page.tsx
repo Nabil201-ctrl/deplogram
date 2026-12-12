@@ -7,11 +7,14 @@ export const metadata: Metadata = {
   title: "Git connections",
 }
 
-export default function GitSettingsPage() {
+export default async function GitSettingsPage({ searchParams }: {
+  searchParams: Promise<{ connected?: string; error?: string }>
+}) {
+  const { connected, error } = await searchParams
   return (
     <Page width="narrow">
       <PageHeader title="Git connections" description="The GitHub account your projects deploy from." />
-      <GitSettings />
+      <GitSettings result={error ? "error" : connected === "1" ? "connected" : undefined} />
     </Page>
   )
 }

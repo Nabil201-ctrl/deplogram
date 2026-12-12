@@ -185,7 +185,7 @@ export function UsageOverview() {
                 <span className="text-xs text-muted-foreground tabular-nums">of {formatNumber(buildMinutes.limit)} minutes</span>
               </TickGauge>
               <p className="text-center text-xs text-muted-foreground">
-                {formatNumber(buildMinutes.limit - buildMinutes.used)} minutes left · about {Math.round(buildMinutes.used / Math.max(1, totalBuilds))} min per build
+                {formatNumber(Math.max(0, buildMinutes.limit - buildMinutes.used))} minutes left
               </p>
             </div>
           )}
@@ -193,7 +193,7 @@ export function UsageOverview() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <ChartCard title="Builds" icon="rocket" action={<span>Last 14 days</span>} loading={loading} skeletonHeight={220}>
+        <ChartCard title="Builds" icon="rocket" action={<span>Last 30 days</span>} loading={loading} skeletonHeight={220}>
           {data && (
             <>
               <Headline
@@ -206,7 +206,7 @@ export function UsageOverview() {
           )}
         </ChartCard>
 
-        <ChartCard title="Bandwidth by project" icon="network" action={<span>This period</span>} loading={loading} skeletonHeight={220}>
+        <ChartCard title="Recorded response bandwidth by project" icon="network" action={<span>This period</span>} loading={loading} skeletonHeight={220}>
           {data && bandwidth && (
             <>
               <Headline value={formatBytes(bandwidth.used)} caption={`of ${formatBytes(bandwidth.limit)} included`} />
@@ -218,7 +218,7 @@ export function UsageOverview() {
                   format={(v) => formatBytes(v)}
                 />
               ) : (
-                <p className="mt-3 text-xs text-muted-foreground">Per-project transfer totals will appear when the runtime edge reports actual response bytes. They are not estimated from request counts.</p>
+                <p className="mt-3 text-xs text-muted-foreground">No response bytes recorded by the runtime proxy in this billing period.</p>
               )}
             </>
           )}
@@ -261,14 +261,14 @@ export function UsageOverview() {
               </>
             )}
           </ChartCard>
-          <ChartCard title="Uptime" icon="heart-pulse" action={<span>This period</span>} loading={loading} skeletonHeight={60}>
+          <ChartCard title="Responses without a server error" icon="heart-pulse" action={<span>This period</span>} loading={loading} skeletonHeight={60}>
             {data &&
-              (totalRequests === 0 ? (
-                <p className="py-2 text-sm text-muted-foreground">No traffic recorded yet, so there is no uptime to report.</p>
+              ((data.periodRequests ?? totalRequests) === 0 ? (
+                <p className="py-2 text-sm text-muted-foreground">No traffic recorded in this billing period.</p>
               ) : (
                 <>
-                  <Headline value={formatPercent(data.uptime, 2)} caption="Running deployments answering health checks" />
-                  <TickMeter value={data.uptime} color="success" showLabel={false} height={28} label="Uptime" />
+                  <Headline value={formatPercent(data.uptime, 2)} caption="Recorded HTTP responses this period" />
+                  <TickMeter value={data.uptime} color="success" showLabel={false} height={28} label="Responses without a server error" />
                 </>
               ))}
           </ChartCard>
@@ -279,8 +279,8 @@ export function UsageOverview() {
         {data && data.compute.available ? (
           <>
             <Headline
-              value={formatPercent(data.compute.latest?.cpuPct ?? 0, 0)}
-              caption={`CPU ${formatPercent(data.compute.latest?.cpuPct ?? 0, 0)} · RAM ${formatBytes((data.compute.latest?.ramMb ?? 0) * 1024 * 1024)} · ${data.compute.points.length} hourly samples`}
+              value={formatPercent((data.compute.latest?.cpuPct ?? 0) / 100, 0)}
+              caption={`CPU ${formatPercent((data.compute.latest?.cpuPct ?? 0) / 100, 0)} · RAM ${formatBytes((data.compute.latest?.ramMb ?? 0) * 1024 * 1024)} · ${data.compute.points.length} hourly samples`}
               delta={
                 data.compute.points.length > 1 ? (
                   <Delta

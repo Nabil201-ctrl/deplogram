@@ -268,7 +268,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
           <PageHeader title="Settings" description={`How ${project.name} is built, started and named.`} />
           <SettingsForm project={project} />
           <Separator />
-          <CustomDomainManager project={{ id: project.id, name: project.name, customDomains: project.config?.customDomains ?? [] }} />
+          <CustomDomainManager project={{ id: project.id, url: project.url, customDomains: project.config?.customDomains ?? [] }} />
         </div>
       )}
     </ProjectGate>

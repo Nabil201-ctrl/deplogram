@@ -170,7 +170,7 @@ export class CodePadController {
   @ApiResponse({ status: 404, description: 'Run not found' })
   async stopRun(@Req() req: Request, @Param('id') id: string, @Param('runId') runId: string) {
     const userId = requireUser(req).id;
-    await this.pads.stopRun(userId, runId);
+    await this.pads.stopRun(userId, runId, id);
   }
 
   @Post(':id/deploy')

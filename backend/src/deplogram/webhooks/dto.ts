@@ -43,7 +43,7 @@ export class WebhookRequestDto {
 }
 
 export class WebhookEndpointDto {
-  @ApiProperty({ example: 'https://hooks.dpl.app/h/abc123' })
+  @ApiProperty({ example: 'https://api.deplogram.app/v1/webhooks/capture/<token>' })
   @IsString()
   url: string;
 

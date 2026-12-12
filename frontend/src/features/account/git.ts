@@ -59,7 +59,7 @@ export function useDisconnectGitHub() {
     mutationFn: () => apiFetch("/v1/git/connection", { method: "DELETE", schema: z.null() }),
     onSuccess: () => {
       queryClient.setQueryData(installationsKey, { items: [] })
-      return queryClient.invalidateQueries({ queryKey: gitKeys.connection() })
+      return queryClient.invalidateQueries({ queryKey: gitKeys.all })
     },
   })
 }

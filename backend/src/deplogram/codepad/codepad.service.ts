@@ -101,16 +101,60 @@ export class CodePadService {
    */
   async startRun(userId: string, padId: string): Promise<{ id: string }> {
     const pad = await this.getPad(userId, padId);
-    if (pad.runtime === 'static') return { id: await this.store.startPadRun(padId) as string };
+    if (pad.runtime === 'static') {
+      const id = await this.store.startPadRun(padId);
+      if (!id) throw new NotFoundException('That pad does not exist.');
+      return { id };
+    }
 
     if (!this.execution) throw new ServiceUnavailableException('Remote execution is not configured.');
 
-    const sessionId = await this.terminal.startTerminal(padId, userId);
-    return { id: sessionId };
+    const files = pad.files.map((file) => {
+      const path = shellQuote(safePadPath(file.path));
+      const content = Buffer.from(file.content).toString('base64');
+      return `mkdir -p -- "$(dirname -- ${path})" && printf %s ${shellQuote(content)} | base64 -d > ${path}`;
+    });
+    let launch: string;
+    if (pad.runtime === 'node') {
+      const manifest = pad.files.find((file) => file.path === 'package.json');
+      let pkg: { main?: string; scripts?: { start?: string } } = {};
+      if (manifest) {
+        try {
+          pkg = JSON.parse(manifest.content) ?? {};
+        } catch {
+          throw new BadRequestException('Fix package.json before running the pad.');
+        }
+      }
+      const entry = [pad.entry, pkg.main, 'index.js', 'server.js', 'app.js', 'src/index.js', 'src/server.js']
+        .find((path) => path && pad.files.some((file) => file.path === path));
+      if (!entry && !pkg.scripts?.start) throw new BadRequestException('Add a Node.js entry file or npm start script.');
+      const start = pkg.scripts?.start ? 'npm start' : `node ${shellQuote(safePadPath(entry!))}`;
+      launch = manifest ? `npm install --no-audit --no-fund && ${start}` : start;
+    } else if (pad.runtime === 'python') {
+      launch = `python3 ${shellQuote(safePadPath(pad.entry || 'main.py'))}`;
+    } else {
+      throw new BadRequestException('This runtime is unavailable for CodePad runs.');
+    }
+
+    const command = [
+      'workdir=$(mktemp -d)',
+      `trap 'rm -rf -- "$workdir"' EXIT`,
+      'cd -- "$workdir"',
+      'export PORT=3000',
+      ...files,
+      launch,
+    ].join(' && ');
+    if (command.length > 200_000) throw new BadRequestException('This pad is too large to run.');
+    return { id: await this.terminal.startTerminal(padId, userId, command) };
   }
 
-  async stopRun(userId: string, runId: string): Promise<void> {
-    await this.terminal.killTerminal(runId, userId);
+  async stopRun(userId: string, runId: string, padId?: string): Promise<void> {
+    if (padId) await this.getPad(userId, padId);
+    if (await this.store.ownsRun(userId, runId, padId)) {
+      await this.store.stopPadRun(runId);
+      return;
+    }
+    await this.terminal.killTerminal(runId, userId, padId);
   }
 
   async getRunLogs(
@@ -122,6 +166,10 @@ export class CodePadService {
     done: boolean;
     exitCode: number | null;
   }> {
+    if (await this.store.ownsRun(userId, runId)) {
+      const stored = await this.store.getRunLogs(runId, after);
+      if (stored) return stored;
+    }
     const logs = await this.terminal.getTerminalLogs(runId, userId, after);
     if (!logs) throw new NotFoundException('That run does not exist.');
     return {

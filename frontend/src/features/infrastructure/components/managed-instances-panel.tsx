@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/shared/icon"
 import { notify } from "@/components/feedback"
 
+import { infrastructureUsageSchema } from "@/features/usage/usage"
 import { apiFetch } from "@/lib/api-client"
 
 const planSchema = z.object({
@@ -62,29 +63,6 @@ const createResultSchema = z.object({
   billing: z.object({ principal: z.string(), mode: z.string() }),
 }).passthrough()
 
-const usageSchema = z.object({
-  period: z.object({ start: z.string(), asOf: z.string() }),
-  totals: z.object({
-    instances: z.number(),
-    running: z.number(),
-    samples: z.number(),
-    estimatedMonthlyNgn: z.number(),
-  }),
-  items: z.array(z.object({
-    instanceId: z.string(),
-    plan: z.string(),
-    status: z.string(),
-    unitPriceNgn: z.number(),
-    usage: z.object({
-      averageCpuPct: z.number(),
-      peakRamMb: z.number(),
-      peakDiskGb: z.number(),
-      latestNetworkMb: z.number(),
-      samples: z.number(),
-    }),
-  }).passthrough()).optional(),
-}).passthrough()
-
 function money(value: number) {
   return new Intl.NumberFormat("en-NG", {
     style: "currency",
@@ -96,7 +74,7 @@ function money(value: number) {
 export function ManagedInstancesPanel() {
   const [plans, setPlans] = React.useState<Plan[]>([])
   const [instances, setInstances] = React.useState<ManagedInstance[]>([])
-  const [usage, setUsage] = React.useState<z.infer<typeof usageSchema> | null>(null)
+  const [usage, setUsage] = React.useState<z.infer<typeof infrastructureUsageSchema> | null>(null)
   const [controlPlane, setControlPlane] = React.useState<z.infer<typeof controlPlaneStatusSchema> | null>(null)
   const [planId, setPlanId] = React.useState("")
   const [image, setImage] = React.useState("ubuntu-24.04")
@@ -128,7 +106,7 @@ export function ManagedInstancesPanel() {
       const [availablePlans, listed, reconciled] = await Promise.all([
         apiFetch("/v1/infrastructure/instances/plans", { method: "GET", schema: plansSchema }),
         apiFetch("/v1/infrastructure/instances", { method: "GET", schema: listSchema }),
-        apiFetch("/v1/infrastructure/instances/usage", { method: "GET", schema: usageSchema }),
+        apiFetch("/v1/usage/infrastructure", { method: "GET", schema: infrastructureUsageSchema }),
       ])
       setPlans(availablePlans)
       setInstances(listed.items)
@@ -250,7 +228,6 @@ export function ManagedInstancesPanel() {
             <div><p className="text-xs text-muted-foreground">Instances</p><p className="mt-1 text-lg font-semibold">{usage.totals.instances}</p></div>
             <div><p className="text-xs text-muted-foreground">Running</p><p className="mt-1 text-lg font-semibold">{usage.totals.running}</p></div>
             <div><p className="text-xs text-muted-foreground">Usage samples</p><p className="mt-1 text-lg font-semibold">{usage.totals.samples.toLocaleString()}</p></div>
-            <div><p className="text-xs text-muted-foreground">Estimated monthly compute</p><p className="mt-1 text-lg font-semibold">{money(usage.totals.estimatedMonthlyNgn)}</p></div>
           </div>
           {usage.items && usage.items.length > 0 && (
             <div className="grid gap-2 rounded-xl border border-border/60 p-4">
@@ -261,7 +238,6 @@ export function ManagedInstancesPanel() {
                     <p className="font-medium">{item.plan} · {item.status.toLowerCase()}</p>
                     <p className="truncate text-muted-foreground">{item.instanceId} · {item.usage.samples.toLocaleString()} metric samples</p>
                   </div>
-                  <p className="font-medium tabular-nums">{money(item.unitPriceNgn)}/mo</p>
                 </div>
               ))}
             </div>

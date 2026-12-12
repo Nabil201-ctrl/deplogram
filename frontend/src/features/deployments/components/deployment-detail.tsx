@@ -5,6 +5,7 @@ import Link from "next/link"
 
 import { cn } from "@/lib/utils"
 import { formatDuration, formatRelativeTime, shortSha } from "@/lib/format"
+import { useProjectMetrics } from "@/features/projects/projects"
 import { ApiError } from "@/lib/api-client"
 import { isInProgress, useDeployment, useDeploymentLogs, type Deployment } from "@/features/deployments/deployments"
 import { DeploymentStatus, ElapsedTime, deploymentStatusMeta } from "@/features/deployments/components/deployment-status"
@@ -54,6 +55,8 @@ function DetailSkeleton() {
  */
 export function DeploymentDetail({ deploymentId }: { deploymentId: string }) {
   const { data: deployment, error, isPending, refetch } = useDeployment(deploymentId)
+  const metrics = useProjectMetrics(deployment?.projectId ?? "", "24h", deploymentId)
+  const traffic = metrics.data?.summary
   const logs = useDeploymentLogs(deploymentId)
   const { startRedeploy, startRollback } = useDeploymentActions()
 
@@ -114,7 +117,7 @@ export function DeploymentDetail({ deploymentId }: { deploymentId: string }) {
                 Roll back to this
               </Button>
             )}
-            <Button variant={deployment.live || canRollBack ? "outline" : "default"} disabled={working} onClick={() => void startRedeploy(deployment)}>
+            <Button variant={deployment.live || canRollBack ? "outline" : "default"} disabled={working || deployment.state === "DELETED"} onClick={() => void startRedeploy(deployment)}>
               <Icon name="refresh" />
               Redeploy
             </Button>
@@ -140,6 +143,18 @@ export function DeploymentDetail({ deploymentId }: { deploymentId: string }) {
           </Meta>
         </dl>
       </DeploymentPipeline>
+
+      <section className="grid gap-3" aria-label="Deployment traffic">
+        <h2 className="text-base font-medium">Recorded deployment traffic · last 24 hours</h2>
+        {traffic && traffic.requests > 0 ? (
+          <dl className="grid grid-cols-3 gap-4">
+            <Meta icon="activity" label="Requests">{traffic.requests.toLocaleString()}</Meta>
+            <Meta icon="clock" label="p95 latency">{traffic.p95} ms</Meta>
+            <Meta icon="activity" label="5xx responses">{metrics.data?.statuses.serverError}</Meta>
+          </dl>
+        ) : metrics.isError ? <ErrorState size="compact" title="Deployment traffic didn't load." onRetry={() => metrics.refetch()} /> :
+          <p className="text-sm text-muted-foreground">{metrics.isPending ? "Loading deployment traffic…" : "No requests recorded by the runtime proxy in this period."}</p>}
+      </section>
 
       <section id="logs" aria-labelledby="logs-title" className="grid scroll-mt-20 gap-3">
         <div className="flex items-end justify-between gap-4">

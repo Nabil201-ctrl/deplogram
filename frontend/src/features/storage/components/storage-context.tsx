@@ -113,7 +113,7 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
   const upload = React.useCallback(
     (files: readonly File[], folder = path) => {
       if (files.length === 0) return
-      const limit = usage?.limits.find((l) => l.id === "storage")
+      const limit = usage?.limits.find((l) => l.id === "object_storage")
       const total = files.reduce((sum, f) => sum + f.size, 0)
       if (limit && limit.used + total > limit.limit) {
         notify.error(new Error(`${files.length === 1 ? "This file needs" : "These files need"} ${formatBytes(total)}, and ${formatBytes(Math.max(0, limit.limit - limit.used))} is left on your plan.`), {

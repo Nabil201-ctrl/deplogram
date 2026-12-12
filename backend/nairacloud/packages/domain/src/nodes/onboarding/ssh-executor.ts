@@ -18,6 +18,7 @@ export type SshExecOptions = {
   /** Allocate a PTY so the agent can type into prompts. Off for short read-only commands — a PTY keeps those channels open until timeout. */
   pty?: boolean;
   onLive?: (event: SshLiveEvent) => void;
+  onInputReady?: (write: (input: string) => void) => void;
 };
 
 export type SshConnectOptions = {
@@ -305,7 +306,8 @@ export class SshSession {
         });
         // Tell the remote stdin is closed so a command cannot sit waiting
         // for input. Prompt-answering sessions keep stdin open.
-        if (!usePty && !enableGroqObserver) stream.end();
+        options.onInputReady?.((input) => stream.write(input));
+        if (!usePty && !enableGroqObserver && !options.onInputReady) stream.end();
       });
     });
   }

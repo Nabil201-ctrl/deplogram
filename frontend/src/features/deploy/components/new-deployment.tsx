@@ -164,13 +164,12 @@ export function NewDeployment() {
     })
     draft.clear()
     form.reset(newDeploymentDefaults)
-    if (result.allocation) {
-      notify.success(`Deploying ${result.project.name} on the free tier`, {
-        description: result.allocation.message,
-        duration: 8000,
-      })
+    if (result.deployment.state === "QUEUED") {
+      notify.info(`Deployment queued for ${result.project.name}`, { description: "Follow compute readiness and build progress on the deployment page." })
+    } else if (result.deployment.state === "DEPLOY_FAILED") {
+      notify.warning(`Deployment failed for ${result.project.name}`)
     } else {
-      notify.success(`Deploying ${result.project.name}`, { description: "It's building now — follow along live." })
+      notify.success(`Deploying ${result.project.name}`, { description: "Follow build progress on the deployment page." })
     }
     router.push(deploymentHref(result.deployment))
   }

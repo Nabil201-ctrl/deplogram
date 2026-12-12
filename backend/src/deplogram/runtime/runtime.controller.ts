@@ -9,6 +9,7 @@ import {
   Req,
   Res,
   UnprocessableEntityException,
+  UnauthorizedException,
   All,
 } from '@nestjs/common';
 import type { Request } from 'express';
@@ -75,7 +76,9 @@ export class RuntimeController {
   @ApiResponse({ status: 204, description: 'Log lines ingested' })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project or deployment not found' })
-  async ingest(@Param('projectId') projectId: string, @Body() body: unknown): Promise<void> {
+  async ingest(@Req() req: Request, @Param('projectId') projectId: string, @Body() body: unknown): Promise<void> {
+    const key = process.env.INTERNAL_API_KEY;
+    if (!key || req.get('x-internal-key') !== key) throw new UnauthorizedException('Missing or invalid internal key.');
     if (!isIngestLogInput(body)) {
       throw new UnprocessableEntityException('Invalid log payload.');
     }
@@ -83,7 +86,7 @@ export class RuntimeController {
   }
 
   /** Reverse-proxy a request to the project's live instance and log it as a runtime "request" line. */
-  @All(':projectId/{*rest}')
+  @All(':projectId{/*rest}')
   @HttpCode(200)
   @ApiOperation({ summary: 'Proxy a request to a live project instance' })
   @ApiParam({ name: 'projectId', type: String, example: 'project_bvov4q5amx8v87ea' })
@@ -91,19 +94,25 @@ export class RuntimeController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project or live deployment not found' })
   @ApiResponse({ status: 422, description: 'Project is not live' })
-  async proxy(@Req() req: Request, @Res() res: Response, @Param('projectId') projectId: string, @Param('rest') restPath: string): Promise<void> {
-    const path = restPath ? `/${restPath}` : '/';
+  async proxy(@Req() req: Request, @Res() res: Response, @Param('projectId') projectId: string, @Param('rest') restPath?: string | string[]): Promise<void> {
+    const segments = Array.isArray(restPath) ? restPath : restPath ? [restPath] : [];
+    const search = new URL(req.originalUrl, 'http://runtime.local').search;
+    const path = `/${segments.map(encodeURIComponent).join('/')}${search}`;
+    const headers = { ...req.headers };
+    for (const name of ['cookie', 'authorization', 'host', 'content-length', 'connection', 'transfer-encoding', 'x-internal-key']) {
+      delete headers[name];
+    }
     const result = await this.runtime.proxyRequest(projectId, {
       method: req.method,
       path,
-      headers: Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, String(v ?? '')])),
+      headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, String(v ?? '')])),
       body: req.body ? JSON.stringify(req.body) : null,
     });
 
     res.status(result.status);
     Object.entries(result.headers).forEach(([key, value]) => {
       const lower = key.toLowerCase();
-      if (lower === 'transfer-encoding' || lower === 'connection' || lower === 'content-length') return;
+      if (lower === 'transfer-encoding' || lower === 'connection' || lower === 'content-length' || lower === 'content-encoding' || lower === 'set-cookie') return;
       res.setHeader(key, value);
     });
     res.send(result.body);

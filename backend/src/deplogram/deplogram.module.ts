@@ -6,6 +6,7 @@ import { SecurityController } from './account/security.controller.js';
 import { NotificationsController } from './account/notifications.controller.js';
 import { ActivityModule } from './activity/activity.module.js';
 import { AuthController } from './auth/auth.controller.js';
+import { EmailVerificationService } from './auth/email-verification.service.js';
 import { AuthService } from './auth/auth.service.js';
 import { SessionMiddleware } from './auth/session.middleware.js';
 import { DatabaseService } from './database/database.service.js';
@@ -44,6 +45,7 @@ import { NairaCloudDeploymentService } from './infrastructure/nairacloud-deploym
 import { INFRASTRUCTURE_EXECUTION_PORT } from './infrastructure/infrastructure-execution.port.js';
 import { PlatformDnsService } from './infrastructure/platform-dns.service.js';
 import { FreeTierAllocationService } from './infrastructure/free-tier-allocation.service.js';
+import { ClusterHeartbeatService } from './infrastructure/cluster-heartbeat.service.js';
 import { RuntimeModule } from './runtime/runtime.module.js';
 import { DocsController } from './docs/docs.controller.js';
 import { MigrationsController } from './migrations/migrations.controller.js';
@@ -88,6 +90,7 @@ import { PlansModule } from './plans/plans.module.js';
   ],
   providers: [
     AuthService,
+    EmailVerificationService,
     SessionMiddleware,
     DeploymentService,
     ProjectsService,
@@ -107,12 +110,13 @@ import { PlansModule } from './plans/plans.module.js';
     NairaCloudDeploymentService,
     PlatformDnsService,
     FreeTierAllocationService,
+    ClusterHeartbeatService,
     MigrationsService,
   ],
-  exports: [DatabaseService],
+  exports: [DatabaseService, DeploymentService],
 })
 export class DeplogramModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(SessionMiddleware).forRoutes('*');
+    consumer.apply(SessionMiddleware).forRoutes('{*path}');
   }
 }

@@ -18,8 +18,8 @@ const timeOf = (range: MetricsRange) => (v: string) =>
     : new Date(v).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
 const longTime = (v: string) => new Date(v).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 
-const codepadCpuSeries = [{ key: "cpu", label: "CPU", color: "chart-5" }]
-const codepadMemorySeries = [{ key: "memory", label: "Memory", color: "chart-6" }]
+const codepadCpuSeries = [{ key: "cpu", label: "CPU", color: "chart-5" }] as const
+const codepadMemorySeries = [{ key: "memory", label: "Memory", color: "chart-4" }] as const
 
 function CodePadCharts({
   data,
@@ -53,7 +53,7 @@ function CodePadCharts({
             <ChartCard title="CodePad CPU" icon="cpu" action={<span className="font-mono text-xs">{latestCpu}%</span>}>
               <AreaTimeSeries data={series} series={codepadCpuSeries} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
             </ChartCard>
-            <ChartCard title="CodePad Memory" icon="memory" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} MB</span>}>
+            <ChartCard title="CodePad Memory" icon="cpu" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} MB</span>}>
               <TickMeter value={latestMemory / 512} label="Memory used" className="mt-4" />
               <AreaTimeSeries data={series} series={codepadMemorySeries} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
             </ChartCard>
@@ -65,8 +65,8 @@ function CodePadCharts({
 }
 
 /** CodePad › Metrics: CPU and memory resource usage over time. */
-export default function CodePadMetricsPage({ params }: { params: { padId: string } }) {
-  const { padId } = params
+export default function CodePadMetricsPage({ params }: { params: Promise<{ padId: string }> }) {
+  const { padId } = React.use(params)
   const [range, setRange] = React.useState<MetricsRange>("24h")
   const { data: pad, isPending, isError, error, refetch, isRefetching } = usePad(padId)
   const codePad = useCodePadMetrics(padId, range)

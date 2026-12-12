@@ -7,7 +7,20 @@ import { SshSession, type SshLiveEvent } from '../nodes/onboarding/ssh-executor'
 import { platformInstanceScopeFilter, type PlatformInstanceScope } from '../instances/instances.service';
 
 type Line = { n: number; at: string; level: string; source: string; text: string };
-type Session = { id: string; workspaceId: string; organizationId: string; partnerId: string; instanceId: string; ssh: SshSession; lines: Line[]; done: boolean; exitCode: number | null };
+type Session = {
+  id: string;
+  workspaceId: string;
+  organizationId: string;
+  partnerId: string;
+  instanceId: string;
+  ssh: SshSession;
+  lines: Line[];
+  done: boolean;
+  exitCode: number | null;
+  interactive: boolean;
+  pendingInput: string;
+  write?: (input: string) => void;
+};
 
 @Injectable()
 export class PlatformCommandService {
@@ -28,11 +41,21 @@ export class PlatformCommandService {
     if (!host || !password || !Number.isInteger(port)) throw new AppError('SERVICE_UNAVAILABLE', 'Instance SSH is not available', 503);
     const id = `exec_${randomBytes(18).toString('hex')}`;
     const ssh = new SshSession();
-    const session: Session = { id, workspaceId: scope.workspaceId, organizationId: scope.organizationId, partnerId: scope.partnerId, instanceId, ssh, lines: [], done: false, exitCode: null };
-    this.sessions.set(id, session);
+    const interactive = command === 'bash';
+    const session: Session = {
+      id, workspaceId: scope.workspaceId, organizationId: scope.organizationId, partnerId: scope.partnerId,
+      instanceId, ssh, lines: [], done: false, exitCode: null, interactive, pendingInput: '',
+    };
     await ssh.connect({ host, port, user: 'root', password, timeoutMs: 30_000 });
+    this.sessions.set(id, session);
     void ssh.exec(command, 30 * 60_000, {
       enableGroqObserver: false,
+      pty: interactive,
+      onInputReady: interactive ? (write) => {
+        session.write = write;
+        if (session.pendingInput) write(session.pendingInput);
+        session.pendingInput = '';
+      } : undefined,
       onLive: (event: SshLiveEvent) => {
         if (event.kind !== 'chunk') return;
         for (const text of event.text.split(/(?<=\n)/).filter(Boolean)) session.lines.push({ n: session.lines.length + 1, at: new Date().toISOString(), level: 'info', source: 'app', text });
@@ -47,6 +70,16 @@ export class PlatformCommandService {
   logs(scope: PlatformInstanceScope, sessionId: string, after: number) {
     const session = this.authorize(scope, sessionId);
     return { lines: session.lines.filter((line) => line.n > after), done: session.done, exitCode: session.exitCode };
+  }
+
+  input(scope: PlatformInstanceScope, sessionId: string, input: unknown): void {
+    const session = this.authorize(scope, sessionId);
+    if (!session.interactive || session.done) throw new AppError('BAD_STATE', 'Terminal is not accepting input', 409);
+    if (typeof input !== 'string' || Buffer.byteLength(session.pendingInput) + Buffer.byteLength(input) > 16_384) {
+      throw new AppError('VALIDATION_ERROR', 'Terminal input is too large or invalid', 400);
+    }
+    if (session.write) session.write(input);
+    else session.pendingInput += input;
   }
 
   kill(scope: PlatformInstanceScope, sessionId: string) {

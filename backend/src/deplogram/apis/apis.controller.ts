@@ -38,7 +38,7 @@ import { requireUser } from '../auth/require-auth.js';
  * requests, "Try it", and API keys. Scoped to the signed-in user.
  */
 @ApiTags('apis')
-@ApiCookieAuth('nairacloud_session')
+@ApiCookieAuth('deplogram_session')
 @Controller('v1/apis')
 export class ApisController {
   constructor(private readonly apis: ApisService) {}

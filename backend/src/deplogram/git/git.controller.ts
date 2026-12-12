@@ -16,8 +16,9 @@ import {
   Body,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
+import { githubAuthorizationUrl } from './github-oauth.js';
 import { DatabaseService } from '../database/database.service.js';
 import { DeploymentService } from '../deployments/deployments.service.js';
 import type { GitDetection } from '../types.js';
@@ -90,7 +91,7 @@ export class GitController {
     const repositoryId = payload.repository?.id ? `repo_${payload.repository.id}` : '';
     const fullName = payload.repository?.full_name ?? '';
     const sha = payload.after ?? '';
-    if (!branch || !sha || (!repositoryId && !fullName)) return { accepted: true, ignored: 'payload' };
+    if (!branch || !/^[0-9a-f]{40}$/i.test(sha) || /^0+$/.test(sha) || (!repositoryId && !fullName)) return { accepted: true, ignored: 'payload' };
 
     const projects = await this.store.allProjects();
     let triggered = 0;
@@ -100,6 +101,8 @@ export class GitController {
       if (!project.workspaceId) continue;
       const workspace = await this.store.getWorkspace(project.workspaceId);
       if (!workspace) continue;
+      const repositories = await this.store.getRepositories(workspace.ownerId);
+      if (!repositories.some((repo) => repo.id === repositoryId || (!repositoryId && repo.fullName === fullName))) continue;
       const result = await this.deployments.triggerGitPush(workspace.ownerId, project, {
         sha,
         message: payload.head_commit?.message ?? `Deploy ${sha.slice(0, 7)}`,
@@ -118,7 +121,8 @@ export class GitController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   async connection(@Req() req: Request) {
     const userId = requireUser(req).id;
-    return this.store.getConnection(userId);
+    const { provider, connected, account, lastSyncedAt } = await this.store.getConnection(userId);
+    return { provider, connected, account, lastSyncedAt };
   }
 
   @Post('connection')
@@ -127,28 +131,50 @@ export class GitController {
   @ApiResponse({ status: 200, description: 'Authorize URL', type: GitConnectionResultDto })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 503, description: 'GitHub OAuth is not configured on the API' })
-  async connect(@Req() req: Request) {
+  async connect(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const userId = requireUser(req).id;
     if (!process.env.GITHUB_CLIENT_ID || !process.env.GITHUB_CLIENT_SECRET) {
       throw new ServiceUnavailableException(
         'GitHub OAuth is not configured on this API. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to enable Git connections.',
       );
     }
-    return this.store.connectGit(userId);
+    const state = randomBytes(32).toString('base64url');
+    res.cookie('deplogram_git_state', `${userId}.${state}`, { ...this.oauthCookieOptions(), maxAge: 10 * 60_000 });
+    return { url: githubAuthorizationUrl(state) };
   }
 
   @Get('callback')
   @ApiOperation({ summary: 'GitHub OAuth callback' })
-  async callback(@Query('code') code: string, @Query('state') state: string, @Res() res: Response) {
-    const redirect = process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000';
+  async callback(
+    @Req() req: Request,
+    @Query('code') code: string,
+    @Query('state') state: string,
+    @Res() res: Response,
+  ) {
+    const redirect = new URL('/dashboard/settings/git', process.env.FRONTEND_ORIGIN || 'http://localhost:3000');
+    res.clearCookie('deplogram_git_state', this.oauthCookieOptions());
     try {
-      const { userId, account } = await this.store.githubAuthCallback(code ?? '', state ?? '');
-      // Redirect back to the dashboard with the connected account.
-      return res.redirect(`${redirect}/dashboard/settings/git?connected=1&userId=${encodeURIComponent(userId)}&account=${encodeURIComponent(account)}`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'GitHub connection failed';
-      return res.redirect(`${redirect}/dashboard/settings/git?error=${encodeURIComponent(message)}`);
+      const user = requireUser(req);
+      const expected = req.cookies?.deplogram_git_state;
+      if (!code || !state || expected !== `${user.id}.${state}`) {
+        redirect.searchParams.set('error', 'GitHub authorization expired. Connect again.');
+        return res.redirect(redirect.href);
+      }
+      await this.store.githubAuthCallback(code, user.id);
+      redirect.searchParams.set('connected', '1');
+    } catch {
+      redirect.searchParams.set('error', 'GitHub could not be connected. Try again.');
     }
+    return res.redirect(redirect.href);
+  }
+
+  private oauthCookieOptions() {
+    return {
+      path: '/v1/git/callback',
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL),
+      sameSite: 'lax' as const,
+    };
   }
 
   @Delete('connection')
@@ -216,7 +242,7 @@ export class GitController {
     if (!repositories.some((repository) => repository.id === repositoryId)) {
       throw new NotFoundException('That repository is not available to this account.');
     }
-    return this.store.getBranches(repositoryId);
+    return this.store.getBranches(repositoryId, userId);
   }
 
   @Get('repositories/:repositoryId/detect')

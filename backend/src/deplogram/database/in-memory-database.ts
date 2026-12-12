@@ -1,3 +1,5 @@
+import { githubCallbackUrl } from '../git/github-oauth.js';
+import { randomBytes as secureRandomBytes } from 'node:crypto';
 /**
  * In-memory implementation of the `Database` abstraction.
  *
@@ -167,20 +169,21 @@ export class InMemoryDatabase implements Database {
     string,
     { bytes: ArrayBuffer | null; text: string | null; url: string | null }
   >();
-  private readonly storagePublic = new Map<string, string>();
+  private readonly storageShares = new Map<string, { path: string; expiresAt: string }>();
+  private readonly apiKeyOwners = new Map<string, string>();
   private readonly storageLinks = new Map<string, { path: string; size: number; contentType: string }>();
   readonly pads = new Map<string, CodePad>();
   private readonly runs = new Map<
     string,
-    { startedAt: number; script: { text: string; stream?: 'stdout' | 'stderr'; delay: number }[]; exitCode: number }
+    { padId: string; startedAt: number; script: { text: string; stream?: 'stdout' | 'stderr'; delay: number }[]; exitCode: number }
   >();
 
   private readonly buildLog = new Map<string, BuildLogLine[]>();
   private readonly runtimeLog = new Map<string, RuntimeLogLine[]>();
   private readonly codepadResourceSamples = new Map<string, Array<{ id: string; padId: string; runId: string; cpu: number; memory: number; at: string }>>();
 
-  private webhookEndpoint: WebhookEndpoint | null = null;
-  private webhookRequests: WebhookRequest[] = [];
+  private readonly webhookEndpoints = new Map<string, WebhookEndpoint>();
+  private readonly webhookRequests = new Map<string, WebhookRequest[]>();
   private webhookSeq = 0;
 
   private apiKeys: ApiKey[] = [];
@@ -803,12 +806,14 @@ export class InMemoryDatabase implements Database {
       commitMessage: string;
       author: { name: string; avatarUrl: string | null };
       createdAt?: string;
+      config?: import('../types.js').DeploymentConfigSnapshot;
+      previousLiveId?: string | null;
+      branch?: string;
     },
     id?: string,
   ): Promise<Deployment> {
     const project = this.projects.get(projectId);
     if (!project) throw new Error('Unknown project');
-    const previous = await this.latestDeployment(projectId);
     const deployment: Deployment = {
       id: id ?? newId('dep'),
       projectId,
@@ -819,14 +824,14 @@ export class InMemoryDatabase implements Database {
       commit: {
         sha: options.commitSha,
         message: options.commitMessage,
-        branch: project.branch,
+        branch: options.branch ?? project.branch,
         author: options.author,
       },
       trigger: options.trigger,
       createdAt: options.createdAt ?? isoNow(),
       durationSeconds: null,
       url: null,
-      config: {
+      config: options.config ?? {
         runtimeVersion: project.config.runtimeVersion,
         installCommand: project.config.installCommand ?? null,
         buildCommand: project.config.buildCommand,
@@ -835,7 +840,7 @@ export class InMemoryDatabase implements Database {
         port: project.config.port,
         rootDirectory: project.config.rootDirectory,
       },
-      previousLiveId: previous ? previous.id : null,
+      previousLiveId: options.previousLiveId !== undefined ? options.previousLiveId : project.liveDeploymentId ?? null,
     };
     this.deployments.set(deployment.id, deployment);
     project.state = 'QUEUED';
@@ -1074,8 +1079,11 @@ export class InMemoryDatabase implements Database {
     status: number,
     latencyMs: number,
     path: string,
+    responseBytes?: number,
   ): Promise<void> {
     const point: TrafficPoint = {
+      deploymentId: deployment.id,
+      responseBytes,
       at: new Date().toISOString(),
       projectId: deployment.projectId,
       error,
@@ -1094,8 +1102,8 @@ export class InMemoryDatabase implements Database {
     return this.requests;
   }
 
-  async requestsOfProject(projectId: string): Promise<TrafficPoint[]> {
-    return this.requests.filter((point) => point.projectId === projectId);
+  async requestsOfProject(projectId: string, since?: string, deploymentId?: string): Promise<TrafficPoint[]> {
+    return this.requests.filter(point => point.projectId === projectId && (!since || point.at >= since) && (!deploymentId || point.deploymentId === deploymentId));
   }
 
   async getLiveDeployments(): Promise<Deployment[]> {
@@ -1255,7 +1263,7 @@ export class InMemoryDatabase implements Database {
     return { findOne: async () => null };
   }
 
-  async getBranches(repositoryId: string): Promise<GitBranch[]> {
+  async getBranches(repositoryId: string, userId?: string): Promise<GitBranch[]> {
     return this.branches.get(repositoryId) ?? [];
   }
 
@@ -1390,17 +1398,6 @@ export class InMemoryDatabase implements Database {
     return detectionFor[repositoryId] ?? emptyDetection();
   }
 
-  async connectGit(userId: string): Promise<{ url: string }> {
-    const callback = this.githubCallbackUrl();
-    const params = new URLSearchParams({
-      client_id: process.env.GITHUB_CLIENT_ID ?? '',
-      redirect_uri: callback,
-      scope: 'read:user,user:email,repo',
-      state: userId,
-    });
-    return { url: `https://github.com/login/oauth/authorize?${params.toString()}` };
-  }
-
   async disconnectGit(userId: string): Promise<void> {
     this.gitConnections.delete(userId);
     return undefined;
@@ -1434,14 +1431,8 @@ export class InMemoryDatabase implements Database {
     return [...this.repositories.values()].filter((r) => r.userId === userId);
   }
 
-  private githubCallbackUrl(): string {
-    const configured = process.env.GITHUB_CALLBACK_URL;
-    if (configured) return configured;
-    const host = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000';
-    return `${host}/v1/git/callback`;
-  }
 
-  async githubAuthCallback(code: string, state: string): Promise<{ userId: string; account: string }> {
+  async githubAuthCallback(code: string, userId: string): Promise<{ userId: string; account: string }> {
     // Exchange the OAuth code for a GitHub access token. There is no demo
     // connection: if GitHub OAuth is not configured or the exchange fails we
     // surface an error instead of inventing a repository.
@@ -1457,15 +1448,14 @@ export class InMemoryDatabase implements Database {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
+      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: githubCallbackUrl() }),
+      signal: AbortSignal.timeout(10_000),
     });
     const json: any = await res.json().catch(() => ({}));
     const accessToken: string | null = json.access_token ?? null;
     if (!accessToken) {
       throw new Error(`GitHub authorization failed: ${json.error_description ?? json.error ?? 'no access token returned'}`);
     }
-    const userId = state;
-    if (!userId) throw new Error('GitHub OAuth callback is missing the state (user id)');
     const account = await this.fetchGitHubAccount(accessToken);
     this.gitConnections.set(userId, { connected: true, account, accessToken, lastSyncedAt: null });
     await this.syncRepositories(userId, accessToken);
@@ -1563,9 +1553,9 @@ export class InMemoryDatabase implements Database {
     return Boolean(pad && pad.userId === userId);
   }
 
-  async ownsRun(userId: string, runId: string): Promise<boolean> {
+  async ownsRun(userId: string, runId: string, padId?: string): Promise<boolean> {
     const run = this.runs.get(runId);
-    return Boolean(run);
+    return Boolean(run && (!padId || run.padId === padId) && this.pads.get(run.padId)?.userId === userId);
   }
 
   async listPads(userId: string): Promise<CodePadSummary[]> {
@@ -1680,7 +1670,7 @@ export class InMemoryDatabase implements Database {
     if (!pad) return undefined;
     const runId = newId('run');
     const script = padScript(pad);
-    this.runs.set(runId, { startedAt: Date.now(), script, exitCode: 0 });
+    this.runs.set(runId, { padId: id, startedAt: Date.now(), script, exitCode: 0 });
     return runId;
   }
 
@@ -1902,7 +1892,8 @@ export class InMemoryDatabase implements Database {
 
   async createStorageFolder(path: string): Promise<StorageItem | 'exists' | 'no-parent'> {
     if (this.storage.has(path)) return 'exists';
-    if (!(path === '' || this.storage.get(this.storageParentOf(path))?.kind === 'folder'))
+    const parent = this.storageParentOf(path);
+    if (parent && this.storage.get(parent)?.kind !== 'folder')
       return 'no-parent';
     const now = new Date().toISOString();
     const folder: StorageItem = {
@@ -1922,9 +1913,9 @@ export class InMemoryDatabase implements Database {
     return this.storageView(folder);
   }
 
-  async completeStorageUpload(token: string, bytes: ArrayBuffer | null): Promise<StorageItem | undefined> {
+  async completeStorageUpload(token: string, bytes: ArrayBuffer, workspaceId: string): Promise<StorageItem | undefined> {
     const upload = this.storageLinks.get(token);
-    if (!upload) return undefined;
+    if (!upload || !upload.path.startsWith(workspaceId + '/') || upload.size !== bytes.byteLength) return undefined;
     const { path, size, contentType } = upload;
     this.storageLinks.delete(token);
     return this.addStorageFile(path, size, contentType, bytes);
@@ -1935,9 +1926,9 @@ export class InMemoryDatabase implements Database {
     size: number,
     contentType: string,
   ): Promise<{ uploadUrl: string } | undefined> {
-    const limit = this.storageUsedBytes();
+    const limit = await this.getStorageUsage(path.split('/')[0]);
     if (limit + size > 256 * 1024 * 1024) return undefined;
-    const token = newId('upt');
+    const token = `upt_${secureRandomBytes(24).toString('base64url')}`;
     this.storageLinks.set(token, { path, size, contentType });
     return { uploadUrl: `/v1/storage/uploads/${token}` };
   }
@@ -2018,15 +2009,17 @@ export class InMemoryDatabase implements Database {
     path: string,
     expiresIn: '1h' | '1d' | '7d',
   ): Promise<{ url: string; expiresAt: string } | undefined> {
-    if (!this.storage.get(path)) return undefined;
+    if (this.storage.get(path)?.kind !== 'file') return undefined;
     const ms = { '1h': 3_600_000, '1d': 86_400_000, '7d': 7 * 86_400_000 }[expiresIn];
-    const token = newId('lnk');
-    const publicUrl = `https://files.dpl.app/${encodeURI(path)}?token=${token}`;
-    this.storagePublic.set(path, publicUrl);
-    return {
-      url: publicUrl,
-      expiresAt: new Date(Date.now() + ms).toISOString(),
-    };
+    const token = `slink_${secureRandomBytes(24).toString('base64url')}`;
+    const expiresAt = new Date(Date.now() + ms).toISOString();
+    this.storageShares.set(token, { path, expiresAt });
+    return { url: `/v1/storage/shared/${token}`, expiresAt };
+  }
+
+  async resolveStorageLink(token: string): Promise<string | undefined> {
+    const link = this.storageShares.get(token);
+    return link && link.expiresAt > isoNow() ? link.path : undefined;
   }
 
   async getStorageUsage(workspaceId: string): Promise<number> {
@@ -2184,23 +2177,28 @@ export class InMemoryDatabase implements Database {
 
   // ── webhooks ──────────────────────────────────────────────────────────────────
 
-  async getWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint | null> {
-    return this.webhookEndpoint;
+  async findWebhookWorkspace(url: string): Promise<string | undefined> {
+    return [...this.webhookEndpoints].find(([, endpoint]) => endpoint.url === url)?.[0];
   }
 
-  async rotateWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint> {
-    const token = () => Math.random().toString(36).slice(2, 10);
-    this.webhookEndpoint = { url: `https://hooks.dpl.app/h/${token()}`, createdAt: new Date().toISOString() };
-    this.webhookRequests = [];
-    return this.webhookEndpoint;
+  async getWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint | null> {
+    return this.webhookEndpoints.get(workspaceId) ?? null;
+  }
+
+  async rotateWebhookEndpoint(workspaceId: string, url: string, onlyIfMissing?: boolean): Promise<WebhookEndpoint> {
+    const current = this.webhookEndpoints.get(workspaceId);
+    if (onlyIfMissing && current) return current;
+    const endpoint = { url, createdAt: isoNow() };
+    this.webhookEndpoints.set(workspaceId, endpoint);
+    return endpoint;
   }
 
   async listWebhookRequests(workspaceId: string): Promise<WebhookRequest[]> {
-    return this.webhookRequests.slice(0, 50);
+    return this.webhookRequests.get(workspaceId) ?? [];
   }
 
   async clearWebhookRequests(workspaceId: string): Promise<void> {
-    this.webhookRequests = [];
+    this.webhookRequests.delete(workspaceId);
   }
 
   async captureWebhookRequest(
@@ -2209,18 +2207,18 @@ export class InMemoryDatabase implements Database {
   ): Promise<WebhookRequest> {
     const id = `wh_${++this.webhookSeq}${Math.random().toString(36).slice(2, 4)}`;
     const entry: WebhookRequest = { ...request, id, receivedAt: new Date().toISOString() };
-    this.webhookRequests = [entry, ...this.webhookRequests];
+    this.webhookRequests.set(workspaceId, [entry, ...(this.webhookRequests.get(workspaceId) ?? [])].slice(0, 50));
     return entry;
   }
 
-  async getWebhookRequest(id: string): Promise<WebhookRequest | undefined> {
-    return this.webhookRequests.find((r) => r.id === id);
+  async getWebhookRequest(workspaceId: string, id: string): Promise<WebhookRequest | undefined> {
+    return this.webhookRequests.get(workspaceId)?.find((r) => r.id === id);
   }
 
   // ── APIs ─────────────────────────────────────────────────────────────────────
 
   async listApiKeys(userId: string): Promise<ApiKey[]> {
-    return [...this.apiKeys];
+    return this.apiKeys.filter((key) => this.apiKeyOwners.get(key.id) === userId);
   }
 
   async createApiKey(userId: string, input: NewApiKey): Promise<CreatedApiKey> {
@@ -2237,11 +2235,13 @@ export class InMemoryDatabase implements Database {
       createdBy: user ? user.name : 'you',
     };
     this.apiKeys = [key, ...this.apiKeys];
+    this.apiKeyOwners.set(key.id, userId);
     return { ...key, secret };
   }
 
-  async revokeApiKey(id: string): Promise<boolean> {
-    const found = this.apiKeys.some((k) => k.id === id);
+  async revokeApiKey(userId: string, id: string): Promise<boolean> {
+    if (this.apiKeyOwners.get(id) !== userId) return false;
+    const found = this.apiKeyOwners.delete(id);
     this.apiKeys = this.apiKeys.filter((k) => k.id !== id);
     return found;
   }

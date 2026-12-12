@@ -359,9 +359,10 @@ export class ClustersService {
     opts: { role?: string; orgId?: string } = {},
   ) {
     const [app, plan, user] = await Promise.all([
-      AppModel.findOne({ $or: [{ _id: dto.appId }, { slug: dto.appId }] }).lean(),
-      PlanModel.findById(dto.planId).lean(),
-      UserModel.findById(userId).lean(),
+      AppModel.findOne({ $or: [{ _id: dto.appId }, { slug: dto.appId }] })
+        .lean<{ status: string; slug: string; dependencies?: Array<{ key: string; managedPriceUsd?: number }> }>(),
+      PlanModel.findById(dto.planId).lean<{ status: string }>(),
+      UserModel.findById(userId).lean<{ orgId?: string; organizationId?: string }>(),
     ]);
     if (!app) throw new AppError('NOT_FOUND', 'App not found', 404);
     if (app.status === 'DISABLED') throw new AppError('APP_DISABLED', 'This app is not available', 400);
@@ -381,7 +382,7 @@ export class ClustersService {
       });
     }
 
-    const organizationId = opts.orgId || String((user as any).orgId ?? (user as any).organizationId ?? '');
+    const organizationId = opts.orgId || String(user.orgId ?? user.organizationId ?? '');
     if (!organizationId) {
       throw new AppError('ORGANIZATION_REQUIRED', 'An organization is required to provision this instance', 400);
     }
@@ -395,8 +396,10 @@ export class ClustersService {
       managedServices: dto.managedServices,
     });
 
+    if (!result) throw new AppError('PROVISIONING_UNAVAILABLE', 'No instance was returned for this marketplace app', 503);
+
     const managed = new Set(dto.managedServices ?? []);
-    const monthlyExtraUsd = ((app.dependencies ?? []) as any[])
+    const monthlyExtraUsd = (app.dependencies ?? [])
       .filter((dependency) => managed.has(dependency.key))
       .reduce((total, dependency) => total + Number(dependency.managedPriceUsd ?? 0), 0);
 

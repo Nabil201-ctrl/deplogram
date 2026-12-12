@@ -32,6 +32,8 @@ export function deploymentStatusMeta(state: Deployment["state"], live = true): {
       return { label: "Build failed", tone: "danger", motion: "still" }
     case "DEPLOY_FAILED":
       return { label: "Deploy failed", tone: "danger", motion: "still" }
+    case "DELETED":
+      return { label: "Deleted", tone: "muted", motion: "still" }
     case "CRASHED":
       return { label: "Crashed", tone: "danger", motion: "alert" }
   }

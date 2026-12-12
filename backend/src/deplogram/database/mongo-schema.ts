@@ -27,6 +27,7 @@ export const MONGO_SCHEMA: Record<string, MongoIndexDefinition[]> = {
   deployments: [
     { keys: { projectId: 1, createdAt: -1 }, options: { name: 'deployments_project_created' } },
     { keys: { projectId: 1, live: 1 }, options: { name: 'deployments_project_live' } },
+    { keys: { state: 1, reconcileAfter: 1, createdAt: 1 }, options: { name: 'deployments_pending_reconciliation' } },
   ],
   repositories: [
     { keys: { userId: 1, id: 1 }, options: { unique: true, name: 'repositories_user_id_unique' } },
@@ -35,6 +36,7 @@ export const MONGO_SCHEMA: Record<string, MongoIndexDefinition[]> = {
   branches: [{ keys: { repositoryId: 1, name: 1 }, options: { unique: true, name: 'branches_repository_name_unique' } }],
   activity: [{ keys: { workspaceId: 1, at: -1 }, options: { name: 'activity_workspace_at' } }],
   requests: [
+    { keys: { recordedAt: 1 }, options: { name: 'requests_retention', expireAfterSeconds: 61 * 86400 } },
     { keys: { deploymentId: 1, at: -1 }, options: { name: 'requests_deployment_at' } },
     { keys: { projectId: 1, at: -1 }, options: { name: 'requests_project_at' } },
   ],
@@ -45,6 +47,8 @@ export const MONGO_SCHEMA: Record<string, MongoIndexDefinition[]> = {
     { keys: { path: 1 }, options: { unique: true, name: 'storage_items_path_unique' } },
     { keys: { kind: 1, createdAt: -1 }, options: { name: 'storage_items_kind_created' } },
   ],
+  webhookEndpoints: [{ keys: { url: 1 }, options: { unique: true, name: "webhook_capture_url" } }],
+  webhookRequests: [{ keys: { workspaceId: 1, receivedAt: -1 }, options: { name: "webhook_requests_workspace_received" } }],
   storage_links: [
     { keys: { token: 1 }, options: { unique: true, name: 'storage_links_token_unique' } },
     { keys: { itemId: 1 }, options: { name: 'storage_links_item' } },

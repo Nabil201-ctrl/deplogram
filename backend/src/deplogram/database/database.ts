@@ -170,10 +170,6 @@ export interface GitInstallation {
   settingsUrl: string;
 }
 
-export interface GitConnectionResult {
-  url: string;
-}
-
 export interface NotificationSettings {
   email: string;
   events: Record<string, boolean>;
@@ -347,6 +343,9 @@ export abstract class Database {
       commitMessage: string;
       author: { name: string; avatarUrl: string | null };
       createdAt?: string;
+      config?: import('../types.js').DeploymentConfigSnapshot;
+      previousLiveId?: string | null;
+      branch?: string;
     },
     id?: string,
   ): Promise<Deployment>;
@@ -410,16 +409,17 @@ export abstract class Database {
     status: number,
     latencyMs: number,
     path: string,
+    responseBytes?: number,
   ): Promise<void>;
   abstract getRequests(): Promise<TrafficPoint[]>;
-  abstract requestsOfProject(projectId: string): Promise<TrafficPoint[]>;
+  abstract requestsOfProject(projectId: string, since?: string, deploymentId?: string): Promise<TrafficPoint[]>;
   abstract getLiveDeployments(): Promise<Deployment[]>;
 
   // ── git ──────────────────────────────────────────────────────────────────────
 
   abstract getConnection(userId: string): Promise<GitConnection>;
   abstract getRepositories(userId: string, q?: string): Promise<GitRepository[]>;
-  abstract getBranches(repositoryId: string): Promise<GitBranch[]>;
+  abstract getBranches(repositoryId: string, userId?: string): Promise<GitBranch[]>;
   abstract getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer>;
   abstract detect(
     userId: string,
@@ -427,15 +427,14 @@ export abstract class Database {
     branch: string,
     rootDirectory?: string,
   ): Promise<GitDetection>;
-  abstract connectGit(userId: string): Promise<GitConnectionResult>;
   abstract disconnectGit(userId: string): Promise<void>;
   abstract getGitInstallations(userId: string): Promise<GitInstallation[]>;
-  abstract githubAuthCallback(code: string, state: string): Promise<{ userId: string; account: string }>;
+  abstract githubAuthCallback(code: string, userId: string): Promise<{ userId: string; account: string }>;
 
   // ── CodePad ──────────────────────────────────────────────────────────────────
 
   abstract ownsPad(userId: string, id: string): Promise<boolean>;
-  abstract ownsRun(userId: string, runId: string): Promise<boolean>;
+  abstract ownsRun(userId: string, runId: string, padId?: string): Promise<boolean>;
   abstract listPads(userId: string): Promise<CodePadSummary[]>;
   abstract getPad(id: string): Promise<CodePad | undefined>;
   abstract createPad(
@@ -504,7 +503,8 @@ export abstract class Database {
   ): Promise<StorageItem | 'exists' | 'no-parent'>;
   abstract completeStorageUpload(
     token: string,
-    bytes: ArrayBuffer | null,
+    bytes: ArrayBuffer,
+    workspaceId: string,
   ): Promise<StorageItem | undefined>;
   abstract createStorageUpload(
     path: string,
@@ -524,6 +524,7 @@ export abstract class Database {
   abstract downloadStorage(
     path: string,
   ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined>;
+  abstract resolveStorageLink(token: string): Promise<string | undefined>;
   abstract createStorageLink(
     path: string,
     expiresIn: '1h' | '1d' | '7d',
@@ -537,15 +538,16 @@ export abstract class Database {
 
   // ── webhooks ─────────────────────────────────────────────────────────────────
 
+  abstract findWebhookWorkspace(url: string): Promise<string | undefined>;
   abstract getWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint | null>;
-  abstract rotateWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint>;
+  abstract rotateWebhookEndpoint(workspaceId: string, url: string, onlyIfMissing?: boolean): Promise<WebhookEndpoint>;
   abstract listWebhookRequests(workspaceId: string): Promise<WebhookRequest[]>;
   abstract clearWebhookRequests(workspaceId: string): Promise<void>;
   abstract captureWebhookRequest(
     workspaceId: string,
     request: Omit<WebhookRequest, 'id' | 'receivedAt'>,
   ): Promise<WebhookRequest>;
-  abstract getWebhookRequest(id: string): Promise<WebhookRequest | undefined>;
+  abstract getWebhookRequest(workspaceId: string, id: string): Promise<WebhookRequest | undefined>;
 
   // ── linked infrastructure providers ──────────────────────────────────────────
   /** Immutable mapping used during the legacy infrastructure migration. */
@@ -575,7 +577,7 @@ export abstract class Database {
 
   abstract listApiKeys(userId: string): Promise<ApiKey[]>;
   abstract createApiKey(userId: string, input: NewApiKey): Promise<CreatedApiKey>;
-  abstract revokeApiKey(id: string): Promise<boolean>;
+  abstract revokeApiKey(userId: string, id: string): Promise<boolean>;
   abstract getApiUsage(): Promise<ApiUsage>;
   abstract listApiRequests(api?: ApiId): Promise<ApiRequest[]>;
   abstract tryApi(

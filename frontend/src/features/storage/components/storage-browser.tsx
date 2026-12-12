@@ -429,7 +429,7 @@ function rulerTicks(limit: number) {
 function UsageStrip() {
   const { data } = useUsage()
   const entered = useEntered()
-  const limit = data?.limits.find((l) => l.id === "storage")
+  const limit = data?.limits.find((l) => l.id === "object_storage")
   if (!data || !limit) return <Skeleton className="h-[146px] rounded-xl" />
 
   const tone = limitTone(limit.used / limit.limit)
@@ -969,7 +969,7 @@ function PublicAddress({ url }: { url: string }) {
         className="w-full"
         onClick={() =>
           void navigator.clipboard
-            .writeText(url)
+            .writeText(new URL(url, window.location.origin).href)
             .then(() => notify.success("Address copied", { description: "It works for anyone, until the folder is made private." }))
             .catch(() => notify.error(new Error("Your browser blocked copying."), { title: "Couldn't copy" }))
         }
@@ -1007,8 +1007,9 @@ function FileDetails({
   const share = async (expiresIn: LinkExpiry) => {
     try {
       const created = await createLink.mutateAsync({ path: item.path, expiresIn })
-      setLink(created)
-      await navigator.clipboard.writeText(created.url).catch(() => {})
+      const url = new URL(created.url, API_URL || window.location.origin).href
+      setLink({ ...created, url })
+      await navigator.clipboard.writeText(url)
       notify.success("Link copied", { description: `Works until ${expiryFormat.format(new Date(created.expiresAt))}.` })
     } catch (caught) {
       notify.error(caught, { title: "Couldn't create a link" })
@@ -1082,7 +1083,7 @@ function FileDetails({
 
       <div className="grid gap-2">
         {item.publicUrl ? (
-          <PublicAddress url={item.publicUrl} />
+          <PublicAddress url={`${API_URL}${item.publicUrl}`} />
         ) : (
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button className="w-full" loading={createLink.isPending} />}>

@@ -62,9 +62,10 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
   const step = (id: BuildStep["id"]) => steps.find((s) => s.id === id)
   const failedAt = { BUILD_FAILED: "build", DEPLOY_FAILED: "deploy", CRASHED: "live" }[state as string]
   const order = ["source", "build", "deploy", "live"]
-  const reached = { QUEUED: 1, BUILDING: 1, BUILT: 2, DEPLOYING: 2, RUNNING: 3, BUILD_FAILED: 1, DEPLOY_FAILED: 2, CRASHED: 3 }[state]
+  const reached = { QUEUED: 1, BUILDING: 1, BUILT: 2, DEPLOYING: 2, RUNNING: 3, BUILD_FAILED: 1, DEPLOY_FAILED: 2, CRASHED: 3, DELETED: -1 }[state]
   const stateOf = (id: string): NodeState => {
     const i = order.indexOf(id)
+    if (state === "DELETED") return "skipped"
     if (failedAt === id) return "failed"
     if (failedAt && i > order.indexOf(failedAt)) return "skipped"
     if (i < reached) return "done"

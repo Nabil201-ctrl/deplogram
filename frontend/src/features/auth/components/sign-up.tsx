@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 
 import { useSignUp, useSendOtp, useViewer } from "@/features/auth/session"
+import { API_URL } from "@/lib/api-client"
 import { notify } from "@/components/feedback"
 import { Icon } from "@/components/shared/icon"
 import { Logo } from "@/components/shared/logo"
@@ -46,17 +47,21 @@ export function SignUp() {
       return setFieldError("Passwords do not match. Please re-enter your password.")
     }
 
-    if (password.length < 10) {
-      return setFieldError("Password must be at least 10 characters long.")
+    if (password.length < 12 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password)) {
+      return setFieldError("Use at least 12 characters with uppercase and lowercase letters and a number.")
     }
 
     setAwaitingVerification(true)
     signUp.mutate(
       { email: email.trim(), password, name: name.trim() },
       {
-        onSuccess: () => {
-          // Account created — send a verification code and go to the OTP page.
-          sendOtp.mutate({ email: email.trim() }, { onSuccess: () => router.replace(`/verify-email?email=${encodeURIComponent(email.trim())}`) })
+        onSuccess: async () => {
+          try {
+            await sendOtp.mutateAsync()
+          } catch (caught) {
+            notify.error(caught, { title: "Couldn't send a verification code" })
+          }
+          router.replace("/verify-email")
         },
         onError: (caught) => {
           setAwaitingVerification(false)
@@ -88,7 +93,7 @@ export function SignUp() {
               variant="outline"
               className="w-full justify-center"
               onClick={() => {
-                window.location.href = `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/v1/auth/google/sign-in`;
+                window.location.href = `${API_URL}/v1/auth/google/sign-in`;
               }}
               disabled={signUp.isPending}
             >
@@ -186,7 +191,7 @@ export function SignUp() {
               </div>
             )}
 
-            <Button type="submit" size="lg" className="mt-1 w-full" loading={signUp.isPending} disabled={!name.trim() || !email.trim() || !password || password !== confirmPassword}>
+            <Button type="submit" size="lg" className="mt-1 w-full" loading={signUp.isPending || sendOtp.isPending} disabled={awaitingVerification || !name.trim() || !email.trim() || !password || password !== confirmPassword}>
               Create account
             </Button>
 

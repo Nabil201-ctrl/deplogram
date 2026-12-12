@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 
 import { signInRefusal, useSignIn, useViewer } from "@/features/auth/session"
+import { API_URL } from "@/lib/api-client"
 import { notify } from "@/components/feedback"
 import { Icon } from "@/components/shared/icon"
 import { Logo } from "@/components/shared/logo"
@@ -98,7 +99,7 @@ export function SignIn() {
                   variant="outline"
                   className="w-full justify-center"
                   onClick={() => {
-                    window.location.href = `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/v1/auth/google/sign-in`;
+                    window.location.href = `${API_URL}/v1/auth/google/sign-in`;
                   }}
                   disabled={signIn.isPending}
                 >

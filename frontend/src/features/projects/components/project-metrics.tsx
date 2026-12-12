@@ -28,7 +28,8 @@ const latencySeries: ChartSeries<"p95" | "p50">[] = [
 function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
   const series = data.series.map((s) => ({ date: s.t, ...s }))
   const xFormat = timeOf(range)
-  const latestMemory = data.series.at(-1)?.memory ?? 0
+  const computeSeries = series.filter(point => point.samples === undefined || point.samples > 0)
+  const latestMemory = computeSeries.at(-1)?.memory ?? 0
   const total = Object.values(data.statuses).reduce((a, b) => a + b, 0)
   return (
     <div className="grid gap-4">
@@ -37,9 +38,9 @@ function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
       )}
       <StatGroup>
         <Stat label="Requests" value={formatCompact(data.summary.requests)} hint={`in the last ${range}`} />
-        <Stat label="Error rate" value={formatPercent(data.summary.errorRate, 2)} hint="5xx responses" />
-        <Stat label="p95 latency" value={`${data.summary.p95}`} unit="ms" hint="95% of requests faster" />
-        <Stat label="Uptime" value={formatPercent(data.summary.uptime, 2)} hint="health checks answered" />
+        <Stat label="Error rate" value={data.summary.requests ? formatPercent(data.summary.errorRate, 2) : "—"} hint="5xx responses" />
+        <Stat label="p95 latency" value={data.summary.requests ? String(data.summary.p95) : "—"} unit="ms" hint="95% of requests faster" />
+        <Stat label="Responses without a server error" value={data.summary.requests ? formatPercent(data.summary.uptime, 2) : "—"} hint="Recorded HTTP responses" />
       </StatGroup>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -51,12 +52,12 @@ function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
         </ChartCard>
         {data.compute?.available && (
           <>
-            <ChartCard title="CPU" icon="cpu" action={<span className="font-mono text-xs">{data.compute.cpuLimit > 0 ? `${data.compute.cpuLimit} vCPU` : "Compute"}</span>}>
-              <AreaTimeSeries data={series} series={[{ key: "cpu", label: "CPU", color: "chart-2" }]} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
+            <ChartCard title="Instance CPU" icon="cpu" action={<span className="font-mono text-xs">{data.compute.cpuLimit > 0 ? `${data.compute.cpuLimit} vCPU` : "Compute"}</span>}>
+              <AreaTimeSeries data={computeSeries} series={[{ key: "cpu", label: "CPU", color: "chart-2" }]} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
             </ChartCard>
-            <ChartCard title="Memory" icon="server" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} / {data.memoryLimit} MB</span>}>
+            <ChartCard title="Instance memory" icon="server" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} / {data.memoryLimit} MB</span>}>
               <TickMeter value={latestMemory / Math.max(1, data.memoryLimit)} label="Memory used" className="mt-4" />
-              <AreaTimeSeries data={series} series={[{ key: "memory", label: "Memory", color: "chart-2" }]} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
+              <AreaTimeSeries data={computeSeries} series={[{ key: "memory", label: "Memory", color: "chart-2" }]} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
             </ChartCard>
           </>
         )}
@@ -93,13 +94,13 @@ function Charts({ data, range }: { data: Metrics; range: MetricsRange }) {
 }
 
 const codepadCpuSeries: ChartSeries<"cpu">[] = [{ key: "cpu", label: "CPU", color: "chart-5" }]
-const codepadMemorySeries: ChartSeries<"memory">[] = [{ key: "memory", label: "Memory", color: "chart-6" }]
+const codepadMemorySeries: ChartSeries<"memory">[] = [{ key: "memory", label: "Memory", color: "chart-4" }]
 
 function CodePadCharts({ data, range }: { data: { range: string; summary: { avgCpu: number; peakCpu: number; avgMemory: number; peakMemory: number; sampleCount: number }; series: Array<{ t: string; cpu: number; memory: number }> }; range: MetricsRange }) {
   const series = data.series.map((s) => ({ date: s.t, ...s }))
   const xFormat = timeOf(range)
   const latestCpu = data.series.at(-1)?.cpu ?? 0
-  const latestMemory = data.series.at(-1)?.memory ?? 0
+  const latestMemory = series.at(-1)?.memory ?? 0
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       {data.summary.sampleCount === 0 ? (
@@ -117,7 +118,7 @@ function CodePadCharts({ data, range }: { data: { range: string; summary: { avgC
             <ChartCard title="CodePad CPU" icon="cpu" action={<span className="font-mono text-xs">{latestCpu}%</span>}>
               <AreaTimeSeries data={series} series={codepadCpuSeries} format={(v) => `${Math.round(v)}%`} xFormat={xFormat} tooltipLabelFormat={longTime} height={180} />
             </ChartCard>
-            <ChartCard title="CodePad Memory" icon="memory" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} MB</span>}>
+            <ChartCard title="CodePad Memory" icon="cpu" action={<span className="font-mono text-xs">{formatNumber(latestMemory)} MB</span>}>
               <TickMeter value={latestMemory / 512} label="Memory used" className="mt-4" />
               <AreaTimeSeries data={series} series={codepadMemorySeries} format={(v) => `${Math.round(v)} MB`} xFormat={xFormat} tooltipLabelFormat={longTime} height={150} />
             </ChartCard>

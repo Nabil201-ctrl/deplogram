@@ -190,8 +190,26 @@ export class StorageController {
   @ApiResponse({ status: 404, description: 'File not found' })
   async download(@Req() req: ExpressRequest, @Res() res: ExpressResponse, @Query('path') path: string) {
     const userId = requireUser(req).id;
-    const result = await this.storage.download(userId, path ?? '');
+    this.sendDownload(res, await this.storage.download(userId, path ?? ''));
+  }
+
+  @Get('public')
+  @ApiOperation({ summary: 'Download a file from a public folder' })
+  async publicDownload(
+    @Res() res: ExpressResponse, @Query('workspace') workspace: string, @Query('path') path: string,
+  ) {
+    this.sendDownload(res, await this.storage.downloadPublic(workspace, path));
+  }
+
+  @Get('shared/:token')
+  @ApiOperation({ summary: 'Download a file using an expiring share link' })
+  async sharedDownload(@Res() res: ExpressResponse, @Param('token') token: string) {
+    this.sendDownload(res, await this.storage.downloadShared(token));
+  }
+
+  private sendDownload(res: ExpressResponse, result: Awaited<ReturnType<StorageService['downloadShared']>>) {
     if (!result?.bytes) throw new NotFoundException('That file could not be found.');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Type', result.contentType ?? 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(result.name ?? 'file')}"`);
     res.setHeader('Content-Length', result.bytes.byteLength.toString());

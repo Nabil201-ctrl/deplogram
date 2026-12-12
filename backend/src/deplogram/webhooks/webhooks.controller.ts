@@ -1,4 +1,5 @@
 import {
+  All,
   Body,
   Controller,
   Delete,
@@ -45,8 +46,8 @@ export class WebhooksController {
   @ApiResponse({ status: 200, description: 'Capture URL', type: WebhookEndpointDto })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   async endpoint(@Req() req: Request) {
-    const workspaceId = requireUser(req).id;
-    return this.webhooks.endpoint(workspaceId);
+    const userId = requireUser(req).id;
+    return this.webhooks.endpoint(userId, req);
   }
 
   @Post('endpoint')
@@ -55,8 +56,14 @@ export class WebhooksController {
   @ApiResponse({ status: 200, description: 'New capture URL', type: WebhookEndpointDto })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   async rotate(@Req() req: Request) {
-    const workspaceId = requireUser(req).id;
-    return this.webhooks.rotate(workspaceId);
+    const userId = requireUser(req).id;
+    return this.webhooks.rotate(userId, req);
+  }
+
+  @All('capture/:token{/*path}')
+  @HttpCode(204)
+  async capture(@Req() req: Request, @Param('token') token: string) {
+    await this.webhooks.capture(token, req);
   }
 
   @Get('requests')
@@ -65,8 +72,8 @@ export class WebhooksController {
   @ApiResponse({ status: 200, description: 'Captured requests', type: Object })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   async list(@Req() req: Request) {
-    const workspaceId = requireUser(req).id;
-    return this.webhooks.list(workspaceId);
+    const userId = requireUser(req).id;
+    return this.webhooks.list(userId);
   }
 
   @Delete('requests')
@@ -75,8 +82,8 @@ export class WebhooksController {
   @ApiResponse({ status: 204, description: 'Requests cleared' })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   async clear(@Req() req: Request) {
-    const workspaceId = requireUser(req).id;
-    await this.webhooks.clear(workspaceId);
+    const userId = requireUser(req).id;
+    await this.webhooks.clear(userId);
   }
 
   @Post('test')
@@ -86,8 +93,8 @@ export class WebhooksController {
   @ApiResponse({ status: 201, description: 'The sample request', type: WebhookRequestDto })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   async test(@Req() req: Request, @Body() body: WebhookTestDto) {
-    const workspaceId = requireUser(req).id;
-    return this.webhooks.test(workspaceId, body.sample);
+    const userId = requireUser(req).id;
+    return this.webhooks.test(userId, body.sample);
   }
 
   @Post('requests/:id/replay')
@@ -100,7 +107,7 @@ export class WebhooksController {
   @ApiResponse({ status: 404, description: 'Request not found' })
   @ApiResponse({ status: 422, description: 'Not a public URL' })
   async replay(@Req() req: Request, @Param('id') id: string, @Body() body: ReplayDto) {
-    const workspaceId = requireUser(req).id;
-    return this.webhooks.replay(workspaceId, id, body.url);
+    const userId = requireUser(req).id;
+    return this.webhooks.replay(userId, id, body.url);
   }
 }

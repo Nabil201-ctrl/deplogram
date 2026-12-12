@@ -1,55 +1,91 @@
-import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import type { Request } from 'express';
 
 import { DatabaseService } from '../database/database.service.js';
 import type { WebhookSample } from '../types.js';
+import { replayWebhook } from './replay-webhook.js';
+
+const capturePrefix = '/v1/webhooks/capture/';
 
 @Injectable()
 export class WebhooksService {
   constructor(private readonly store: DatabaseService) {}
 
-  async endpoint(workspaceId: string) {
-    let endpoint = await this.store.getWebhookEndpoint(workspaceId);
-    // A workspace always has a capture URL: create one on first read instead of
-    // answering 404 and leaving the tester with a permanent skeleton.
-    if (!endpoint) endpoint = await this.store.rotateWebhookEndpoint(workspaceId);
-    return endpoint;
+  async endpoint(userId: string, req: Request) {
+    const { id } = await this.store.currentWorkspace(userId);
+    const endpoint = await this.store.getWebhookEndpoint(id)
+      ?? await this.store.rotateWebhookEndpoint(id, this.newPath(), true);
+    return this.withOrigin(endpoint, req);
   }
 
-  async rotate(workspaceId: string) {
-    return this.store.rotateWebhookEndpoint(workspaceId);
+  async rotate(userId: string, req: Request) {
+    const { id } = await this.store.currentWorkspace(userId);
+    return this.withOrigin(await this.store.rotateWebhookEndpoint(id, this.newPath()), req);
   }
 
-  async list(workspaceId: string) {
-    return { items: await this.store.listWebhookRequests(workspaceId) };
+  async capture(token: string, req: Request) {
+    if (!/^[a-f0-9]{48}$/.test(token)) throw new NotFoundException('Capture endpoint not found.');
+    const endpoint = capturePrefix + token;
+    const workspaceId = await this.store.findWebhookWorkspace(endpoint);
+    if (!workspaceId) throw new NotFoundException('Capture endpoint not found.');
+
+    const url = new URL(req.originalUrl, 'http://capture.local');
+    const headers: [string, string][] = [];
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      headers.push([req.rawHeaders[i].toLowerCase(), req.rawHeaders[i + 1]]);
+    }
+    const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    await this.store.captureWebhookRequest(workspaceId, {
+      method: req.method,
+      path: url.pathname.slice(endpoint.length) || '/',
+      query: [...url.searchParams],
+      headers,
+      body: bytes.toString('utf8'),
+      contentType: req.get('content-type') ?? null,
+      size: bytes.byteLength,
+      ip: req.ip ?? '',
+    });
   }
 
-  async clear(workspaceId: string) {
-    await this.store.clearWebhookRequests(workspaceId);
+  async list(userId: string) {
+    const { id } = await this.store.currentWorkspace(userId);
+    return { items: await this.store.listWebhookRequests(id) };
   }
 
-  async test(workspaceId: string, sample: WebhookSample) {
-    const request = await this.store.captureWebhookRequest(workspaceId, {
+  async clear(userId: string) {
+    const { id } = await this.store.currentWorkspace(userId);
+    await this.store.clearWebhookRequests(id);
+  }
+
+  async test(userId: string, sample: WebhookSample) {
+    const { id } = await this.store.currentWorkspace(userId);
+    const body = JSON.stringify({ event: 'test', source: sample });
+    return this.store.captureWebhookRequest(id, {
       method: 'POST',
       path: '/',
       query: [],
       headers: [['content-type', 'application/json']],
-      body: JSON.stringify({ event: 'test', source: sample }),
+      body,
       contentType: 'application/json',
-      size: Buffer.byteLength(JSON.stringify({ event: 'test', source: sample })),
+      size: Buffer.byteLength(body),
       ip: '0.0.0.0',
     });
-    return request;
   }
 
-  async replay(workspaceId: string, id: string, url: string) {
-    const request = await this.store.getWebhookRequest(id);
+  async replay(userId: string, id: string, url: string) {
+    const workspace = await this.store.currentWorkspace(userId);
+    const request = await this.store.getWebhookRequest(workspace.id, id);
     if (!request) throw new NotFoundException('That request is gone.');
-    if (!/^https?:\/\//.test(url)) {
-      throw new UnprocessableEntityException('Use a full address starting with https://');
-    }
-    if (/localhost|127\.0\.0\.1/.test(url)) {
-      throw new UnprocessableEntityException("NairaCloud can't reach localhost — use a public address or a tunnel.");
-    }
-    return { status: 200, durationMs: 0, error: null };
+    return replayWebhook(request, url);
+  }
+
+  private newPath() {
+    return capturePrefix + randomBytes(24).toString('hex');
+  }
+
+  private withOrigin(endpoint: { url: string; createdAt: string }, req: Request) {
+    const origin = process.env.PUBLIC_API_URL || `${req.protocol}://${req.get('host')}`;
+    return { ...endpoint, url: new URL(endpoint.url, origin).href };
   }
 }

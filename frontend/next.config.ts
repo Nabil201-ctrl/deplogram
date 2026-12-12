@@ -12,7 +12,9 @@ const nextConfig: NextConfig = {
   async rewrites() {
     const target = process.env.API_PROXY_TARGET?.replace(/\/$/, "");
     if (!target) return [];
-    return [{ source: "/v1/:path*", destination: `${target}/v1/:path*` }];
+    return ["/v1/:path*", "/auth/otp/:path*"].map((source) => ({
+      source, destination: `${target}${source}`,
+    }));
   },
   // Pages retired with the MVP rescope (Oct 2026). Temporary, so they can come back after launch.
   async redirects() {

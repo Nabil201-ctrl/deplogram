@@ -82,7 +82,7 @@ export class TerminalController {
     @Body() body: SendInputDto,
   ): Promise<void> {
     const userId = requireUser(req).id;
-    await this.terminal.sendInput(sessionId, userId, body.input);
+    await this.terminal.sendInput(sessionId, userId, body.input, padId);
   }
 
   @Get(':padId/terminal/:sessionId/output')
@@ -101,7 +101,7 @@ export class TerminalController {
     @Query('after') after?: string,
   ): Promise<TerminalLogsDto> {
     const userId = requireUser(req).id;
-    const result = await this.terminal.getTerminalLogs(sessionId, userId, Number(after ?? 0));
+    const result = await this.terminal.getTerminalLogs(sessionId, userId, Number(after ?? 0), padId);
     if (!result) throw new NotFoundException('That terminal session does not exist.');
     return result;
   }
@@ -151,6 +151,6 @@ export class TerminalController {
     @Param('sessionId') sessionId: string,
   ): Promise<void> {
     const userId = requireUser(req).id;
-    await this.terminal.killTerminal(sessionId, userId);
+    await this.terminal.killTerminal(sessionId, userId, padId);
   }
 }

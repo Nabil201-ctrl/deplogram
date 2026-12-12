@@ -70,7 +70,7 @@ export interface InfrastructureExecutionPort {
   execInstanceStart(instanceId: string, command: string, workspaceId?: string): Promise<{ sessionId: string }>;
 
   /** Send input bytes to a remote command session's stdin. */
-  execInstanceInput(sessionId: string, input: string): Promise<void>;
+  execInstanceInput(sessionId: string, input: string, workspaceId?: string): Promise<void>;
 
   /** Poll output lines from a remote command session after the given cursor. */
   execInstanceLogs(

@@ -1,5 +1,7 @@
+import { ownsDomain } from '../projects/custom-domain-dns.js';
 import { Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureResource, InfrastructureResourceStatus } from '../database/database.js';
@@ -9,6 +11,10 @@ import { PlatformDnsService } from './platform-dns.service.js';
 import { INFRASTRUCTURE_EXECUTION_PORT } from './infrastructure-execution.port.js';
 import type { InfrastructureExecutionPort } from './infrastructure-execution.port.js';
 import type { Deployment, BuildLogLine, Project } from '../types.js';
+
+function shellQuote(value: string): string {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
 
 function normalizeInstanceStatus(status: string | undefined): InfrastructureResourceStatus {
   switch ((status ?? '').toLowerCase()) {
@@ -80,7 +86,10 @@ export class NairaCloudDeploymentService {
 
     const config = deployment.config;
     const isStatic = project.runtime === 'static' || project.runtime === 'vite';
-    const outputDirectory = (config.outputDirectory ?? (isStatic ? 'dist' : null))?.trim() || null;
+    const outputDirectory = (config.outputDirectory ?? (project.runtime === 'vite' ? 'dist' : isStatic ? '.' : null))?.trim() || null;
+    if (outputDirectory && (posix.isAbsolute(outputDirectory) || outputDirectory.split('/').includes('..'))) {
+      throw new UnprocessableEntityException('Use a build output directory inside the project.');
+    }
 
     // Runtime defaults so backend projects don't need manual config.
     const defaultStartCommand = project.runtime === 'node' ? 'npm start'
@@ -95,7 +104,7 @@ export class NairaCloudDeploymentService {
       : null;
 
     const startCommand = isStatic
-      ? `python3 -m http.server "$PORT" --directory ${outputDirectory ?? 'dist'}`
+      ? `python3 -m http.server "$PORT" --directory ${shellQuote(outputDirectory ?? '.')}`
       : (config.startCommand?.trim() ?? defaultStartCommand);
     const port = config.port ?? defaultPort ?? (isStatic ? 3000 : null);
     if (!startCommand || !port || port < 1 || port > 65535) {
@@ -112,19 +121,7 @@ export class NairaCloudDeploymentService {
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
 
-    // Resolve the workspace's canonical shared cluster on every deploy.
-    // This also migrates legacy projects away from the former one-instance-
-    // per-project allocation without provisioning another cluster.
-    const allocation = await this.freeTier.allocate(userId, project.name);
-    const targetResourceId = allocation.resource.id;
-    if (project.target.resourceId !== targetResourceId) {
-      await this.database.updateProjectTarget(project.id, {
-        provider: 'nairacloud',
-        resourceId: targetResourceId,
-        label: allocation.resource.name,
-      });
-    }
-
+    const targetResourceId = project.target.resourceId;
     const readiness = await this.ensureInstanceReady(workspace.id, targetResourceId);
     if (readiness === 'provisioning') {
       // Free-tier instance is still being created. Keep the deployment queued;
@@ -133,11 +130,11 @@ export class NairaCloudDeploymentService {
       return { releaseId: null, status: 'PROVISIONING' };
     }
     const resource = readiness;
-    const isCodepadRepo = project.repository.startsWith('codepad_');
+    const isCodepadRepo = project.repository.startsWith('codepad_') || project.repository.startsWith('pad_');
     let repository;
     if (!isCodepadRepo) {
       repository = (await db.getRepositories(userId)).find(
-        (candidate) => candidate.id === project.repository,
+        (candidate) => candidate.id === project.repository || candidate.fullName === project.repository,
       );
       if (!repository) {
         throw new UnprocessableEntityException(
@@ -146,48 +143,44 @@ export class NairaCloudDeploymentService {
       }
     }
 
-    // Resolve placeholder commit SHA to the latest commit on the branch
-    if (deployment.commit.sha === '0'.repeat(40)) {
-      const repos = await db.getRepositories(userId);
-      const repo = repos.find((r) => r.id === project.repository);
-      if (repo) {
-        const connection = await db.getCollection('gitConnections').findOne({ userId });
-        const accessToken = connection?.accessToken;
-        if (accessToken) {
-          const [owner, repoName] = repo.fullName.split('/');
-          try {
-            const response = await fetch(
-              `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/commits/${encodeURIComponent(deployment.commit.branch)}`,
-              {
-                headers: {
-                  Authorization: `Bearer ${accessToken}`,
-                  'User-Agent': 'deplogram-backend',
-                  Accept: 'application/vnd.github+json',
-                },
-              }
-            );
-            if (response.ok) {
-              const data = await response.json();
-              if (data.sha) deployment.commit.sha = data.sha;
-            }
-          } catch {
-            // If we can't resolve the SHA, let the archive fetch fail naturally
-          }
-        }
+    // Older queued deployments used a placeholder. Pin it once before submission.
+    if (repository && /^0{40}$/.test(deployment.commit.sha)) {
+      const branch = (await this.database.getBranches(repository.id, userId))
+        .find((candidate) => candidate.name === deployment.commit.branch);
+      if (!branch?.commit.sha || /^0+$/.test(branch.commit.sha)) {
+        throw new UnprocessableEntityException('That GitHub branch has no deployable commit.');
       }
+      const updated = await this.database.getCollection('deployments').findOneAndUpdate(
+        { id: deployment.id, 'commit.sha': deployment.commit.sha },
+        { $set: { 'commit.sha': branch.commit.sha } },
+        { returnDocument: 'after', projection: { commit: 1 } },
+      );
+      const commit = updated?.commit ?? (await db.getDeployment(deployment.id))?.commit;
+      if (!commit?.sha || /^0+$/.test(commit.sha)) {
+        throw new UnprocessableEntityException('That deployment no longer has a deployable commit.');
+      }
+      deployment = { ...deployment, commit };
     }
 
     const sourceArchive = await db.getRepositoryArchive(
       userId,
-      project.repository,
+      repository?.id ?? project.repository,
       deployment.commit.sha,
     );
+    if (!sourceArchive.length || sourceArchive.length > 25 * 1024 * 1024) {
+      throw new UnprocessableEntityException('The source archive must be between 1 byte and 25 MiB.');
+    }
     const env = Object.fromEntries(
       (project.env ?? [])
         .filter((item) => item.value !== null)
         .map((item) => [item.key, item.value as string]),
     );
-    const customDomains = config.customDomains ?? null;
+    const customDomains = (config.customDomains ?? []).filter(domain => project.config.customDomains?.includes(domain));
+    for (const domain of customDomains) {
+      if (!await ownsDomain(domain, project.id)) {
+        throw new UnprocessableEntityException(`Publish the project verification TXT record for ${domain} before deploying.`);
+      }
+    }
     const response = await this.execution.submitRelease({
       deploymentId: deployment.id,
       instanceId: resource.legacyResourceId!,
@@ -197,7 +190,7 @@ export class NairaCloudDeploymentService {
       sha256: createHash('sha256').update(sourceArchive).digest('hex'),
       installCommand: config.installCommand ?? undefined,
       buildCommand: config.buildCommand ?? undefined,
-      outputDirectory: outputDirectory ?? undefined,
+      outputDirectory: outputDirectory === '.' ? undefined : outputDirectory ?? undefined,
       rootDirectory: config.rootDirectory ?? '',
       stripTopLevel: true,
       env,
@@ -243,19 +236,6 @@ export class NairaCloudDeploymentService {
         'This deployment target is not a managed NairaCloud instance.',
       );
     }
-    if (resource.status === 'running') return resource;
-    if (resource.status === 'stopped') {
-      await this.controlPlane.actionInstance(resource.legacyResourceId, 'start', workspaceId);
-      const updated = await db.updateInfrastructureResourceStatus(workspaceId, resource.id, 'provisioning');
-      if (updated) resource = updated;
-      return 'provisioning';
-    }
-    if (resource.status === 'failed' || resource.status === 'deleting') {
-      throw new UnprocessableEntityException(
-        'The compute instance for this deployment is no longer available. Redeploy to allocate a new one.',
-      );
-    }
-
     // Ask NairaCloud for the authoritative lifecycle status. Provisioning is
     // asynchronous, so the first submit can arrive before the instance is up.
     try {
@@ -277,6 +257,11 @@ export class NairaCloudDeploymentService {
     }
 
     if (resource.status === 'running') return resource;
+    if (resource.status === 'stopped') {
+      await this.controlPlane.actionInstance(resource.legacyResourceId!, 'start', workspaceId);
+      await db.updateInfrastructureResourceStatus(workspaceId, resource.id, 'provisioning');
+      return 'provisioning';
+    }
     if (resource.status === 'failed' || resource.status === 'deleting') {
       throw new UnprocessableEntityException(
         'The compute instance for this deployment failed to provision. Redeploy to try again.',
@@ -306,7 +291,6 @@ export class NairaCloudDeploymentService {
     }
     const db = this.database.engine;
     await db.setDeploymentProviderReleaseId(rollbackDeployment.id, response.id);
-    if (target.url) await this.persistProductionUrl(target.projectId, rollbackDeployment.id, target.url);
     await db.finishDeployment(rollbackDeployment.id, 'DEPLOYING');
     return { releaseId: response.id, status: response.status };
   }
@@ -356,7 +340,7 @@ export class NairaCloudDeploymentService {
 
   /** Reconcile the dashboard state with the authoritative NairaCloud release. */
   async sync(deployment: Deployment, userId?: string): Promise<Deployment> {
-    if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED'].includes(deployment.state)) {
+    if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED', 'DELETED'].includes(deployment.state)) {
       return deployment;
     }
 
@@ -366,23 +350,22 @@ export class NairaCloudDeploymentService {
     if (!deployment.providerReleaseId) {
       if (!userId || !['QUEUED', 'DEPLOYING'].includes(deployment.state)) return deployment;
       const db = this.database.engine;
-      const project = await db.getProject(deployment.projectId);
+      let project = await db.getProject(deployment.projectId);
       if (!project) return deployment;
 
-      // Free tier: allocate (or reuse) one shared instance per workspace,
-      // capped at 3 projects per instance.
-      if (!project.target || project.target.provider !== 'nairacloud') {
+      if (!project.target) {
         try {
           const allocation = await this.freeTier.allocate(userId, project.name);
-          await this.database.updateProjectTarget(project.id, {
+          const updated = await this.database.updateProjectTarget(project.id, {
             provider: 'nairacloud',
             resourceId: allocation.resource.id,
+            label: allocation.resource.name,
           });
-          const updated = await this.database.getProject(project.id);
-          if (!updated?.target) return deployment;
+          if (!updated) return deployment;
+          project = updated;
         } catch (error) {
           this.logger.warn(
-            `Free-tier allocation deferred for deployment ${deployment.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
+            `Compute allocation deferred for deployment ${deployment.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
           );
           return (await db.getDeployment(deployment.id)) ?? deployment;
         }
@@ -412,65 +395,14 @@ export class NairaCloudDeploymentService {
       const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspace.id);
       const db = this.database.engine;
 
-      // Resolve instance hostname + public node IP for automatic platform DNS.
-      let instanceHostname: string | null = null;
-      let instanceIp: string | null = null;
-      let instanceIpv6: string | null = null;
-      const project = await db.getProject(deployment.projectId);
-      if (project?.target?.provider === 'nairacloud' && project.target.resourceId) {
-        try {
-          const resource = await db.getInfrastructureResource(workspace.id, project.target.resourceId);
-          if (resource?.legacyResourceId) {
-            const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspace.id);
-            instanceHostname = instance.hostname ?? null;
-            // The instance address is the guest's private container IP; DNS
-            // records must target the node's public address instead.
-            instanceIp = instance.nodeIp ?? null;
-            instanceIpv6 = instance.nodeIpv6 ?? null;
-          }
-        } catch {
-          // instance lookup is best-effort
-        }
-      }
-
-      if ((release.status === 'ACTIVE' || release.status === 'SUPERSEDED') && release.url) {
-        await this.persistProductionUrl(deployment.projectId, deployment.id, release.url);
-      }
       if (release.status === 'ACTIVE' && release.isActive) {
-        await db.finishDeployment(deployment.id, 'RUNNING');
-        await db.markLive(deployment.projectId, deployment.id);
-        // NairaCloud performs the release health check on the user's instance,
-        // outside Deplogram's HTTP process. Keep that successful probe in the
-        // same access-log stream used by the metrics page so a newly activated
-        // project does not incorrectly appear to have no requests at all.
-        await db.appendRequest(
-          deployment,
-          false,
-          'unknown',
-          200,
-          0,
-          project?.config?.healthPath?.trim() || '/',
-        );
-        // Auto-create platform DNS A/AAAA records for the live hostname.
-        if (instanceHostname && instanceIp && project) {
-          const customDomains = project.config?.customDomains ?? [];
-          const routes: { label: string; originPort: number; customDomains?: string[] }[] = [
-            {
-              label: 'web',
-              originPort: project.config?.port ?? 3000,
-              customDomains,
-            },
-          ];
-          try {
-            await this.platformDns.syncInstance(
-              { id: deployment.id, hostname: instanceHostname },
-              routes,
-              instanceIp,
-              instanceIpv6,
-            );
-          } catch {
-            // DNS is best-effort; deployment is already live.
-          }
+        if (release.url && (!deployment.live || !deployment.url)) {
+          await this.persistProductionUrl(deployment.projectId, deployment.id, release.url);
+        }
+        if (!deployment.live || deployment.state !== 'RUNNING') {
+          await db.finishDeployment(deployment.id, 'RUNNING');
+          await db.markLive(deployment.projectId, deployment.id);
+          await this.syncHostedDns(deployment.id, workspace.id, release);
         }
       } else if (release.status === 'ACTIVE' || release.status === 'SUPERSEDED') {
         await db.finishDeployment(deployment.id, 'RUNNING');
@@ -501,35 +433,33 @@ export class NairaCloudDeploymentService {
   async syncDeploymentDns(deploymentId: string, workspaceId: string): Promise<void> {
     const deployment = await this.database.engine.getDeployment(deploymentId);
     if (!deployment) throw new NotFoundException('Deployment not found.');
-    const project = await this.database.engine.getProject(deployment.projectId);
-    if (!project) throw new NotFoundException('Project not found.');
-    if (!project?.target?.provider || !project.target.resourceId) {
-      throw new NotFoundException('Project has no NairaCloud infrastructure target.');
+    if (!deployment.providerReleaseId) throw new NotFoundException('Deployment has no provider release.');
+    const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspaceId);
+    if (release.status === 'ACTIVE' && release.isActive) {
+      await this.syncHostedDns(deploymentId, workspaceId, release);
     }
-    const resource = await this.database.engine.getInfrastructureResource(workspaceId, project.target.resourceId);
-    if (!resource?.legacyResourceId) throw new NotFoundException('Instance not found.');
-    const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspaceId);
-    const instanceHostname = instance.hostname ?? null;
-    const instanceIp = instance.nodeIp ?? null;
-    const instanceIpv6 = instance.nodeIpv6 ?? null;
-    if (!instanceHostname || !instanceIp) return;
-    const customDomains = project.config?.customDomains ?? [];
-    const routes: { label: string; originPort: number; customDomains?: string[] }[] = [
-      {
-        label: 'web',
-        originPort: project.config?.port ?? 3000,
-        customDomains,
-      },
-    ];
+  }
+
+  private async syncHostedDns(
+    deploymentId: string,
+    workspaceId: string,
+    release: Awaited<ReturnType<NairaCloudControlPlaneClient['getRelease']>>,
+  ) {
+    if (!this.platformDns.enabled || !release.instanceId) return;
     try {
+      const instance = await this.controlPlane.getInstance(release.instanceId, workspaceId);
+      if (!instance.hostname || (!instance.nodeIp && !instance.nodeIpv6)) return;
+      const host = release.url ? new URL(release.url).hostname : '';
+      const suffix = `-${instance.hostname}.nairacloud.xyz`;
+      const label = release.routeLabel || (host.endsWith(suffix) ? host.slice(0, -suffix.length) : 'web');
       await this.platformDns.syncInstance(
-        { id: deploymentId, hostname: instanceHostname },
-        routes,
-        instanceIp,
-        instanceIpv6,
+        { id: deploymentId, hostname: instance.hostname },
+        [{ label }],
+        instance.nodeIp,
+        instance.nodeIpv6,
       );
-    } catch {
-      // DNS is best-effort; deployment is already live.
+    } catch (error) {
+      this.logger.warn(`DNS sync failed for ${deploymentId}: ${error instanceof Error ? error.message : 'unknown error'}`);
     }
   }
 }

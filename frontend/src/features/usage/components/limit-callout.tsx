@@ -22,10 +22,6 @@ const consequence: Record<UsageLimit["id"], { reached: string; near: string }> =
     reached: "Traffic to your projects may be slowed until your limit resets.",
     near: "Traffic may be slowed once you reach the limit, until it resets.",
   },
-  storage: {
-    reached: "Uploads are paused. Delete files you no longer need to make room.",
-    near: "Uploads pause when you reach the limit.",
-  },
   build_artifact_storage: {
     reached: "New builds are paused until old build artifacts are cleared or your plan is upgraded.",
     near: "Build artifact storage is nearly full.",

@@ -220,6 +220,9 @@ export class DatabaseService implements OnModuleInit {
       commitMessage: string;
       author: { name: string; avatarUrl: string | null };
       createdAt?: string;
+      config?: import('../types.js').DeploymentConfigSnapshot;
+      previousLiveId?: string | null;
+      branch?: string;
     },
     id?: string,
   ): Promise<import('../types.js').Deployment> {
@@ -306,14 +309,15 @@ export class DatabaseService implements OnModuleInit {
     status: number,
     latencyMs: number,
     path: string,
+    responseBytes?: number,
   ): Promise<void> {
-    return this.db.appendRequest(deployment, error, city, status, latencyMs, path);
+    return this.db.appendRequest(deployment, error, city, status, latencyMs, path, responseBytes);
   }
   getRequests(): Promise<import('../types.js').TrafficPoint[]> {
     return this.db.getRequests();
   }
-  requestsOfProject(projectId: string): Promise<import('../types.js').TrafficPoint[]> {
-    return this.db.requestsOfProject(projectId);
+  requestsOfProject(projectId: string, since?: string, deploymentId?: string): Promise<import('../types.js').TrafficPoint[]> {
+    return this.db.requestsOfProject(projectId, since, deploymentId);
   }
   getLiveDeployments(): Promise<import('../types.js').Deployment[]> {
     return this.db.getLiveDeployments();
@@ -333,8 +337,8 @@ export class DatabaseService implements OnModuleInit {
   getCollection(name: string) {
     return this.db.getCollection(name);
   }
-  getBranches(repositoryId: string): Promise<import('../types.js').GitBranch[]> {
-    return this.db.getBranches(repositoryId);
+  getBranches(repositoryId: string, userId?: string): Promise<import('../types.js').GitBranch[]> {
+    return this.db.getBranches(repositoryId, userId);
   }
   detect(
     userId: string,
@@ -343,9 +347,6 @@ export class DatabaseService implements OnModuleInit {
     rootDirectory = '',
   ): Promise<import('../types.js').GitDetection> {
     return this.db.detect(userId, repositoryId, branch, rootDirectory);
-  }
-  connectGit(userId: string): Promise<{ url: string }> {
-    return this.db.connectGit(userId);
   }
   disconnectGit(userId: string): Promise<void> {
     return this.db.disconnectGit(userId);
@@ -361,8 +362,8 @@ export class DatabaseService implements OnModuleInit {
   }[]> {
     return this.db.getGitInstallations(userId);
   }
-  githubAuthCallback(code: string, state: string): Promise<{ userId: string; account: string }> {
-    return this.db.githubAuthCallback(code, state);
+  githubAuthCallback(code: string, userId: string): Promise<{ userId: string; account: string }> {
+    return this.db.githubAuthCallback(code, userId);
   }
 
   // ── CodePad ──────────────────────────────────────────────────────────────────
@@ -370,8 +371,8 @@ export class DatabaseService implements OnModuleInit {
   ownsPad(userId: string, id: string): Promise<boolean> {
     return this.db.ownsPad(userId, id);
   }
-  ownsRun(userId: string, runId: string): Promise<boolean> {
-    return this.db.ownsRun(userId, runId);
+  ownsRun(userId: string, runId: string, padId?: string): Promise<boolean> {
+    return this.db.ownsRun(userId, runId, padId);
   }
   listPads(userId: string): Promise<import('./database.js').CodePadSummary[]> {
     return this.db.listPads(userId);
@@ -483,8 +484,8 @@ export class DatabaseService implements OnModuleInit {
   createStorageFolder(path: string): Promise<import('../types.js').StorageItem | 'exists' | 'no-parent'> {
     return this.db.createStorageFolder(path);
   }
-  completeStorageUpload(token: string, bytes: ArrayBuffer | null): Promise<import('../types.js').StorageItem | undefined> {
-    return this.db.completeStorageUpload(token, bytes);
+  completeStorageUpload(token: string, bytes: ArrayBuffer, workspaceId: string): Promise<import('../types.js').StorageItem | undefined> {
+    return this.db.completeStorageUpload(token, bytes, workspaceId);
   }
   createStorageUpload(
     path: string,
@@ -516,6 +517,9 @@ export class DatabaseService implements OnModuleInit {
   ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
     return this.db.downloadStorage(path);
   }
+  resolveStorageLink(token: string): Promise<string | undefined> {
+    return this.db.resolveStorageLink(token);
+  }
   createStorageLink(
     path: string,
     expiresIn: '1h' | '1d' | '7d',
@@ -525,11 +529,14 @@ export class DatabaseService implements OnModuleInit {
 
   // ── webhooks ─────────────────────────────────────────────────────────────────
 
+  findWebhookWorkspace(url: string): Promise<string | undefined> {
+    return this.db.findWebhookWorkspace(url);
+  }
   getWebhookEndpoint(workspaceId: string): Promise<import('../types.js').WebhookEndpoint | null> {
     return this.db.getWebhookEndpoint(workspaceId);
   }
-  rotateWebhookEndpoint(workspaceId: string): Promise<import('../types.js').WebhookEndpoint> {
-    return this.db.rotateWebhookEndpoint(workspaceId);
+  rotateWebhookEndpoint(workspaceId: string, url: string, onlyIfMissing?: boolean): Promise<import('../types.js').WebhookEndpoint> {
+    return this.db.rotateWebhookEndpoint(workspaceId, url, onlyIfMissing);
   }
   listWebhookRequests(workspaceId: string): Promise<import('../types.js').WebhookRequest[]> {
     return this.db.listWebhookRequests(workspaceId);
@@ -543,8 +550,8 @@ export class DatabaseService implements OnModuleInit {
   ): Promise<import('../types.js').WebhookRequest> {
     return this.db.captureWebhookRequest(workspaceId, request);
   }
-  getWebhookRequest(id: string): Promise<import('../types.js').WebhookRequest | undefined> {
-    return this.db.getWebhookRequest(id);
+  getWebhookRequest(workspaceId: string, id: string): Promise<import('../types.js').WebhookRequest | undefined> {
+    return this.db.getWebhookRequest(workspaceId, id);
   }
 
   // ── linked infrastructure providers ──────────────────────────────────────────
@@ -612,8 +619,8 @@ export class DatabaseService implements OnModuleInit {
   createApiKey(userId: string, input: import('../types.js').NewApiKey): Promise<import('../types.js').CreatedApiKey> {
     return this.db.createApiKey(userId, input);
   }
-  revokeApiKey(id: string): Promise<boolean> {
-    return this.db.revokeApiKey(id);
+  revokeApiKey(userId: string, id: string): Promise<boolean> {
+    return this.db.revokeApiKey(userId, id);
   }
   getApiUsage(): Promise<import('../types.js').ApiUsage> {
     return this.db.getApiUsage();

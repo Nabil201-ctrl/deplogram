@@ -120,14 +120,30 @@ export class DeploymentController {
 
   @Delete(':id')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Delete a deployment and free its instance capacity' })
+  @ApiOperation({ summary: 'Delete a completed, inactive deployment' })
   @ApiParam({ name: 'id', type: String, example: 'dep_live' })
-  @ApiResponse({ status: 200, description: 'Deployment deleted and instance capacity freed', type: Object })
+  @ApiResponse({ status: 200, description: 'Deployment deleted', type: Object })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Deployment not found' })
+  @ApiResponse({ status: 409, description: 'Deployment is live or in progress' })
   async deleteDeployment(@Req() req: Request, @Param('id') id: string) {
     const userId = requireUser(req).id;
     return this.deployments.deleteDeployment(id, userId);
+  }
+
+  @Post('internal/reconcile')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Internal: reconcile one pending deployment' })
+  async reconcilePending(@Req() req: Request) {
+    this.requireInternalKey(req);
+    return this.deployments.reconcileNext();
+  }
+
+  private requireInternalKey(req: Request): void {
+    const expectedKey = process.env.INTERNAL_API_KEY;
+    if (!expectedKey || req.get('x-internal-key') !== expectedKey) {
+      throw new UnauthorizedException('Missing or invalid internal key');
+    }
   }
 
   /** Internal endpoint called by NairaCloud after a release is activated to
@@ -143,10 +159,7 @@ export class DeploymentController {
     @Req() req: Request,
     @Param('id') id: string,
   ) {
-    const internalKey = req.headers['x-internal-key'];
-    if (internalKey !== process.env.INTERNAL_API_KEY) {
-      throw new UnauthorizedException('Missing or invalid internal key');
-    }
+    this.requireInternalKey(req);
     const deployment = await this.db.getDeployment(id);
     if (!deployment) throw new NotFoundException('Deployment not found.');
     const project = await this.db.getProject(deployment.projectId);

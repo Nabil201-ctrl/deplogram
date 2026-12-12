@@ -57,9 +57,17 @@ These routes use the normal Deplogram session and current workspace; no NairaClo
 | POST | /v1/infrastructure/instances | Create an instance through the platform billing principal |
 | POST | /v1/infrastructure/instances/:id/actions | Start, stop, or restart a workspace-owned instance |
 | DELETE | /v1/infrastructure/instances/:id | Queue deletion of a workspace-owned instance |
-| GET | /v1/infrastructure/instances/usage | Reconcile and return monthly workspace usage |
+| GET | /v1/usage/infrastructure | Reconcile and return monthly workspace usage |
 
 A generated root password is returned once by the create response. The dashboard displays it once for the user to save. NairaCloud stores only its encrypted form.
+
+## GitHub and release progression
+
+Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_CALLBACK_URL` on Deplogram. Register the public API origin plus `/v1/git/callback` with the GitHub OAuth App. The frontend and the callback must use the same public API origin so they share the OAuth state cookie.
+
+For push-to-deploy, configure a repository Push webhook with JSON content at the API's `/v1/git/webhook` and set `GITHUB_WEBHOOK_SECRET` to the same secret. Linking an OAuth account grants repository access.
+
+Standalone Deplogram checks pending deployments in the background. Serverless deployments can call `POST /v1/deployments/internal/reconcile` on a schedule using `x-internal-key` set to Deplogram's `INTERNAL_API_KEY`. Each call claims one pending deployment. NairaCloud advances submitted releases through its existing worker and activates the route after health checks pass.
 
 ## NairaCloud private API
 
@@ -76,6 +84,9 @@ All routes below require the HMAC guard and are excluded from public API-key aut
 | POST | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/instances/:id/actions |
 | DELETE | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/instances/:id |
 | GET | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/usage |
+| POST | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/releases |
+| GET | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/releases/:id |
+| POST | /internal/v1/platform/workspaces/:workspaceId/organizations/:organizationId/releases/:id/rollback |
 
 All mutations call the existing NairaCloud instance service and provisioning queue. No second scheduler or provider execution path was introduced.
 
@@ -85,10 +96,10 @@ Configure the same service ID and secret on both services. Generate a strong sec
 
 Deplogram:
 
-    NAIRACLOUD_CONTROL_PLANE_URL=https://api.nairacloud.xyz
-    NAIRACLOUD_SERVICE_ID=deplogram-platform
-    NAIRACLOUD_SERVICE_SECRET=<same-32-byte-or-stronger-secret>
-    NAIRACLOUD_CONTROL_PLANE_TIMEOUT_MS=8000
+    NAIRACLOUD_API_URL=https://private-control-plane.example
+    DEPLOGRAM_SERVICE_ID=deplogram-platform
+    DEPLOGRAM_SERVICE_SECRET=<same-32-byte-or-stronger-secret>
+    NAIRACLOUD_API_TIMEOUT_MS=8000
 
 NairaCloud:
 

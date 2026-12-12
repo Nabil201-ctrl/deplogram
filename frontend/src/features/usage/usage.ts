@@ -28,6 +28,7 @@ export const usageSchema = z.object({
   /** Requests by weekday (Mon first) and hour of day, UTC — 7 rows × 24 columns. */
   trafficByHour: z.array(z.array(z.number()).length(24)).length(7),
   /** Share of the period every running deployment answered health checks, 0–1. */
+  periodRequests: z.number().optional(),
   uptime: z.number(),
   /** Real CPU/RAM series over the last 24h, measured by the compute provider. */
   compute: z.object({
@@ -65,7 +66,6 @@ export const infrastructureUsageSchema = z.object({
     instances: z.number(),
     running: z.number(),
     samples: z.number(),
-    estimatedMonthlyNgn: z.number(),
   }),
   items: z.array(z.object({
     instanceId: z.string(),

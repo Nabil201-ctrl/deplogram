@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation"
 
 import { formatRelativeTime } from "@/lib/format"
-import { isInProgress, useRedeploy, useRollback, type Deployment } from "@/features/deployments/deployments"
+import { isInProgress, useDeleteDeployment, useRedeploy, useRollback, type Deployment } from "@/features/deployments/deployments"
 import { Icon } from "@/components/shared/icon"
 import { notify, useConfirm } from "@/components/feedback"
 import type { RowAction } from "@/components/data-table"
@@ -38,6 +38,7 @@ export function useDeploymentActions() {
   const router = useRouter()
   const redeploy = useRedeploy()
   const rollback = useRollback()
+  const remove = useDeleteDeployment()
 
   const startRedeploy = async (d: Deployment) => {
     let created: Deployment | undefined
@@ -61,18 +62,37 @@ export function useDeploymentActions() {
   }
 
   const startRollback = async (d: Deployment) => {
+    let created: Deployment | undefined
     const confirmed = await confirm({
       title: `Roll back ${d.projectName} to ${d.commit.sha}?`,
-      description: "Creates a rollback deployment using this release's saved configuration. Production traffic must not switch until the deployment runner restores it and health checks pass.",
+      description: "Restores the selected release and switches traffic after the candidate passes its health checks.",
       details: <CommitDetails deployment={d} />,
       confirmLabel: "Roll back",
       icon: "undo",
       action: async () => {
-        await rollback.mutateAsync(d.id)
+        created = (await rollback.mutateAsync(d.id)).deployment
       },
     })
-    if (!confirmed) return
-    notify.success("Rollback request recorded", { description: `${d.projectName} · ${d.commit.sha}. No traffic switch was performed; rollback execution is not enabled yet.` })
+    if (!confirmed || !created) return
+    const next = created
+    const action = { label: "View logs", onClick: () => router.push(logsHref(next)) }
+    if (next.state === "DEPLOY_FAILED") {
+      notify.warning("Rollback failed", { action })
+      return
+    }
+    notify.success(next.live ? "Rollback is live" : "Rollback started", { action })
+  }
+
+  const deleteDeployment = async (deployment: Deployment) => {
+    const confirmed = await confirm({
+      title: "Delete this deployment?",
+      description: "This release will no longer be available for redeploy or rollback.",
+      details: <CommitDetails deployment={deployment} />,
+      confirmLabel: "Delete deployment",
+      tone: "destructive",
+      action: () => remove.mutateAsync(deployment.id).then(() => undefined),
+    })
+    if (confirmed) notify.success("Deployment deleted")
   }
 
   const rowActions = (deployment: Deployment): RowAction[] => [
@@ -87,10 +107,13 @@ export function useDeploymentActions() {
           (error) => notify.error(error, { title: "Couldn't copy" })
         ),
     },
-    ...(isInProgress(deployment.state) ? [] : [{ label: "Redeploy", icon: "refresh" as const, separated: true, onSelect: () => void startRedeploy(deployment) }]),
+    ...(isInProgress(deployment.state) || deployment.state === "DELETED" ? [] : [{ label: "Redeploy", icon: "refresh" as const, separated: true, onSelect: () => void startRedeploy(deployment) }]),
     ...(deployment.state === "RUNNING" && !deployment.live ? [{ label: "Roll back to this", icon: "undo" as const, onSelect: () => void startRollback(deployment) }] : []),
+    ...(!deployment.live && !isInProgress(deployment.state) && deployment.state !== "DELETED"
+      ? [{ label: "Delete deployment", icon: "trash" as const, destructive: true, separated: true, onSelect: () => void deleteDeployment(deployment) }]
+      : []),
   ]
 
-  return { rowActions, startRedeploy, startRollback, pending: redeploy.isPending || rollback.isPending }
+  return { rowActions, startRedeploy, startRollback, pending: redeploy.isPending || rollback.isPending || remove.isPending }
 }
 

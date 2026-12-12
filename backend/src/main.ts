@@ -1,13 +1,25 @@
 import './load-env.js';
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
 import { configureApp } from './app-config.js';
-import { HttpExceptionFilter } from './utils/http-exception.filter.js';
+import { DeploymentService } from './deplogram/deployments/deployments.service.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
-  app.useGlobalFilters(new HttpExceptionFilter());
   configureApp(app);
   await app.listen(process.env.PORT ?? 3000);
+  const deployments = app.get(DeploymentService);
+  const logger = new Logger('DeploymentReconciliation');
+  const reconcile = async () => {
+    try {
+      await deployments.reconcileNext();
+    } catch (error) {
+      logger.warn(error instanceof Error ? error.message : 'Deployment reconciliation failed.');
+    } finally {
+      setTimeout(() => void reconcile(), 15_000).unref();
+    }
+  };
+  void reconcile();
 }
 await bootstrap();

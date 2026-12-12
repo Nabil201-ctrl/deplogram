@@ -95,7 +95,6 @@ function Workspace({ pad }: { pad: Pad }) {
   const confirm = useConfirm()
   const save = useSaveFile(pad.id)
   const run = useRunPad(pad.id)
-  const stopRun = useStopRunPad(pad.id, runId)
   const renameFile = useRenameFile(pad.id)
   const deleteFile = useDeleteFile(pad.id)
   const runtime = runtimes.find((r) => r.id === pad.runtime)
@@ -117,6 +116,7 @@ function Workspace({ pad }: { pad: Pad }) {
   const [active, setActive] = React.useState<string | null>(pad.entry || null)
   const [saveState, setSaveState] = React.useState<SaveState>({ status: "idle" })
   const [runId, setRunId] = React.useState<string | null>(null)
+  const stopRun = useStopRunPad(pad.id, runId)
   const logs = useRunLogs(runId)
   const [termId, setTermId] = React.useState<string | null>(null)
   const [termInput, setTermInput] = React.useState("")
@@ -380,7 +380,7 @@ function Workspace({ pad }: { pad: Pad }) {
     termInput={termInput}
     setTermInput={setTermInput}
     onRunTerminalCommand={() => void startTerminalCommand()}
-    onStopRun={() => void stopRun.mutateAsync()}
+    onStopRun={() => void stopRun.mutate(undefined, { onError: (error) => notify.error(error, { title: "Couldn't stop the run" }) })}
     stopPending={stopRun.isPending}
   />
   const preview = <PreviewPanel doc={previewDoc} reloadKey={previewKey} onReload={() => setPreviewKey((k) => k + 1)} />
@@ -428,8 +428,8 @@ function Workspace({ pad }: { pad: Pad }) {
             <kbd className="ml-1 hidden rounded border border-border/70 px-1 font-mono text-[0.625rem] text-muted-foreground lg:inline">{mod}↵</kbd>
           </Button>
           {runId != null && (
-            <Button variant="destructive" size="sm" onClick={() => void stopRun.mutateAsync()} loading={stopRun.isPending} disabled={stopRun.isPending}>
-              <Icon name="cancel-circle" />
+            <Button variant="destructive" size="sm" onClick={() => void stopRun.mutate(undefined, { onError: (error) => notify.error(error, { title: "Couldn't stop the run" }) })} loading={stopRun.isPending} disabled={stopRun.isPending}>
+              <Icon name="circle-alert" />
               Stop
             </Button>
           )}
@@ -840,6 +840,8 @@ function OutputPanel({
   termInput,
   setTermInput,
   onRunTerminalCommand,
+  onStopRun,
+  stopPending,
 }: {
   runId: string | null
   logs: ReturnType<typeof useRunLogs>["data"]
@@ -878,7 +880,7 @@ function OutputPanel({
             <StatusDot tone="progress" motion="progress" size="sm" /> Running
             {onStopRun && (
               <Button variant="destructive" size="sm" onClick={onStopRun} loading={stopPending} disabled={stopPending}>
-                <Icon name="cancel-circle" />
+                <Icon name="circle-alert" />
                 Stop
               </Button>
             )}

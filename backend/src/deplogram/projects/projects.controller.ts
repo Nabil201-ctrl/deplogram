@@ -15,7 +15,7 @@ import {
 import type { Request } from 'express';
 
 import { ProjectsService } from './projects.service.js';
-import type { CreateProjectInput, ProjectEnvValues, ProjectUpdate, RuntimeLogLevel, RuntimeLogLine, RuntimeLogSource } from '../types.js';
+import type { ProjectEnvValues, ProjectUpdate, RuntimeLogLevel, RuntimeLogLine, RuntimeLogSource } from '../types.js';
 import {
   ApiTags,
   ApiOperation,
@@ -64,15 +64,16 @@ export class ProjectsController {
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 409, description: 'Project name already taken' })
   @ApiResponse({ status: 422, description: 'Repository or branch not found' })
-  async create(@Req() req: Request, @Body() body: CreateProjectInput) {
+  async create(@Req() req: Request, @Body() body: CreateProjectDto) {
     const userId = requireUser(req).id;
-    if (body.targetProvider || body.targetResourceId) {
-      body.target = {
-        provider: body.targetProvider ?? 'nairacloud',
-        resourceId: body.targetResourceId ?? '',
-      } as import('../types.js').ProjectDeploymentTarget;
-    }
-    return this.projects.createProject(userId, body);
+    const target = body.targetProvider || body.targetResourceId
+      ? { provider: body.targetProvider ?? 'nairacloud', resourceId: body.targetResourceId ?? 'auto' }
+      : body.target;
+    return this.projects.createProject(userId, {
+      ...body,
+      env: body.env.map(({ key, value }) => ({ key, value: value ?? '' })),
+      target,
+    });
   }
 
   /** Declared before the `:id` route so "name-availability" is not read as an id. */
@@ -111,7 +112,7 @@ export class ProjectsController {
     const userId = requireUser(req).id;
     const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('Project not found.');
-    const updated = await this.projects.setCustomDomains(id, body.domains ?? []);
+    const updated = await this.projects.setCustomDomains(id, body?.domains);
     return updated;
   }
 
@@ -175,9 +176,7 @@ export class ProjectsController {
   @ApiResponse({ status: 404, description: 'Project not found' })
   async updateProject(@Req() req: Request, @Param('id') id: string, @Body() body: ProjectUpdate) {
     const userId = requireUser(req).id;
-    const project = await this.projects.getProject(id, userId);
-    if (!project) throw new NotFoundException('That project does not exist.');
-    return this.projects.updateProject(id, body);
+    return this.projects.updateProject(id, userId, body);
   }
 
   @Delete(':id')
@@ -189,9 +188,7 @@ export class ProjectsController {
   @ApiResponse({ status: 404, description: 'Project not found' })
   async deleteProject(@Req() req: Request, @Param('id') id: string): Promise<void> {
     const userId = requireUser(req).id;
-    const project = await this.projects.getProject(id, userId);
-    if (!project) throw new NotFoundException('That project does not exist.');
-    await this.projects.deleteProject(id);
+    await this.projects.deleteProject(id, userId);
   }
 
   @Get(':id/env')
@@ -287,10 +284,10 @@ export class ProjectsController {
   @ApiResponse({ status: 200, description: 'Deployment metrics', type: Object })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 404, description: 'Project not found' })
-  async getMetrics(@Req() req: Request, @Param('id') id: string, @Query('range') range: string) {
+  async getMetrics(@Req() req: Request, @Param('id') id: string, @Query('range') range: string, @Query('deploymentId') deploymentId?: string) {
     const userId = requireUser(req).id;
     const project = await this.projects.getProject(id, userId);
     if (!project) throw new NotFoundException('That project does not exist.');
-    return this.projects.getMetrics(id, range);
+    return this.projects.getMetrics(id, range, deploymentId);
   }
 }

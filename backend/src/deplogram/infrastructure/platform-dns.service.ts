@@ -15,7 +15,7 @@ type InstanceRef = {
 
 type SiteRoute = {
   label: string;
-  originPort: number;
+  originPort?: number;
   customDomains?: string[];
 };
 

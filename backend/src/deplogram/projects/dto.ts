@@ -129,6 +129,16 @@ export class CreateProjectDto {
   @Type(() => EnvVarValueDto)
   env: { key: string; value: string }[];
 
+  @ApiPropertyOptional({ enum: ['nairacloud', 'ssh'] })
+  @IsOptional()
+  @IsIn(['nairacloud', 'ssh'])
+  targetProvider?: 'nairacloud' | 'ssh';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  targetResourceId?: string;
+
   @ApiPropertyOptional({ type: ProjectDeploymentTargetInputDto, description: 'Omit or set resourceId to "auto" to allocate a free-tier instance.' })
   @IsOptional()
   @ValidateNested()

@@ -1,5 +1,5 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureResource, InfrastructureResourceStatus } from '../database/database.js';
@@ -70,119 +70,101 @@ export class FreeTierAllocationService {
 
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
-    const resources = await db.listInfrastructureResources(workspace.id, 'instance');
-    const projects = await db.listProjects(workspace.id);
-    const candidates = resources.filter(
-      (resource) =>
-        resource.kind === 'instance' &&
-        resource.provider === 'nairacloud' &&
-        Boolean(resource.legacyResourceId) &&
-        resource.status !== 'failed' &&
-        resource.status !== 'deleting',
-    );
-    // Prefer the healthy cluster already carrying the most project bindings.
-    // This minimizes movement for workspaces created under the old
-    // one-instance-per-project allocator.
+    const existing = await this.existingCluster(workspace.id);
+    if (existing) return this.allocation(existing);
+
+    if (!freeTierEnabled()) throw new ServiceUnavailableException('Automatic compute provisioning is disabled.');
+    const leases = this.database.getCollection('computeProvisioningLeases');
+    const token = randomBytes(16).toString('hex');
+    const now = new Date();
+    try {
+      await leases.updateOne(
+        { _id: workspace.id, expiresAt: { $lte: now } },
+        { $set: { token, expiresAt: new Date(now.getTime() + 120_000) } },
+        { upsert: true },
+      );
+    } catch (error) {
+      if ((error as { code?: number }).code !== 11000) throw error;
+      throw new ServiceUnavailableException('Compute provisioning is already in progress for this workspace.');
+    }
+
+    try {
+      const concurrent = await this.existingCluster(workspace.id);
+      if (concurrent) return this.allocation(concurrent);
+      return await this.provision(workspace.id, projectName);
+    } finally {
+      await leases.deleteOne({ _id: workspace.id, token }).catch(() => undefined);
+    }
+  }
+
+  private async existingCluster(workspaceId: string) {
+    const resources = await this.database.listInfrastructureResources(workspaceId, 'instance');
+    const projects = await this.database.listProjects(workspaceId);
     const projectCounts = new Map<string, number>();
     for (const project of projects) {
       if (project.target?.provider === 'nairacloud' && project.target.resourceId) {
-        projectCounts.set(project.target.resourceId, (projectCounts.get(project.target.resourceId) ?? 0) + 1);
+        const id = project.target.resourceId;
+        projectCounts.set(id, (projectCounts.get(id) ?? 0) + 1);
       }
     }
-    const existing = candidates.sort((a, b) =>
-      Number(b.status === 'running') - Number(a.status === 'running') ||
-      (projectCounts.get(b.id) ?? 0) - (projectCounts.get(a.id) ?? 0),
+    return resources.filter((resource) =>
+      resource.provider === 'nairacloud' && resource.legacyResourceId &&
+      resource.status !== 'failed' && resource.status !== 'deleting',
+    ).sort((a, b) =>
+      (projectCounts.get(b.id) ?? 0) - (projectCounts.get(a.id) ?? 0) ||
+      Number(b.status === 'running') - Number(a.status === 'running'),
     )[0];
+  }
 
-    // Do not allocate another instance just because the existing cluster is
-    // stopped, provisioning, or already hosts other projects. The workspace
-    // owns one cluster; its lifecycle and plan determine available capacity.
-    if (existing) {
-      // Move Deplogram's desired targets onto the canonical cluster. Legacy
-      // instances are deliberately left intact until their workloads have
-      // been redeployed and can be safely retired.
-      for (const project of projects) {
-        if (
-          project.target?.provider === 'nairacloud' &&
-          project.target.resourceId !== existing.id
-        ) {
-          await db.updateProjectTarget(project.id, {
-            provider: 'nairacloud',
-            resourceId: existing.id,
-            label: existing.name,
-          });
-        }
-      }
-      return {
-        resource: existing,
-        tier: 'free',
-        message: resourceMessage(existing.status) ??
-          'This workspace already has its shared compute cluster. All projects use this cluster.',
-      };
-    }
-
-    const plan = await this.selectFreePlan(workspace.id);
-    let instance: any;
-    try {
-      const created = await this.controlPlane.createInstance(
-        {
-          planId: plan.id,
-          image: FREE_IMAGE,
-          imageType: 'os',
-          authMethod: 'password',
-          rootPassword: `${randomBytes(24).toString('base64url')}Aa1!`,
-        },
-        workspace.id,
-      );
-      instance = created.instance;
-    } catch (error) {
-      this.logger.error(
-        `Shared cluster provisioning failed for workspace ${workspace.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
-      );
-      throw new ServiceUnavailableException(
-        'Your shared compute cluster could not be provisioned. Please try again in a moment.',
-      );
-    }
-
-    const upstreamId = instance?.id ?? instance?._id;
-    if (!upstreamId) {
-      throw new ServiceUnavailableException(
-        'The compute provider accepted the request without returning a cluster identifier.',
-      );
-    }
-
-    const resource = await db.createInfrastructureResource({
-      workspaceId: workspace.id,
-      kind: 'instance',
-      name: instance?.hostname || `${projectName}-cluster`,
-      status: normalizeStatus(instance?.status),
-      provider: 'nairacloud',
-      region: instance?.region ?? null,
-      legacyResourceId: String(upstreamId),
-      cpu: instance?.plan?.cpu ?? instance?.allocatedCpu ?? instance?.cpu ?? plan.cpu ?? null,
-      memoryMb: instance?.plan?.ramMb ?? instance?.allocatedRamMb ?? instance?.ramMb ?? plan.ramMb ?? null,
-      diskGb: instance?.plan?.storageGb ?? instance?.allocatedStorageGb ?? instance?.storageGb ?? plan.storageGb ?? null,
-    });
-    // Existing projects in a workspace with no healthy legacy cluster
-    // should also target this replacement cluster on their next deployment.
-    for (const project of projects) {
-      if (project.target?.provider === 'nairacloud' && project.target.resourceId !== resource.id) {
-        await db.updateProjectTarget(project.id, {
-          provider: 'nairacloud',
-          resourceId: resource.id,
-          label: resource.name,
-        });
-      }
-    }
-    this.logger.log(
-      `Provisioned shared cluster ${resource.id} (${resource.legacyResourceId}) for workspace ${workspace.id}`,
-    );
+  private allocation(resource: InfrastructureResource) {
     return {
       resource,
-      tier: 'free',
-      message:
-        'Your shared compute cluster is provisioning. All your projects will be hosted on this cluster.',
+      tier: 'free' as const,
+      message: resourceMessage(resource.status) ?? 'This workspace uses its existing shared compute cluster.',
     };
+  }
+
+  private async provision(workspaceId: string, projectName: string) {
+    const db = this.database.engine;
+    const prefix = `dpl-${createHash('sha256').update(workspaceId).digest('hex').slice(0, 20)}`;
+    try {
+      // Recover a provider instance after a timeout or interrupted local write.
+      const tracked = (await this.controlPlane.listWorkspaceInstances(workspaceId)).filter((instance) =>
+        instance.hostname === prefix || instance.hostname?.startsWith(prefix + '-'),
+      );
+      const existing = tracked.find((instance) => !['failed', 'deleting'].includes(normalizeStatus(instance.status)));
+      const names = new Set(tracked.map((instance) => instance.hostname));
+      let suffix = 0;
+      let hostname = prefix;
+      while (names.has(hostname)) hostname = `${prefix}-${++suffix}`;
+      const plan = existing ? null : await this.selectFreePlan(workspaceId);
+      const instance = existing ?? (await this.controlPlane.createInstance({
+        planId: plan!.id,
+        hostname,
+        image: FREE_IMAGE,
+        imageType: 'os',
+        authMethod: 'password',
+        rootPassword: `${randomBytes(24).toString('base64url')}Aa1!`,
+      }, workspaceId)).instance;
+      const upstreamId = instance?.id ?? instance?._id;
+      if (!upstreamId) throw new ServiceUnavailableException('The provider did not return a compute identifier.');
+      const resource = await db.createInfrastructureResource({
+        workspaceId,
+        kind: 'instance',
+        name: instance.hostname || `${projectName}-cluster`,
+        status: normalizeStatus(instance.status),
+        provider: 'nairacloud',
+        region: instance.region ?? null,
+        legacyResourceId: String(upstreamId),
+        cpu: instance.plan?.cpu ?? plan?.cpu ?? null,
+        memoryMb: instance.plan?.ramMb ?? plan?.ramMb ?? null,
+        diskGb: instance.plan?.storageGb ?? plan?.storageGb ?? null,
+      });
+      return this.allocation(resource);
+    } catch (error) {
+      this.logger.warn(`Shared cluster provisioning deferred for workspace ${workspaceId}: ${error instanceof Error ? error.message : 'unknown error'}`);
+      throw error;
+    }
   }
 
   private async selectFreePlan(workspaceId: string) {

@@ -10,7 +10,7 @@ describe('ProjectsService workspace access', () => {
       getBranches: vi.fn(),
       createProject: vi.fn(),
     };
-    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never);
+    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never, {} as never);
 
     await expect(service.createProject('user_a', {
       name: 'my-app',
@@ -29,13 +29,13 @@ describe('ProjectsService workspace access', () => {
       getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
       getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
-      getInfrastructureResource: vi.fn().mockResolvedValue({ id: 'infra_123', workspaceId: 'workspace_a', kind: 'instance', name: 'api-prod', status: 'running', provider: 'contabo', region: 'eu-central', legacyResourceId: 'inst_123', cpu: 4, memoryMb: 8192, diskGb: 80, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }),
+      getInfrastructureResource: vi.fn().mockResolvedValue({ id: 'infra_123', workspaceId: 'workspace_a', kind: 'instance', name: 'api-prod', status: 'running', provider: 'nairacloud', region: 'eu-central', legacyResourceId: 'inst_123', cpu: 4, memoryMb: 8192, diskGb: 80, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }),
       createProject: vi.fn().mockResolvedValue(project),
       createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
-      getDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
+      getProject: vi.fn().mockResolvedValue(project),
       deploymentsOfProject: vi.fn().mockResolvedValue([]),
     };
-    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never);
+    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never, {} as never);
 
     await service.createProject('user_a', {
       name: 'my-app',
@@ -79,15 +79,15 @@ describe('ProjectsService workspace access', () => {
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
       getInfrastructureResource: vi.fn().mockResolvedValue({
         id: 'infra_123', workspaceId: 'workspace_a', kind: 'instance', name: 'api-prod',
-        status: 'running', provider: 'contabo', region: 'eu-central', legacyResourceId: null,
+        status: 'running', provider: 'nairacloud', region: 'eu-central', legacyResourceId: 'inst_123',
         cpu: 4, memoryMb: 8192, diskGb: 80, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
       }),
       createProject: vi.fn().mockResolvedValue(project),
       createDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
-      getDeployment: vi.fn().mockResolvedValue({ id: 'deployment_1' }),
+      getProject: vi.fn().mockResolvedValue(project),
       deploymentsOfProject: vi.fn().mockResolvedValue([]),
     };
-    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never);
+    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never, {} as never);
 
     await service.createProject('user_a', {
       name: 'my-app',
@@ -105,7 +105,7 @@ describe('ProjectsService workspace access', () => {
     }));
   });
 
-  it('rejects stopped, non-instance, or foreign workspace compute resources', async () => {
+  it('rejects a target without a managed provider instance', async () => {
     const db = {
       getRepositories: vi.fn().mockResolvedValue([{ id: 'repo_1', fullName: 'owner/my-app' }]),
       getBranches: vi.fn().mockResolvedValue([{ name: 'main', commit: { sha: 'abc123', message: 'initial commit' } }]),
@@ -117,7 +117,7 @@ describe('ProjectsService workspace access', () => {
       }),
       createProject: vi.fn(),
     };
-    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never);
+    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never, {} as never);
 
     await expect(service.createProject('user_a', {
       name: 'my-app',
@@ -138,12 +138,12 @@ describe('ProjectsService workspace access', () => {
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
       getInfrastructureResource: vi.fn().mockResolvedValue({
         id: 'infra_foreign', workspaceId: 'workspace_b', kind: 'instance', name: 'foreign',
-        status: 'running', provider: 'contabo', region: null, legacyResourceId: null,
+        status: 'running', provider: 'nairacloud', region: null, legacyResourceId: 'inst_foreign',
         cpu: null, memoryMb: null, diskGb: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
       }),
       createProject: vi.fn(),
     };
-    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never);
+    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never, {} as never);
 
     await expect(service.createProject('user_a', {
       name: 'my-app',
@@ -158,14 +158,15 @@ describe('ProjectsService workspace access', () => {
   });
 
   it('returns a project owned by the current workspace', async () => {
-    const project = { id: 'project_1', workspaceId: 'workspace_a' };
+    const project = { id: 'project_1', workspaceId: 'workspace_a', env: [] };
     const db = {
       getProject: vi.fn().mockResolvedValue(project),
+      deploymentsOfProject: vi.fn().mockResolvedValue([]),
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
     };
-    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never);
+    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never, {} as never);
 
-    await expect(service.getProject('project_1', 'user_a')).resolves.toBe(project);
+    await expect(service.getProject('project_1', 'user_a')).resolves.toMatchObject({ id: project.id, env: [] });
   });
 
   it('hides projects owned by another workspace', async () => {
@@ -173,7 +174,7 @@ describe('ProjectsService workspace access', () => {
       getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_b' }),
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
     };
-    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never);
+    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never, {} as never);
 
     await expect(service.getProject('project_1', 'user_a')).resolves.toBeUndefined();
   });
@@ -184,7 +185,7 @@ describe('ProjectsService workspace access', () => {
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
       updateProject: vi.fn(),
     };
-    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never);
+    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never, {} as never);
 
     await expect(service.updateProject('project_1', 'user_a', { name: 'hijacked' }))
       .rejects.toBeInstanceOf(NotFoundException);
@@ -196,7 +197,7 @@ describe('ProjectsService workspace access', () => {
       getProject: vi.fn().mockResolvedValue({ id: 'project_1' }),
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
     };
-    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never);
+    const service = new ProjectsService(db as never, { deploy: vi.fn().mockResolvedValue({ releaseId: 'release_1', status: 'PENDING' }), sync: vi.fn((deployment: unknown) => Promise.resolve(deployment)) } as never, {} as never);
 
     await expect(service.getProject('project_1', 'user_a')).resolves.toBeUndefined();
   });
@@ -215,7 +216,6 @@ describe('ProjectsService workspace access', () => {
     const service = new ProjectsService(
       db as never,
       { deploy: vi.fn(), sync: vi.fn() } as never,
-      undefined,
       controlPlane as never,
     );
 
@@ -238,8 +238,7 @@ describe('ProjectsService workspace access', () => {
     const service = new ProjectsService(
       db as never,
       { deploy: vi.fn(), sync: vi.fn() } as never,
-      undefined,
-      undefined,
+      undefined as never,
     );
 
     await expect(service.deleteProject('project_1', 'user_a')).resolves.toBeUndefined();

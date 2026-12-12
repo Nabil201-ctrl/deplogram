@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -76,9 +76,29 @@ export class TerminalService {
   }
 
   /** Start a bash session inside the user's shared NairaCloud cluster. */
-  async startTerminal(padId: string, userId: string): Promise<string> {
+  async startTerminal(padId: string, userId: string, command = 'bash'): Promise<string> {
     const { instanceId, workspaceId } = await this.resolveInstanceId(padId, userId);
-    const { sessionId: remoteSessionId } = await this.execution.execInstanceStart(instanceId, 'bash');
+    const pad = command === 'bash' ? await this.db.getPad(padId) : undefined;
+    const files = (pad?.files ?? []).map(file => {
+      const path = file.path.replace(/\\/g, '/');
+      if (!path || path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..') || path.includes('\0')) {
+        throw new BadRequestException('The pad contains an invalid file path.');
+      }
+      const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+      return `mkdir -p -- "$(dirname -- ${quote(path)})" && printf %s ${quote(Buffer.from(file.content).toString('base64'))} | base64 -d > ${quote(path)}`;
+    });
+    const directory = `/tmp/deplogram-codepad-${Buffer.from(padId).toString('hex')}`;
+    const bootstrap = [`mkdir -p -- '${directory}'`, `cd -- '${directory}'`, ...files].join(' && ') + '\n';
+    if (Buffer.byteLength(bootstrap) > 16000) throw new BadRequestException('This pad is too large to open in the terminal.');
+    const { sessionId: remoteSessionId } = await this.execution.execInstanceStart(instanceId, command, workspaceId);
+    if (pad) {
+      try {
+        await this.execution.execInstanceInput(remoteSessionId, bootstrap, workspaceId);
+      } catch (error) {
+        await this.execution.execInstanceKill(remoteSessionId, workspaceId).catch(() => undefined);
+        throw error;
+      }
+    }
     const id = `term_${randomBytes(16).toString('hex')}`;
     this.sessions.set(id, {
       id,
@@ -96,23 +116,25 @@ export class TerminalService {
     return id;
   }
 
-  async sendInput(sessionId: string, userId: string, input: string): Promise<void> {
+  async sendInput(sessionId: string, userId: string, input: string, padId?: string): Promise<void> {
     const session = this.sessions.get(sessionId);
-    if (!session || session.userId !== userId || session.done) {
+    if (!session || session.userId !== userId || (padId && session.padId !== padId) || session.done) {
       throw new NotFoundException('Terminal session not found or has ended.');
     }
-    await this.execution.execInstanceInput(session.remoteSessionId, input);
+    await this.execution.execInstanceInput(session.remoteSessionId, input, session.workspaceId);
   }
 
   async getTerminalLogs(
     sessionId: string,
     userId: string,
     after: number,
+    padId?: string,
   ): Promise<{ lines: TerminalLogLine[]; done: boolean; exitCode: number | null } | undefined> {
     const session = this.sessions.get(sessionId);
-    if (!session || session.userId !== userId) return undefined;
+    if (!session || session.userId !== userId || (padId && session.padId !== padId)) return undefined;
+    if (session.done) return { lines: [], done: true, exitCode: session.exitCode };
 
-    const result = await this.execution.execInstanceLogs(session.remoteSessionId, after);
+    const result = await this.execution.execInstanceLogs(session.remoteSessionId, after, session.workspaceId);
     const lines = result.lines.map((line) => ({
       n: line.n,
       at: line.at,
@@ -126,16 +148,15 @@ export class TerminalService {
     return { lines, done: result.done, exitCode: result.exitCode };
   }
 
-  async killTerminal(sessionId: string, userId: string): Promise<void> {
+  async killTerminal(sessionId: string, userId: string, padId?: string): Promise<void> {
     const session = this.sessions.get(sessionId);
-    if (!session || session.userId !== userId) {
+    if (!session || session.userId !== userId || (padId && session.padId !== padId)) {
       throw new NotFoundException('Terminal session not found.');
     }
-    try {
-      await this.execution.execInstanceKill(session.remoteSessionId);
-    } finally {
-      this.sessions.delete(sessionId);
-    }
+    if (session.done) return;
+    await this.execution.execInstanceKill(session.remoteSessionId, session.workspaceId);
+    session.done = true;
+    session.exitCode = 143;
   }
 }
 

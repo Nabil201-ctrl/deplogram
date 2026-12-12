@@ -198,7 +198,7 @@ export function useRemoveCustomDomain(id: string) {
 export function useVerifyCustomDomains(id: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: () => apiFetch(`/v1/projects/${id}/custom-domains/verify`, { method: "POST", schema: projectSchema }),
+    mutationFn: () => apiFetch(`/v1/projects/${id}/custom-domains/verify`, { method: "POST", schema: projectSchema.extend({ domainChecks: z.array(z.object({ domain: z.string(), owned: z.boolean(), routed: z.boolean() })) }) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: projectKeys.detail(id) })
       queryClient.invalidateQueries({ queryKey: projectKeys.list() })
@@ -329,6 +329,7 @@ export const projectMetricsSchema = z.object({
       t: z.string(),
       requests: z.number(),
       errors: z.number(),
+      samples: z.number().optional(),
       p50: z.number(),
       p95: z.number(),
       cpu: z.number(),
@@ -349,10 +350,11 @@ export const projectMetricsSchema = z.object({
 export type ProjectMetrics = z.infer<typeof projectMetricsSchema>
 
 /** GET /v1/projects/:id/metrics?range= — traffic, latency and resources for the live deployment. */
-export function useProjectMetrics(id: string, range: MetricsRange) {
+export function useProjectMetrics(id: string, range: MetricsRange, deploymentId?: string) {
   return useQuery({
-    queryKey: projectKeys.metrics(id, range),
-    queryFn: () => apiFetch(`/v1/projects/${id}/metrics?range=${range}`, { schema: projectMetricsSchema }),
+    queryKey: [...projectKeys.metrics(id, range), deploymentId],
+    enabled: Boolean(id),
+    queryFn: () => apiFetch(`/v1/projects/${id}/metrics?range=${range}${deploymentId ? `&deploymentId=${encodeURIComponent(deploymentId)}` : ""}`, { schema: projectMetricsSchema }),
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   })

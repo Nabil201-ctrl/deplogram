@@ -2,6 +2,8 @@ import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import { raw } from 'express';
+import { HttpExceptionFilter } from './utils/http-exception.filter.js';
+import { SESSION_COOKIE } from './deplogram/auth/session.middleware.js';
 import type { INestApplication } from '@nestjs/common';
 
 /**
@@ -54,6 +56,8 @@ export function configureApp(app: INestApplication): void {
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
+  app.use('/v1/webhooks/capture', raw({ type: () => true, limit: '256kb' }));
+  app.useGlobalFilters(new HttpExceptionFilter());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 
   const config = new DocumentBuilder()
@@ -88,10 +92,10 @@ export function configureApp(app: INestApplication): void {
     // `ApiCookieAuth('deplogram_session')` on every protected route.
     (document.components ??= {} as any).securitySchemes = {
       ...(document.components?.securitySchemes ?? {}),
-      de: {
+      [SESSION_COOKIE]: {
         type: 'apiKey',
         in: 'cookie',
-        name: 'nairacloud_session',
+        name: SESSION_COOKIE,
         description:
           'Signed session cookie. Obtain it by signing in at POST /v1/auth/sign-in or signing up at POST /v1/auth/sign-up.',
       },

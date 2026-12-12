@@ -34,6 +34,7 @@ export type NairaCloudInstance = {
   status?: string;
   region?: string;
   ip?: string;
+  node?: { ip?: string | null; ipv6?: string | null };
   nodeIp?: string | null;
   nodeIpv6?: string | null;
   plan?: { cpu?: number; ramMb?: number; storageGb?: number };
@@ -97,17 +98,12 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
       throw new ServiceUnavailableException('Internal infrastructure URL must be a valid HTTPS origin.');
     }
     const body = payload === undefined ? '' : JSON.stringify(payload);
-    // The platform service guard validates a 13-digit Unix timestamp in
-    // milliseconds. Keep this in sync with the verifier; the node-agent HMAC
-    // protocol uses seconds, but this is a different service boundary.
+    // The platform guard signs the path without the query string
+    // (req.originalUrl.split('?')[0]). Keep this in sync with the verifier.
     const timestamp = String(Date.now());
     const nonce = randomBytes(24).toString('hex');
     const bodyHash = createHash('sha256').update(body).digest('hex');
-    // The guard signs `req.originalUrl`, including the query string. Omitting
-    // it causes filtered requests such as telemetry series?range=24h to fail
-    // authentication even though the unfiltered endpoint works.
-    const canonicalPath = `${target.pathname}${target.search}`;
-    const canonical = [this.serviceId, timestamp, nonce, method, canonicalPath, bodyHash].join('\n');
+    const canonical = [this.serviceId, timestamp, nonce, method, target.pathname, bodyHash].join('\n');
     const signature = createHmac('sha256', this.serviceSecret).update(canonical).digest('hex');
     let response: Response;
     try {
@@ -178,11 +174,35 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     };
   }
 
+  async listWorkspaceInstances(workspaceId: string): Promise<NairaCloudInstance[]> {
+    const org = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(org)}/instances`;
+    const limit = 100;
+    const instances: NairaCloudInstance[] = [];
+    for (let page = 1; ; page += 1) {
+      try {
+        const { items } = await this.internalRequest<{ items: NairaCloudInstance[] }>('GET', `${path}?page=${page}&limit=${limit}`);
+        instances.push(...items);
+        if (items.length < limit) return instances;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const isNotFound = message.includes('404') || message.includes('NOT_FOUND') || message.includes('not found');
+        if (isNotFound && page === 1) return instances;
+        throw error;
+      }
+    }
+  }
+
   async getInstance(id: string, workspaceId: string): Promise<NairaCloudInstance> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
     const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances/${encodeURIComponent(id)}`;
     const data = await this.internalRequest<any>('GET', path);
-    return (data?.instance ?? data) as NairaCloudInstance;
+    const instance: NairaCloudInstance = data?.instance ?? data;
+    return {
+      ...instance,
+      nodeIp: instance.node?.ip ?? instance.nodeIp ?? null,
+      nodeIpv6: instance.node?.ipv6 ?? instance.nodeIpv6 ?? null,
+    };
   }
 
   async actionInstance(id: string, action: 'start' | 'stop' | 'restart', workspaceId: string): Promise<unknown> {
@@ -293,6 +313,7 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     id: string;
     deploymentId: string;
     instanceId: string;
+    routeLabel?: string | null;
     url?: string | null;
     artifactSha256: string | null;
     status: string;
@@ -341,17 +362,16 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     }
   }
 
-  // Remote terminal sessions were part of the retired partner API. The private
-  // HMAC control plane has no exec endpoint, so report the capability as
-  // unavailable rather than silently running commands on the API host.
   async execInstanceStart(instanceId: string, command: string, workspaceId?: string): Promise<{ sessionId: string }> {
     if (!workspaceId) throw new ServiceUnavailableException('A workspace is required for remote execution.');
     const org = this.organizationIdForWorkspace(workspaceId);
     return this.internalRequest('POST', `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(org)}/instances/${encodeURIComponent(instanceId)}/exec`, { command });
   }
 
-  async execInstanceInput(_sessionId: string, _input: string): Promise<void> {
-    throw new ServiceUnavailableException('Remote terminal sessions are not available on this environment.');
+  async execInstanceInput(sessionId: string, input: string, workspaceId?: string): Promise<void> {
+    if (!workspaceId) throw new ServiceUnavailableException('A workspace is required for remote execution.');
+    const org = this.organizationIdForWorkspace(workspaceId);
+    await this.internalRequest('POST', `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(org)}/exec/${encodeURIComponent(sessionId)}/input`, { input });
   }
 
   async execInstanceLogs(

@@ -2,28 +2,28 @@
 
 import Link from "next/link"
 
-import { formatRelativeTime } from "@/lib/format"
-import { GITHUB_APP_INSTALL_URL, useConnectGitHub, useDisconnectGitHub, useInstallations, type Installation } from "@/features/account/git"
+import { useConnectGitHub, useDisconnectGitHub, useSyncRepositories } from "@/features/account/git"
 import { useGitConnection } from "@/features/deploy/deploy"
 import { useProjects } from "@/features/projects/projects"
 import { notify, useConfirm } from "@/components/feedback"
 import { Icon } from "@/components/shared/icon"
 import { SettingRow, SettingsTable } from "@/components/shared/settings-table"
 import { StatusDot } from "@/components/shared/status-dot"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/app-shell/error-state"
-import { EmptyState } from "@/components/app-shell/empty-state"
 import { PageSection } from "@/components/app-shell/page"
 
-/** Settings › Git connections: the GitHub account, where the app is installed, and what deploys from it. */
-export function GitSettings() {
+/** Settings › Git connections and repository access. */
+export function GitSettings({ result }: { result?: "connected" | "error" }) {
   const connection = useGitConnection()
   const connected = connection.data?.connected ?? false
 
   return (
     <>
-      <PageSection title="GitHub" description="Pushes to a project's branch deploy it. Deplogram only reads code and posts deploy statuses.">
+      <PageSection title="GitHub" description="Connect the GitHub account that Deplogram uses to import repositories.">
+        {result === "error" && <p role="alert" className="text-sm text-destructive">GitHub could not be connected. Try again.</p>}
+        {result === "connected" && <p role="status" className="text-sm text-muted-foreground">GitHub connected. Your repositories are ready to import.</p>}
         {connection.isPending ? (
           <Skeleton className="h-14 rounded-xl" />
         ) : connection.isError ? (
@@ -32,7 +32,7 @@ export function GitSettings() {
           <AccountRow connected={connected} account={connection.data.account} />
         )}
       </PageSection>
-      {connected && <Installations />}
+      {connected && <RepositoryAccess />}
       {connected && <LinkedProjects />}
       <PageSection title="Other providers">
         <div className="rounded-2xl border border-border/70 bg-card p-1.5">
@@ -113,65 +113,18 @@ function AccountRow({ connected, account }: { connected: boolean; account: strin
   )
 }
 
-function Installations() {
-  const { data, isPending, isError, refetch } = useInstallations()
+function RepositoryAccess() {
+  const sync = useSyncRepositories()
   return (
-    <PageSection
-      title="Where the app is installed"
-      description="Which accounts and organisations Deplogram can see. Pick repositories on GitHub."
-      actions={
-        <a href={GITHUB_APP_INSTALL_URL} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
-          <Icon name="plus" /> Add an organisation
-        </a>
-      }
+    <PageSection title="Repository access" description="Refresh Deplogram after changing repository access on GitHub."
     >
-      {isPending ? (
-        <Skeleton className="h-32 rounded-2xl" />
-      ) : isError ? (
-        <ErrorState size="compact" title="Installations didn't load." onRetry={() => refetch()} />
-      ) : data.items.length === 0 ? (
-        <EmptyState
-          size="compact"
-          icon="github"
-          title="No GitHub installations yet."
-          description="Install the Deplogram GitHub App on your account or an organisation to pick repositories."
-          actions={
-            <a href={GITHUB_APP_INSTALL_URL} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
-              <Icon name="plus" /> Install GitHub App
-            </a>
-          }
-        />
-      ) : (
-        <div className="rounded-2xl border border-border/70 bg-card p-1.5">
-          <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
-            {data.items.map((installation) => (
-              <InstallationRow key={installation.id} installation={installation} />
-            ))}
-          </ul>
-        </div>
-      )}
+        <Button size="sm" variant="outline" loading={sync.isPending} onClick={() => sync.mutate(undefined, {
+          onSuccess: () => notify.success("Repositories refreshed"),
+          onError: (error) => notify.error(error, { title: "Couldn't refresh GitHub repositories" }),
+        })}>
+          <Icon name="refresh" /> Refresh repositories
+        </Button>
     </PageSection>
-  )
-}
-
-function InstallationRow({ installation }: { installation: Installation }) {
-  return (
-    <li className="flex items-center gap-3 px-4 py-3">
-      <span className="surface-band grid size-9 shrink-0 place-items-center rounded-lg font-mono text-xs uppercase">{installation.account.slice(0, 2)}</span>
-      <div className="grid min-w-0 flex-1 gap-0.5">
-        <p className="flex items-center gap-2 text-sm">
-          <span className="truncate font-medium">{installation.account}</span>
-          <span className="text-xs text-muted-foreground">{installation.type === "organization" ? "organisation" : "personal"}</span>
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {installation.repositorySelection === "all" ? `All repositories (${installation.repositories})` : `${installation.repositories} selected repositories`} · installed{" "}
-          {formatRelativeTime(installation.installedAt)}
-        </p>
-      </div>
-      <a href={installation.settingsUrl} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "ghost", size: "sm" })}>
-        Configure <Icon name="arrow-up-right" size="xs" />
-      </a>
-    </li>
   )
 }
 
@@ -180,7 +133,7 @@ function LinkedProjects() {
   if (isPending) return <Skeleton className="h-32 rounded-xl" />
   if (!data?.length) return null
   return (
-    <PageSection title="Deploying from GitHub" description={`${data.length} ${data.length === 1 ? "project" : "projects"} redeploy when their branch changes.`}>
+    <PageSection title="Deploying from GitHub" description={`${data.length} ${data.length === 1 ? "project" : "projects"} can redeploy through a configured repository webhook.`}>
       <div className="rounded-2xl border border-border/70 bg-card p-1.5">
         <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
           {data.map((project) => (

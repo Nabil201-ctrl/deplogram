@@ -1,7 +1,6 @@
 import { Inject, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
-import { FreeTierAllocationService } from '../infrastructure/free-tier-allocation.service.js';
 import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
 import {
@@ -20,8 +19,7 @@ import {
   RuntimeLogs,
   RuntimeLogSource,
 } from '../types.js';
-import { resolve } from 'dns';
-import { promisify } from 'util';
+import { ownsDomain, pointsToHost, validDomain } from './custom-domain-dns.js';
 
 const METRICS_RANGES: readonly MetricsRange[] = ['1h', '24h', '7d'];
 
@@ -33,7 +31,6 @@ export class ProjectsService {
   constructor(
     private readonly db: DatabaseService,
     private readonly nairacloudDeployments: NairaCloudDeploymentService,
-    private readonly freeTier: FreeTierAllocationService,
     private readonly controlPlane: NairaCloudControlPlaneClient,
   ) {}
 
@@ -54,21 +51,6 @@ export class ProjectsService {
     if (userId) {
       const workspace = await this.db.currentWorkspace(userId);
       if (project.workspaceId !== workspace.id) return undefined;
-    }
-    // Free tier: allocate a shared compute instance if the project has no
-    // target yet, then sync deployment state with NairaCloud.
-    if (!project.target || project.target.provider !== 'nairacloud') {
-      const workspace = project.workspaceId
-        ? await this.db.getWorkspace(project.workspaceId)
-        : undefined;
-      const userId = workspace?.ownerId;
-      if (userId) {
-        const latest = await this.db.latestDeployment(project.id);
-        if (latest) {
-          // Free tier allocation is handled by FreeTierAllocationService.
-          // sync() is called by the deployment controller when a project is deployed.
-        }
-      }
     }
     return this.summarize(project, true) as Promise<Project>;
   }
@@ -91,35 +73,48 @@ export class ProjectsService {
     env: { key: string; value: string }[];
     target?: ProjectDeploymentTarget | null;
   }): Promise<{ project: ProjectSummary; deployment: Deployment }> {
-    const project = await this.db.createProject(userId, input);
-    const deployment = await this.db.createDeployment(project.id, {
-      trigger: 'git',
-      commitSha: '0'.repeat(40),
-      commitMessage: `deploy ${project.name}`,
-      author: { name: '', avatarUrl: null },
-    });
-
-    // Every project without an explicitly selected external target uses
-    // the same user-owned NairaCloud cluster.
-    if (!input.target || input.target.provider === 'nairacloud') {
-      try {
-        const allocation = await this.freeTier.allocate(userId, project.name);
-        await this.db.updateProjectTarget(project.id, {
-          provider: 'nairacloud',
-          resourceId: allocation.resource.id,
-          label: allocation.resource.name,
-        });
-      } catch (error) {
-        // Do not leave a project that appears deployable but has no compute target.
-        await this.db.deleteProject(project.id).catch(() => undefined);
-        throw error;
-      }
+    const repositories = await this.db.getRepositories(userId);
+    if (!repositories.some((repository) => repository.id === input.repositoryId)) {
+      throw new NotFoundException('That repository is not available to your connected GitHub account.');
+    }
+    const branch = (await this.db.getBranches(input.repositoryId, userId)).find((candidate) => candidate.name === input.branch);
+    if (!branch?.commit.sha || /^0+$/.test(branch.commit.sha)) {
+      throw new UnprocessableEntityException('That GitHub branch has no deployable commit.');
     }
 
-    return { project: await this.summarize(project, false), deployment };
+    let target = input.target?.provider === 'nairacloud' && input.target.resourceId === 'auto' ? null : input.target;
+    if (target) {
+      const workspace = await this.db.currentWorkspace(userId);
+      const resource = await this.db.getInfrastructureResource(workspace.id, target.resourceId);
+      if (target.provider !== 'nairacloud' || resource?.provider !== 'nairacloud' ||
+          resource.workspaceId !== workspace.id || resource.kind !== 'instance' ||
+          !resource.legacyResourceId || resource.status === 'failed' || resource.status === 'deleting') {
+        throw new UnprocessableEntityException('Select a managed compute instance in this workspace.');
+      }
+      target = { provider: 'nairacloud', resourceId: resource.id, label: resource.name };
+    }
+
+    const project = await this.db.createProject(userId, { ...input, target });
+    let deployment: Deployment;
+    try {
+      deployment = await this.db.createDeployment(project.id, {
+        trigger: 'git',
+        commitSha: branch.commit.sha,
+        commitMessage: branch.commit.message || `Deploy ${input.branch}`,
+        author: { name: 'GitHub', avatarUrl: null },
+      });
+    } catch (error) {
+      await this.db.deleteProject(project.id).catch(() => undefined);
+      throw error;
+    }
+
+    const currentDeployment = await this.nairacloudDeployments.sync(deployment, userId);
+    const currentProject = await this.db.getProject(project.id) ?? project;
+    return { project: await this.summarize(currentProject, false), deployment: currentDeployment };
   }
 
-  async updateProject(id: string, update: ProjectUpdate): Promise<Project | undefined> {
+  async updateProject(id: string, userId: string, update: ProjectUpdate): Promise<Project | undefined> {
+    await this.requireProjectOwner(id, userId);
     return this.db.updateProject(id, {
       name: update.name,
       branch: update.branch,
@@ -127,14 +122,18 @@ export class ProjectsService {
     });
   }
 
-  async deleteProject(id: string): Promise<void> {
-    const project = await this.db.getProject(id);
-    if (!project) return;
+  async deleteProject(id: string, userId: string): Promise<void> {
+    await this.requireProjectOwner(id, userId);
 
     // The cluster belongs to the workspace, not to an individual project.
     // Deleting one project must never release, stop, or delete shared compute.
     // Project-specific route/process cleanup is handled independently.
     await this.db.deleteProject(id);
+  }
+
+  private async requireProjectOwner(id: string, userId: string): Promise<void> {
+    const [project, workspace] = await Promise.all([this.db.getProject(id), this.db.currentWorkspace(userId)]);
+    if (!project || project.workspaceId !== workspace.id) throw new NotFoundException('That project does not exist.');
   }
 
   /** Is the name (and therefore the URL) still free within the user's workspace? */
@@ -202,7 +201,7 @@ export class ProjectsService {
 
   // ── metrics ──────────────────────────────────────────────────────────────────
 
-  async getMetrics(projectId: string, range: string): Promise<Metrics> {
+  async getMetrics(projectId: string, range: string, deploymentId?: string): Promise<Metrics> {
     const project = await this.db.getProject(projectId);
     if (!project) throw new Error('Unknown project');
     const metricsRange: MetricsRange = METRICS_RANGES.includes(
@@ -214,7 +213,7 @@ export class ProjectsService {
     // Read through the project-scoped query so metrics cannot lose requests
     // during a workspace-wide result cap or accidentally aggregate another
     // project's traffic.
-    const periodRequests = (await this.db.requestsOfProject(projectId))
+    const periodRequests = (await this.db.requestsOfProject(projectId, new Date(start).toISOString(), deploymentId))
       .filter(
         (point) =>
           point.projectId === projectId &&
@@ -224,7 +223,7 @@ export class ProjectsService {
 
     const { summary, series, statuses, paths } = this.aggregate(
       periodRequests,
-      metricsRange,
+      metricsRange, start,
     );
 
     // CPU/RAM are sourced from the same NairaCloud agent samples used by
@@ -232,7 +231,7 @@ export class ProjectsService {
     // expose provider instance identifiers to the browser.
     let compute: Metrics['compute'] = { available: false, samples: 0, cpuLimit: 0 };
     let memoryLimit = DEFAULT_MEMORY_LIMIT_MB;
-    if (project.target?.provider === 'nairacloud' && project.workspaceId) {
+    if (!deploymentId && project.target?.provider === 'nairacloud' && project.workspaceId) {
       try {
         const resources = await this.db.listInfrastructureResources(project.workspaceId, 'instance');
         const resource = resources.find((item) => item.id === project.target?.resourceId);
@@ -256,6 +255,7 @@ export class ProjectsService {
           let sampleCount = 0;
           for (const [index, bucket] of buckets) {
             series[index].cpu = Math.round((bucket.cpuWeighted / Math.max(1, bucket.samples)) * 100) / 100;
+            series[index].samples = bucket.samples;
             series[index].memory = Math.round(bucket.ramMb);
             sampleCount += bucket.samples;
           }
@@ -283,7 +283,7 @@ export class ProjectsService {
     const deployments = await this.db.deploymentsOfProject(project.id);
     const latest = deployments[0];
     const state: DeploymentState = latest ? latest.state : 'QUEUED';
-    const url = state === 'RUNNING' && latest ? project.url : null;
+    const url = deployments.some((deployment) => deployment.live && deployment.state === 'RUNNING') ? project.url : null;
     const summary: ProjectSummary = {
       id: project.id,
       name: project.name,
@@ -319,8 +319,8 @@ export class ProjectsService {
   private aggregate(
     requests: import('../types.js').TrafficPoint[],
     range: MetricsRange,
+    start: number,
   ) {
-    const start = startOfRange(range);
     const bucketSize = bucketSizeOf(range);
     const bucketCount = bucketsOf(range);
 
@@ -334,8 +334,9 @@ export class ProjectsService {
         errors: 0,
         p50: 0,
         p95: 0,
-      cpu: 0,
-      memory: 0,
+        cpu: 0,
+        memory: 0,
+        samples: 0,
       // NOTE: CPU and memory are currently placeholders (0) until the runtime
       // reports per-bucket resource telemetry through the NairaCloud control plane.
       // memoryLimit is the free-tier instance plan limit (512 MB).
@@ -354,9 +355,9 @@ export class ProjectsService {
       const index = Math.min(Math.floor((at - start) / bucketSize), bucketCount - 1);
       const point = series[index];
       point.requests += 1;
-      if (request.error) {
+      if (request.status >= 500) {
         point.errors += 1;
-      } else {
+      } else if (request.status >= 200 && request.status < 300) {
         ok += 1;
       }
       latencies.push(request.latencyMs);
@@ -388,9 +389,9 @@ export class ProjectsService {
     return {
       summary: {
         requests: total,
-        errorRate: total === 0 ? 0 : (total - ok) / total,
+        errorRate: total === 0 ? 0 : serverError / total,
         p95: percentile(latencies, 95),
-        uptime: total === 0 ? 1 : ok / total,
+        uptime: total === 0 ? 1 : (total - serverError) / total,
       },
       series,
       statuses: { ok, redirect, clientError, serverError },
@@ -404,16 +405,12 @@ export class ProjectsService {
   async setCustomDomains(id: string, domains: string[]): Promise<Project | undefined> {
     const project = await this.db.getProject(id);
     if (!project) return undefined;
-    const next = domains.map((d) => String(d).trim().toLowerCase());
-    console.log(`[setCustomDomains] projectId=${id}, domains=${JSON.stringify(domains)}, next=${JSON.stringify(next)}`);
-    await this.db.updateProject(id, {
-      name: undefined,
-      branch: undefined,
-      config: { customDomains: next.length ? next : null },
-    });
-    const result = await this.db.getProject(id);
-    console.log(`[setCustomDomains] result customDomains=${JSON.stringify(result?.config?.customDomains)}`);
-    return result;
+    if (!Array.isArray(domains) || domains.some(domain => typeof domain !== 'string' || !validDomain(domain.trim().toLowerCase()))) {
+      throw new UnprocessableEntityException('Enter a valid hostname for each domain.');
+    }
+    const next = [...new Set(domains.map(domain => domain.trim().toLowerCase()))];
+    await this.db.updateProject(id, { config: { customDomains: next } });
+    return this.getProject(id);
   }
 
   async removeCustomDomain(id: string, domain: string): Promise<Project | undefined> {
@@ -427,45 +424,18 @@ export class ProjectsService {
       branch: undefined,
       config: { customDomains: next.length ? next : null },
     });
-    return this.db.getProject(id);
+    return this.getProject(id);
   }
 
-  async verifyCustomDomains(id: string): Promise<Project | undefined> {
-    const project = await this.db.getProject(id);
-    if (!project) return undefined;
-    const domains = (project.config?.customDomains ?? []).map((d) => String(d).trim().toLowerCase());
-    if (domains.length === 0) return this.db.getProject(id);
-
-    for (const domain of domains) {
-      await this.checkDomainDns(domain);
-    }
-
-    return this.db.getProject(id);
-  }
-
-  private async checkDomainDns(domain: string): Promise<{ valid: boolean; records: string[] }> {
-    const records: string[] = [];
-    try {
-      const cname = await promisify(resolve)(domain, 'CNAME') as string[];
-      records.push(...cname);
-      for (const c of cname) {
-        if (c.includes('deplogram.app') || c.includes('nairacloud.xyz')) {
-          return { valid: true, records };
-        }
-      }
-    } catch {
-      // CNAME not found, try A record
-    }
-    try {
-      const a = await promisify(resolve)(domain, 'A') as string[];
-      records.push(...a);
-      for (const ip of a) {
-        return { valid: true, records };
-      }
-    } catch {
-      // A record not found
-    }
-    return { valid: false, records };
+  async verifyCustomDomains(id: string) {
+    const project = await this.getProject(id);
+    if (!project) throw new NotFoundException('Project not found.');
+    const host = project.url ? new URL(project.url.includes('://') ? project.url : `https://${project.url}`).hostname : '';
+    const domainChecks = await Promise.all((project.config.customDomains ?? []).map(async domain => {
+      const [owned, routed] = await Promise.all([ownsDomain(domain, id), pointsToHost(domain, host)]);
+      return { domain, owned, routed };
+    }));
+    return { ...project, domainChecks };
   }
 }
 
@@ -494,6 +464,6 @@ function startOfRange(range: MetricsRange): number {
 function percentile(values: number[], percent: number): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
-  const index = Math.min(Math.floor((percent / 100) * sorted.length), sorted.length - 1);
+  const index = Math.min(Math.ceil((percent / 100) * sorted.length) - 1, sorted.length - 1);
   return sorted[index];
 }

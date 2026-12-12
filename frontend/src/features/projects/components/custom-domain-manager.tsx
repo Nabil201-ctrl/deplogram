@@ -50,7 +50,7 @@ function DnsRecordRow({ type, name, value }: { type: string; name: string; value
   )
 }
 
-export function CustomDomainManager({ project }: { project: { id: string; name: string; customDomains?: string[] | null } }) {
+export function CustomDomainManager({ project }: { project: { id: string; url: string | null; customDomains?: string[] | null } }) {
   const form = useZodForm(domainSchema, { defaultValues: { domain: "" } })
   const { register, formState } = form
   const setDomains = useSetCustomDomains(project.id)
@@ -69,6 +69,7 @@ export function CustomDomainManager({ project }: { project: { id: string; name: 
     }
     try {
       await setDomains.mutateAsync([...domains, value])
+      verifyDomainsMutation.reset()
       form.reset({ domain: "" })
       notify.success(`Added ${value}`, { description: "Add the DNS records below, then click Verify DNS." })
     } catch (caught) {
@@ -80,10 +81,11 @@ export function CustomDomainManager({ project }: { project: { id: string; name: 
     void confirm({
       tone: "destructive",
       title: `Remove ${domain}?`,
-      description: "Traffic for this domain will stop routing to this project.",
+      description: "Redeploy after removing this domain to update the live route.",
       confirmLabel: "Remove domain",
       action: async () => {
         await removeDomainMutation.mutateAsync(domain)
+        verifyDomainsMutation.reset()
         notify.success(`Removed ${domain}`)
       },
     })
@@ -92,7 +94,6 @@ export function CustomDomainManager({ project }: { project: { id: string; name: 
   const verifyDomains = async () => {
     try {
       await verifyDomainsMutation.mutateAsync()
-      notify.success("DNS verification checked")
     } catch (caught) {
       notify.error(caught instanceof Error ? caught : new Error(errorMessage(caught)), { title: "Verification failed" })
     }
@@ -102,7 +103,7 @@ export function CustomDomainManager({ project }: { project: { id: string; name: 
     <section className="grid gap-3">
       <div className="grid gap-0.5">
         <h2 className="text-sm font-medium">Custom domains</h2>
-        <p className="text-xs text-muted-foreground">Attach your own domain, add the DNS records at your registrar, then verify.</p>
+        <p className="text-xs text-muted-foreground">Attach your own domain, add the DNS records at your registrar, then verify. Redeploy to apply domain changes to the live site.</p>
       </div>
 
       <div className="grid gap-3 rounded-2xl border border-border/70 bg-card p-4">
@@ -134,31 +135,25 @@ export function CustomDomainManager({ project }: { project: { id: string; name: 
 
             <ul className="grid gap-2.5">
               {domains.map((d) => {
-                const parts = d.split(".")
-                const isRoot = parts.length === 2
+                const check = verifyDomainsMutation.data?.domainChecks.find(result => result.domain === d)
                 return (
                   <li key={d} className={cn("surface-raised grid gap-3 rounded-xl p-3.5")}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span className="truncate font-mono text-sm font-medium">{d}</span>
-                        <DomainStatus status="pending" />
+                        <DomainStatus status={check?.owned && check.routed ? "verified" : "pending"} />
                       </div>
                       <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" onClick={() => removeDomain(d)}>
                         <Icon name="trash" size="xs" /> Remove
                       </Button>
                     </div>
                     <div className="grid gap-1.5">
-                      {isRoot ? (
-                        <>
-                          <DnsRecordRow type="A" name="@" value="1.2.3.4" />
-                          <DnsRecordRow type="TXT" name="@" value={`deplogram-domain-verification=${d}`} />
-                        </>
-                      ) : (
-                        <>
-                          <DnsRecordRow type="CNAME" name={parts[0]} value="app.deplogram.app" />
-                          <DnsRecordRow type="TXT" name={`_deplogram.${parts[0]}`} value={`deplogram-domain-verification=${d}`} />
-                        </>
-                      )}
+                      <DnsRecordRow type="TXT" name={`_deplogram.${d}`} value={`deplogram-project=${project.id}`} />
+                      {project.url ? <>
+                        <DnsRecordRow type="CNAME" name={d} value={project.url} />
+                        <p className="text-xs text-muted-foreground">For a zone apex, use an ALIAS, ANAME, or flattened CNAME pointing to the same host.</p>
+                      </> : <p className="text-xs text-muted-foreground">Deploy the project to get its hosting target.</p>}
+                      {check && <p className="text-xs text-muted-foreground">Ownership TXT {check.owned ? "matched" : "missing or incorrect"}. Hosting target {check.routed ? "matched" : "unconfirmed"}.</p>}
                     </div>
                   </li>
                 )

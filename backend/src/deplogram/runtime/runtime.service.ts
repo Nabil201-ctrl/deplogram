@@ -13,12 +13,14 @@ export class RuntimeService {
 
   /** Resolve the live deployment URL for a project so a proxy can forward traffic to it. */
   async resolveTarget(projectId: string): Promise<{ deployment: Deployment; targetUrl: string }> {
-    const deployment = await this.db.latestDeployment(projectId);
-    if (!deployment) throw new NotFoundException('No deployment for this project.');
+    const project = await this.db.getProject(projectId);
+    const deployment = project?.liveDeploymentId
+      ? await this.db.getDeployment(project.liveDeploymentId)
+      : await this.db.latestDeployment(projectId);
+    if (!deployment || deployment.projectId !== projectId) throw new NotFoundException('No deployment for this project.');
     if (deployment.state !== 'RUNNING') {
       throw new UnprocessableEntityException(`Project is not live (state: ${deployment.state}).`);
     }
-    const project = await this.db.getProject(projectId);
     const url = project?.url;
     if (!url) throw new NotFoundException('Project has no live URL.');
     return { deployment, targetUrl: url };
@@ -30,9 +32,10 @@ export class RuntimeService {
     city: string;
     status: number;
     latencyMs: number;
+    responseBytes: number;
     path: string;
   }): Promise<void> {
-    await this.db.appendRequest(deployment, input.error, input.city, input.status, input.latencyMs, input.path);
+    await this.db.appendRequest(deployment, input.error, input.city, input.status, input.latencyMs, input.path.split('?')[0], input.responseBytes);
   }
 
   /** Ingest app-generated log lines (stdout/stderr) from a runtime agent or sidecar. */
@@ -93,6 +96,7 @@ export class RuntimeService {
 
       await this.logRequest(deployment, {
         error,
+        responseBytes: Buffer.byteLength(body),
         city: 'unknown',
         status,
         latencyMs: Date.now() - start,
@@ -101,10 +105,12 @@ export class RuntimeService {
 
       return { status, headers, body };
     } catch (err) {
+      const body = 'Upstream unavailable';
       status = 502;
       error = true;
       await this.logRequest(deployment, {
         error,
+        responseBytes: Buffer.byteLength(body),
         city: 'unknown',
         status,
         latencyMs: Date.now() - start,

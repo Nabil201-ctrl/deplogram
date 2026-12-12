@@ -844,6 +844,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       id: String(release._id),
       deploymentId: release.deploymentId,
       instanceId: release.instanceId,
+      routeLabel: release.routeLabel ?? null,
       url,
       artifactSha256: release.artifactSha256 ?? release.sourceArtifactSha256 ?? null,
       artifactBytes: release.artifactBytes ?? null,

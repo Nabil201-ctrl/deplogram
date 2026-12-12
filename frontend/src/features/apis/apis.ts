@@ -18,7 +18,7 @@ import type { IconName } from "@/components/shared/icon"
  *   DELETE /v1/api-keys/:id                   → 204
  */
 
-export const API_BASE_URL = "https://api.deplogram.com"
+export const API_BASE_URL = "https://api.deplogram.app"
 
 export const apiIds = ["otp", "email", "images", "qr"] as const
 export type ApiId = (typeof apiIds)[number]

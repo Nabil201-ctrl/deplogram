@@ -13,6 +13,9 @@ export class EmailService {
       host: process.env.EMAIL_HOST || 'smtp.example.com',
       port: parseInt(process.env.EMAIL_PORT || '587', 10),
       secure: process.env.EMAIL_SECURE === 'true',
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
       // Omit `auth` entirely for unauthenticated relays (Mailpit, local
       // postfix, …). Passing an empty auth object makes nodemailer attempt
       // AUTH PLAIN with no credentials and fail with "Missing credentials".

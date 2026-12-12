@@ -9,22 +9,24 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<Response>();
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
     const status = exception instanceof HttpException ? exception.getStatus() : 500;
-    const message = exception instanceof Error ? exception.message : String(exception);
-    const stack = exception instanceof Error ? exception.stack : undefined;
-    const userId = (req as any).user?.id ?? (req as any).userId ?? null;
-
-    this.logger.error(
-      `[${new Date().toISOString()}] ${req.method} ${req.url} ${status} userId=${userId} ${message}${
-        stack ? `\n${stack}` : ''
-      }`,
-    );
-
+    if (status >= 500) {
+      const stack = exception instanceof Error ? exception.stack : undefined;
+      this.logger.error(`${req.method} ${String(req.route?.path ?? '')} returned ${status}`, stack);
+    }
+    const response = exception instanceof HttpException ? exception.getResponse() : null;
+    const details = response && typeof response === 'object' ? response : {};
     res.status(status).json({
+      ...details,
       statusCode: status,
       timestamp: new Date().toISOString(),
-      path: req.url,
-      message: status === 500 ? 'Internal server error' : message,
+      message: status >= 500
+        ? 'Internal server error'
+        : 'message' in details ? details.message : response,
     });
   }
 }

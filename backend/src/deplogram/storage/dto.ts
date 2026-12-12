@@ -6,6 +6,9 @@ import {
   IsEnum,
   IsNotEmpty,
   IsNumber,
+  IsInt,
+  Min,
+  Max,
   IsOptional,
   IsString,
 } from 'class-validator';
@@ -79,7 +82,7 @@ export class StorageListDto {
 }
 
 export class StorageLinkDto {
-  @ApiProperty({ example: 'https://files.dpl.app/ada/assets/logos/logo.svg?token=abc' })
+  @ApiProperty({ example: '/v1/storage/shared/slink_abc' })
   @IsString()
   url: string;
 
@@ -101,7 +104,9 @@ export class CreateUploadDto {
   path: string;
 
   @ApiProperty({ example: 48211 })
-  @IsNumber()
+  @IsInt()
+  @Min(0)
+  @Max(128 * 1024 * 1024)
   size: number;
 
   @ApiProperty({ example: 'image/jpeg' })

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Inject, ConflictException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -46,7 +47,7 @@ export class DeploymentService {
     const workspace = await this.db.currentWorkspace(userId);
     const deployments = await this.db.allDeployments(workspace.id);
     const statusGroups = params.status ?? [];
-    const sorted = deployments.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const sorted = this.sort(deployments, params.sort ?? '-created');
 
     const filtered = sorted.filter((deployment) => {
       if (statusGroups.length) {
@@ -68,14 +69,14 @@ export class DeploymentService {
     const start = (page - 1) * pageSize;
     const items = filtered.slice(start, start + pageSize);
     const reconciled = await Promise.allSettled(items.map((deployment) => this.nairaCloudDeployments.sync(deployment, userId)));
-    items.forEach((deployment, i) => {
+    const latest = items.map((deployment, i) => {
       const result = reconciled[i];
-      if (result.status === 'rejected') {
-        this.logger.warn(`Deployment sync failed for ${deployment.id}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
-      }
+      if (result.status === 'fulfilled') return result.value;
+      this.logger.warn(`Deployment sync failed for ${deployment.id}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
+      return deployment;
     });
     return {
-      items,
+      items: latest,
       total: filtered.length,
       page,
       pageSize,
@@ -115,14 +116,46 @@ export class DeploymentService {
     );
     if (existing) return { deployment: existing, duplicate: true };
 
-    const deployment = await this.db.createDeployment(project.id, {
-      trigger: 'git',
-      commitSha: commit.sha,
-      commitMessage: commit.message,
-      author: commit.author,
-    });
+    const id = `deploy_git_${createHash('sha256').update(JSON.stringify([project.id, commit.sha])).digest('hex')}`;
+    let deployment: Deployment;
+    try {
+      deployment = await this.db.createDeployment(project.id, {
+        trigger: 'git',
+        commitSha: commit.sha,
+        commitMessage: commit.message,
+        author: commit.author,
+      }, id);
+    } catch (error) {
+      const code = (error as { code?: string | number }).code;
+      if (code !== 11000 && code !== '23505') throw error;
+      const concurrent = await this.db.getDeployment(id);
+      if (!concurrent) throw error;
+      return { deployment: concurrent, duplicate: true };
+    }
     const reconciled = await this.nairaCloudDeployments.sync(deployment, userId);
     return { deployment: reconciled, duplicate: false };
+  }
+
+  /** Claim one pending deployment so standalone and scheduled workers can share the queue. */
+  async reconcileNext(): Promise<{ deploymentId: string | null }> {
+    const now = new Date();
+    const claimed = await this.db.getCollection('deployments').findOneAndUpdate(
+      {
+        state: { $in: IN_PROGRESS_STATES },
+        $or: [{ reconcileAfter: { $exists: false } }, { reconcileAfter: { $lte: now } }],
+      },
+      { $set: { reconcileAfter: new Date(now.getTime() + 30_000) } },
+      { sort: { reconcileAfter: 1, createdAt: 1 }, projection: { id: 1 }, returnDocument: 'after' },
+    );
+    if (!claimed) return { deploymentId: null };
+    const deployment = await this.db.getDeployment(claimed.id);
+    if (!deployment || !IN_PROGRESS_STATES.includes(deployment.state)) return { deploymentId: null };
+    const project = await this.db.getProject(deployment.projectId);
+    if (!project?.workspaceId) return { deploymentId: null };
+    const workspace = await this.db.getWorkspace(project.workspaceId);
+    if (!workspace) return { deploymentId: null };
+    await this.nairaCloudDeployments.sync(deployment, workspace.ownerId);
+    return { deploymentId: deployment.id };
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────
@@ -222,6 +255,7 @@ export class DeploymentService {
   /** Builds the same commit again — used by "Redeploy" on a finished deployment. */
   async redeploy(id: string, userId: string): Promise<Deployment> {
     const deployment = await this.getDeployment(id, userId);
+    if (deployment.state === 'DELETED') throw new ConflictException('This deployment was deleted.');
     const fresh = await this.db.createDeployment(deployment.projectId, {
       trigger: 'redeploy',
       commitSha: deployment.commit.sha,
@@ -266,6 +300,9 @@ export class DeploymentService {
       commitSha: target.commit.sha,
       commitMessage: target.commit.message,
       author: target.commit.author,
+      branch: target.commit.branch,
+      config: target.config,
+      previousLiveId,
     });
     const rollbackProject = await this.db.getProject(target.projectId);
     if (!rollbackProject) throw new NotFoundException('Project not found.');
@@ -282,27 +319,13 @@ export class DeploymentService {
     return { deployment: current, previousLiveId };
   }
 
-  /** Delete a deployment and free its instance capacity so the node can be reused. */
+  /** Delete an inactive release record without releasing the shared compute instance. */
   async deleteDeployment(id: string, userId: string): Promise<{ id: string; state: string; projectId: string }> {
-    const deployment = await this.db.getDeployment(id);
-    if (!deployment) throw new NotFoundException('Deployment not found.');
-    const project = await this.db.getProject(deployment.projectId);
-    if (!project || project.workspaceId !== (await this.db.currentWorkspace(userId)).id) {
-      throw new NotFoundException('Deployment not found.');
+    const deployment = await this.getDeployment(id, userId);
+    if (deployment.live || IN_PROGRESS_STATES.includes(deployment.state)) {
+      throw new ConflictException('Only completed, inactive deployments can be deleted.');
     }
-
-    // Free up the NairaCloud instance capacity so it can be reused for new deployments.
-    if (deployment.providerReleaseId && project.target?.resourceId) {
-      try {
-        await this.nairaCloudDeployments.releaseInstance(project.workspaceId, project.target.resourceId);
-      } catch (error) {
-        this.logger.warn(`Failed to release instance for deployment ${id}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-
-    // Mark the deployment as deleted.
-    await this.db.finishDeployment(id, 'DELETED');
-
+    if (deployment.state !== 'DELETED') await this.db.finishDeployment(id, 'DELETED');
     return { id: deployment.id, state: 'DELETED', projectId: deployment.projectId };
   }
 

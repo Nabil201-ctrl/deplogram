@@ -135,13 +135,23 @@ export const rollbackResultSchema = z.object({
 })
 
 /**
- * POST /v1/deployments/:id/rollback — make an earlier successful deployment live again, reusing
- * its build (no new build). Proposed contract — to confirm with the backend.
+ * POST /v1/deployments/:id/rollback — restore an earlier successful deployment's build.
  */
 export function useRollback() {
   const invalidate = useInvalidateDeployments()
   return useMutation({
     mutationFn: (deploymentId: string) => apiFetch(`/v1/deployments/${deploymentId}/rollback`, { method: "POST", schema: rollbackResultSchema }),
+    onSuccess: invalidate,
+  })
+}
+
+export function useDeleteDeployment() {
+  const invalidate = useInvalidateDeployments()
+  return useMutation({
+    mutationFn: (id: string) => apiFetch(`/v1/deployments/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      schema: z.object({ id: z.string(), state: z.literal("DELETED"), projectId: z.string() }),
+    }),
     onSuccess: invalidate,
   })
 }

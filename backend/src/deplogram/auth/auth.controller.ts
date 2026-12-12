@@ -6,6 +6,7 @@ import {
   Get,
   HttpCode,
   Inject,
+  Logger,
   Post,
   Query,
   Req,
@@ -24,7 +25,10 @@ import {
 } from '@nestjs/swagger';
 
 import { DatabaseService } from '../database/database.service.js';
+import { FreeTierAllocationService, freeTierEnabled } from '../infrastructure/free-tier-allocation.service.js';
 import type { Viewer } from '../types.js';
+import { EmailVerificationService } from './email-verification.service.js';
+import { requireUser } from './require-auth.js';
 import { SESSION_COOKIE } from './session.middleware.js';
 import { SignInDto, SignUpDto, ViewerDto } from './dto.js';
 
@@ -46,8 +50,27 @@ type AttemptWindow = { count: number; resetAt: number };
 @Controller('v1/auth')
 export class AuthController {
   private readonly attempts = new Map<string, AttemptWindow>();
+  private readonly logger = new Logger(AuthController.name);
 
-  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly db: DatabaseService,
+    private readonly freeTier: FreeTierAllocationService,
+    private readonly emailVerification: EmailVerificationService,
+  ) {}
+
+  @Post('email/send-code')
+  @HttpCode(200)
+  @ApiOperation({ summary: "Send a verification code to the signed-in account's email" })
+  sendVerificationCode(@Req() req: Request) {
+    return this.emailVerification.send(requireUser(req));
+  }
+
+  @Post('email/verify')
+  @HttpCode(200)
+  @ApiOperation({ summary: "Verify the signed-in account's email code" })
+  verifyEmail(@Req() req: Request, @Body('code') code: unknown) {
+    return this.emailVerification.verify(requireUser(req), code);
+  }
 
   @Post('sign-in')
   @HttpCode(200)
@@ -83,6 +106,23 @@ export class AuthController {
     const sessionToken = await this.db.createSession(viewer.id, this.sessionInfo(req));
     res.setHeader('Set-Cookie', this.sessionCookie(sessionToken));
     return viewer;
+  }
+
+  /** Alias for sign-in — some clients POST to /v1/auth/login instead of /v1/auth/sign-in. */
+  @Post('login')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Sign in with email and password (alias for /sign-in)' })
+  @ApiBody({ type: SignInDto })
+  @ApiResponse({ status: 200, description: 'Viewer returned + session cookie set', type: ViewerDto })
+  @ApiResponse({ status: 400, description: 'Missing fields' })
+  @ApiResponse({ status: 401, description: 'Invalid email or password' })
+  @ApiResponse({ status: 403, description: 'Sign-in is disabled' })
+  async login(
+    @Body() body: SignInDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<Viewer> {
+    return this.signIn(body, req, res);
   }
 
   /**
@@ -131,6 +171,24 @@ export class AuthController {
       }
       throw error;
     }
+    // Attach the new account to a free shared cluster so compute is ready
+    // for the first project/terminal without waiting for lazy allocation.
+    if (freeTierEnabled()) {
+      void this.freeTier
+        .allocate(viewer.id, `${viewer.name}'s cluster`)
+        .then((allocation) => {
+          this.logger.log(
+            `Free cluster attached for user ${viewer.id}: ${allocation.resource.id} (${allocation.resource.status})`,
+          );
+        })
+        .catch((err) => {
+          this.logger.warn(
+            `Free cluster allocation deferred for user ${viewer.id}: ${
+              err instanceof Error ? err.message : 'unknown error'
+            }`,
+          );
+        });
+    }
     // Re-create the session with the request's client info (signUp used defaults).
     await this.db.endSession(sessionToken).catch(() => undefined);
     const freshToken = await this.db.createSession(viewer.id, this.sessionInfo(req));
@@ -169,6 +227,13 @@ export class AuthController {
       state,
     });
     res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+  }
+
+  /** Alias for Google OAuth sign-in — some clients GET /v1/auth/google/login instead of /v1/auth/google/sign-in. */
+  @Get('google/login')
+  @ApiOperation({ summary: 'Start Google OAuth sign-in (alias for /google/sign-in)' })
+  async googleLogin(@Res() res: Response): Promise<void> {
+    return this.googleSignIn(res);
   }
 
   /** Google OAuth callback: exchanges the code for a profile, creates/finds the user, sets a session cookie, then redirects to the dashboard. */
@@ -249,9 +314,10 @@ export class AuthController {
   }
 
   private publicBaseUrl(): string {
+    if (process.env.PUBLIC_API_URL) return process.env.PUBLIC_API_URL.replace(/\/+$/, '');
     const configured = process.env.GITHUB_CALLBACK_URL;
     if (configured) return configured.replace(/\/v1\/git\/callback$/, '');
-    return process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3001';
+    return process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : `http://localhost:${process.env.PORT || 3001}`;
   }
 
   private sessionInfo(req: Request): import('../database/database.js').SessionInfo {

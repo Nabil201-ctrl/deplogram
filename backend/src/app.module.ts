@@ -17,6 +17,7 @@ import { DeplogramModule } from './deplogram/deplogram.module.js';
 @Module({
   imports: [DeplogramModule],
   controllers: [AppController],
+  exports: [EmailService],
   providers: [
     AppService,
     OTPService,

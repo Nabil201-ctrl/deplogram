@@ -400,6 +400,8 @@ export interface GitDirectoryEntry {
 export type MetricsRange = '1h' | '24h' | '7d';
 
 export interface TrafficPoint {
+  responseBytes?: number;
+  deploymentId?: string;
   at: string;
   projectId: string;
   error: boolean;
@@ -419,6 +421,7 @@ export interface Traffic {
 }
 
 export interface MetricsPoint {
+  samples?: number;
   t: string;
   requests: number;
   errors: number;
@@ -465,6 +468,7 @@ export interface UsageLimit {
 }
 
 export interface Usage {
+  periodRequests?: number;
   period: { start: string; end: string };
   limits: UsageLimit[];
   /** Requests served across all projects, per day, this period and the one before. */

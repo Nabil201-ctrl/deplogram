@@ -105,6 +105,18 @@ export class PlatformInternalController {
     return this.commands.logs(context.scope, sessionId, Math.max(0, Number(after) || 0));
   }
 
+  @Post('workspaces/:workspaceId/organizations/:organizationId/exec/:sessionId/input')
+  @HttpCode(204)
+  async execInput(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('sessionId') sessionId: string,
+    @Body('input') input: unknown,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    this.commands.input(context.scope, sessionId, input);
+  }
+
   @Delete('workspaces/:workspaceId/organizations/:organizationId/exec/:sessionId')
   @HttpCode(204)
   async killExec(

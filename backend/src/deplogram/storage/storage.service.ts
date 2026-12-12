@@ -1,5 +1,7 @@
 import {
+  BadRequestException,
   ConflictException,
+  GoneException,
   Injectable,
   Inject,
   NotFoundException,
@@ -37,7 +39,11 @@ export class StorageService {
   }
 
   private full(workspaceId: string, path: string): string {
+    if (typeof path !== 'string') throw new BadRequestException('Provide a storage path.');
     const clean = path.replace(/^\/+|\/+$/g, '');
+    if (clean.split('/').some((part) => part === '.' || part === '..')) {
+      throw new BadRequestException('That storage path is invalid.');
+    }
     return clean ? `${workspaceId}/${clean}` : workspaceId;
   }
 
@@ -48,8 +54,14 @@ export class StorageService {
     return path.startsWith(prefix) ? path.slice(prefix.length) : path;
   }
 
-  private toPublic(workspaceId: string, item: StorageItem): StorageItem {
-    return { ...item, workspaceId, path: this.relative(workspaceId, item.path) ?? item.path };
+  private toPublic(workspaceId: string, item: StorageItem, publicFolder = false): StorageItem {
+    const path = this.relative(workspaceId, item.path) ?? item.path;
+    const publicFile = item.kind === 'file' && publicFolder;
+    const query = new URLSearchParams({ workspace: workspaceId, path });
+    return {
+      ...item, workspaceId, path, public: item.kind === 'file' ? publicFile : item.public,
+      publicUrl: publicFile ? `/v1/storage/public?${query}` : null,
+    };
   }
 
   // ── list / search / folders ───────────────────────────────────────────────────
@@ -60,7 +72,7 @@ export class StorageService {
     if (!result) throw new NotFoundException('That folder does not exist.');
     return {
       path: this.relative(workspaceId, result.path) ?? '',
-      items: result.items.map((item) => this.toPublic(workspaceId, item)),
+      items: result.items.map((item) => this.toPublic(workspaceId, item, result.public)),
       public: result.public,
       publicFrom: this.relative(workspaceId, result.publicFrom),
     };
@@ -102,9 +114,14 @@ export class StorageService {
 
   async requestUpload(userId: string, path: string, size: number, contentType: string) {
     const workspaceId = await this.scope(userId);
-    // Clean up build artifacts older than 30 days before allowing new uploads.
-    await this.cleanupOldBuildArtifacts(userId);
-    const result = await this.db.createStorageUpload(this.full(workspaceId, path), size, contentType);
+    const fullPath = this.full(workspaceId, path);
+    if (fullPath === workspaceId) throw new BadRequestException('Provide a file name.');
+    const parent = await this.db.getStorageList(fullPath.slice(0, fullPath.lastIndexOf('/')));
+    if (!parent) throw new NotFoundException('That folder does not exist.');
+    if (parent.items.some((item) => item.path === fullPath)) {
+      throw new ConflictException("There's already something with that name here.");
+    }
+    const result = await this.db.createStorageUpload(fullPath, size, contentType);
     if (!result) {
       throw new UnprocessableEntityException(
         'Not enough space left on your plan for this file.',
@@ -115,11 +132,11 @@ export class StorageService {
 
   async completeUpload(userId: string, token: string, req: ExpressRequest) {
     const workspaceId = await this.scope(userId);
-    const bytes = req.body instanceof Buffer
-      ? req.body.buffer.slice(req.body.byteOffset, req.body.byteOffset + req.body.byteLength)
-      : (req.body as ArrayBuffer | null);
-    const result = await this.db.completeStorageUpload(token, bytes);
-    return result ? this.toPublic(workspaceId, result) : result;
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const bytes = Uint8Array.from(raw).buffer;
+    const result = await this.db.completeStorageUpload(token, bytes, workspaceId);
+    if (!result) throw new GoneException('The upload URL expired or does not match this file.');
+    return this.toPublic(workspaceId, result);
   }
 
   // ── items ─────────────────────────────────────────────────────────────────────
@@ -166,7 +183,7 @@ export class StorageService {
 
     const all = await this.db.searchStorage('');
     const old = all
-      .filter((item) => item.path.startsWith(prefix) && item.kind === 'file')
+      .filter((item) => item.path.startsWith(prefix) && item.kind === 'file' && item.path.includes('/build/'))
       .filter((item) => new Date(item.createdAt).getTime() < cutoff);
 
     const paths = old.map((item) => item.path);
@@ -188,6 +205,20 @@ export class StorageService {
     const result = await this.db.createStorageLink(this.full(workspaceId, path), expiresIn);
     if (!result) throw new NotFoundException('That file does not exist.');
     return result;
+  }
+
+  async downloadPublic(workspaceId: string, path: string) {
+    if (typeof workspaceId !== 'string' || !/^[\w-]+$/.test(workspaceId) || !path) throw new NotFoundException('File not found.');
+    const fullPath = this.full(workspaceId, path);
+    const parent = await this.db.getStorageList(fullPath.slice(0, fullPath.lastIndexOf('/')));
+    if (!parent?.public) throw new NotFoundException('File not found.');
+    return this.db.downloadStorage(fullPath);
+  }
+
+  async downloadShared(token: string) {
+    const path = await this.db.resolveStorageLink(token);
+    if (!path) throw new NotFoundException('The share link is invalid or expired.');
+    return this.db.downloadStorage(path);
   }
 
   async download(userId: string, path: string) {

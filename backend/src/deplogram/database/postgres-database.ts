@@ -1,3 +1,5 @@
+import { githubCallbackUrl } from '../git/github-oauth.js';
+import { randomBytes as secureRandomBytes } from 'node:crypto';
 /**
  * Postgres implementation of the `Database` abstraction.
  *
@@ -192,6 +194,10 @@ CREATE TABLE IF NOT EXISTS traffic (
   path TEXT NOT NULL DEFAULT ''
 );
 
+ALTER TABLE traffic ADD COLUMN IF NOT EXISTS response_bytes BIGINT;
+ALTER TABLE traffic ADD COLUMN IF NOT EXISTS deployment_id TEXT;
+CREATE INDEX IF NOT EXISTS traffic_project_time ON traffic(project_id, at);
+
 CREATE TABLE IF NOT EXISTS preferences (
   user_id TEXT PRIMARY KEY,
   default_runtime TEXT NOT NULL DEFAULT 'nextjs',
@@ -325,6 +331,8 @@ CREATE TABLE IF NOT EXISTS storage_links (
   content_type TEXT NOT NULL
 );
 
+ALTER TABLE storage_links ADD COLUMN IF NOT EXISTS expires_at TEXT;
+
 CREATE TABLE IF NOT EXISTS codepads (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -371,6 +379,10 @@ CREATE TABLE IF NOT EXISTS webhook_requests (
   ip TEXT NOT NULL DEFAULT '',
   received_at TEXT NOT NULL
 );
+
+ALTER TABLE webhooks ADD COLUMN IF NOT EXISTS workspace_id TEXT UNIQUE;
+ALTER TABLE webhook_requests ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+CREATE INDEX IF NOT EXISTS webhook_requests_workspace_idx ON webhook_requests (workspace_id, received_at DESC);
 
 CREATE TABLE IF NOT EXISTS platform_state (
   key TEXT PRIMARY KEY,
@@ -972,12 +984,14 @@ export class PostgresDatabase {
       commitMessage: string;
       author: { name: string; avatarUrl: string | null };
       createdAt?: string;
+      config?: import('../types.js').DeploymentConfigSnapshot;
+      previousLiveId?: string | null;
+      branch?: string;
     },
     id?: string,
   ): Promise<Deployment> {
     const project = await this.getProject(projectId);
     if (!project) throw new Error('Unknown project');
-    const previous = await this.latestDeployment(projectId);
     const deploymentId = id ?? newId('dep');
     const createdAt = options.createdAt ?? isoNow();
     const deployment: Deployment = {
@@ -987,12 +1001,12 @@ export class PostgresDatabase {
       runtime: project.runtime,
       state: 'QUEUED',
       live: false,
-      commit: { sha: options.commitSha, message: options.commitMessage, branch: project.branch, author: options.author },
+      commit: { sha: options.commitSha, message: options.commitMessage, branch: options.branch ?? project.branch, author: options.author },
       trigger: options.trigger,
       createdAt,
       durationSeconds: null,
       url: null,
-      config: {
+      config: options.config ?? {
         runtimeVersion: project.config.runtimeVersion,
         installCommand: project.config.installCommand ?? null,
         buildCommand: project.config.buildCommand,
@@ -1001,7 +1015,7 @@ export class PostgresDatabase {
         port: project.config.port,
         rootDirectory: project.config.rootDirectory,
       },
-      previousLiveId: previous ? previous.id : null,
+      previousLiveId: options.previousLiveId !== undefined ? options.previousLiveId : project.liveDeploymentId ?? null,
     };
     await this.pool.query(
       `INSERT INTO deployments (id, project_id, project_name, runtime, state, live, commit, trigger, created_at, duration_seconds, url, config, previous_live_id)
@@ -1253,21 +1267,22 @@ export class PostgresDatabase {
     status: number,
     latencyMs: number,
     path: string,
+    responseBytes?: number,
   ): Promise<void> {
     await this.pool.query(
-      'INSERT INTO traffic (id, at, project_id, error, city, status, latency_ms, path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [newId('tr'), isoNow(), deployment.projectId, error, city, status, latencyMs, path],
+      'INSERT INTO traffic (id, at, project_id, error, city, status, latency_ms, path, deployment_id, response_bytes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+      [newId('tr'), isoNow(), deployment.projectId, error, city, status, latencyMs, path, deployment.id, responseBytes ?? null],
     );
   }
 
   async getRequests(): Promise<TrafficPoint[]> {
-    const { rows } = await this.pool.query('SELECT at, project_id, error, city, status, latency_ms, path FROM traffic ORDER BY at DESC LIMIT 5000');
-    return rows.map((r) => ({ at: r.at, projectId: r.project_id, error: r.error, city: r.city, status: r.status, latencyMs: r.latency_ms, path: r.path }));
+    const { rows } = await this.pool.query('SELECT at, project_id, error, city, status, latency_ms, path, response_bytes FROM traffic ORDER BY at DESC LIMIT 5000');
+    return rows.map((r) => ({ at: r.at, responseBytes: r.response_bytes == null ? undefined : Number(r.response_bytes), projectId: r.project_id, error: r.error, city: r.city, status: r.status, latencyMs: r.latency_ms, path: r.path }));
   }
 
-  async requestsOfProject(projectId: string): Promise<TrafficPoint[]> {
-    const { rows } = await this.pool.query('SELECT at, project_id, error, city, status, latency_ms, path FROM traffic WHERE project_id = $1 ORDER BY at DESC LIMIT 5000', [projectId]);
-    return rows.map((r) => ({ at: r.at, projectId: r.project_id, error: r.error, city: r.city, status: r.status, latencyMs: r.latency_ms, path: r.path }));
+  async requestsOfProject(projectId: string, since?: string, deploymentId?: string): Promise<TrafficPoint[]> {
+    const { rows } = await this.pool.query('SELECT at, project_id, error, city, status, latency_ms, path, response_bytes FROM traffic WHERE project_id = $1 AND ($2::text IS NULL OR at >= $2) AND ($3::text IS NULL OR deployment_id = $3) ORDER BY at DESC LIMIT $4', [projectId, since ?? null, deploymentId ?? null, since ? null : 5000]);
+    return rows.map((r) => ({ at: r.at, responseBytes: r.response_bytes == null ? undefined : Number(r.response_bytes), projectId: r.project_id, error: r.error, city: r.city, status: r.status, latencyMs: r.latency_ms, path: r.path }));
   }
 
   async getLiveDeployments(): Promise<Deployment[]> {
@@ -1496,7 +1511,7 @@ export class PostgresDatabase {
     return { findOne: async () => null };
   }
 
-  async getBranches(repositoryId: string): Promise<GitBranch[]> {
+  async getBranches(repositoryId: string, userId?: string): Promise<GitBranch[]> {
     const { rows } = await this.pool.query('SELECT name, commit_sha, commit_message FROM git_branches WHERE repository_id = $1 ORDER BY name', [repositoryId]);
     return rows.map((r) => ({ name: r.name, commit: { sha: r.commit_sha, message: r.commit_message } }));
   }
@@ -1580,12 +1595,6 @@ export class PostgresDatabase {
     });
   }
 
-  async connectGit(userId: string): Promise<{ url: string }> {
-    const callback = this.githubCallbackUrl();
-    const params = new URLSearchParams({ client_id: process.env.GITHUB_CLIENT_ID ?? '', redirect_uri: callback, scope: 'read:user,user:email,repo', state: userId });
-    return { url: `https://github.com/login/oauth/authorize?${params.toString()}` };
-  }
-
   async disconnectGit(userId: string): Promise<void> {
     await this.pool.query('DELETE FROM git_connections WHERE user_id = $1', [userId]);
   }
@@ -1597,7 +1606,7 @@ export class PostgresDatabase {
     return [{ id: 1, account: rows[0].account ?? userId, type: 'user', repositorySelection: 'all', repositories: repos.length, installedAt: isoNow(), settingsUrl: 'https://github.com/settings/installations/1' }];
   }
 
-  async githubAuthCallback(code: string, state: string): Promise<{ userId: string; account: string }> {
+  async githubAuthCallback(code: string, userId: string): Promise<{ userId: string; account: string }> {
     const clientId = process.env.GITHUB_CLIENT_ID;
     const clientSecret = process.env.GITHUB_CLIENT_SECRET;
     if (!clientId || !clientSecret) {
@@ -1607,15 +1616,14 @@ export class PostgresDatabase {
     const res = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
+      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: githubCallbackUrl() }),
+      signal: AbortSignal.timeout(10_000),
     });
     const json: any = await res.json().catch(() => ({}));
     const accessToken: string | null = json.access_token ?? null;
     if (!accessToken) {
       throw new Error(`GitHub authorization failed: ${json.error_description ?? json.error ?? 'no access token returned'}`);
     }
-    const userId = state;
-    if (!userId) throw new Error('GitHub OAuth callback is missing the state (user id)');
     const account = await this.fetchGitHubAccount(accessToken);
     await this.pool.query(
       'INSERT INTO git_connections (user_id, provider, connected, account, access_token) VALUES ($1,$2,TRUE,$3,$4) ON CONFLICT (user_id) DO UPDATE SET connected = TRUE, account = $3, access_token = $4',
@@ -1686,12 +1694,6 @@ export class PostgresDatabase {
     }
   }
 
-  private githubCallbackUrl(): string {
-    const configured = process.env.GITHUB_CALLBACK_URL;
-    if (configured) return configured;
-    const host = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000';
-    return `${host}/v1/git/callback`;
-  }
 
   private async fetchGitHubAccount(accessToken: string): Promise<string> {
     try {
@@ -1813,10 +1815,10 @@ export class PostgresDatabase {
     return rows.length > 0;
   }
 
-  async ownsRun(userId: string, runId: string): Promise<boolean> {
+  async ownsRun(userId: string, runId: string, padId?: string): Promise<boolean> {
     const { rows } = await this.pool.query(
-      'SELECT r.id FROM codepad_runs r JOIN codepads p ON r.pad_id = p.id WHERE r.id = $1 AND p.user_id = $2',
-      [runId, userId],
+      'SELECT r.id FROM codepad_runs r JOIN codepads p ON r.pad_id = p.id WHERE r.id = $1 AND p.user_id = $2 AND ($3::text IS NULL OR r.pad_id = $3)',
+      [runId, userId, padId ?? null],
     );
     return rows.length > 0;
   }
@@ -1982,18 +1984,20 @@ export class PostgresDatabase {
     return this.storageItemRowToDto(folder);
   }
 
-  async completeStorageUpload(token: string, bytes: ArrayBuffer | null): Promise<StorageItem | undefined> {
-    const { rows } = await this.pool.query('SELECT path, size, content_type FROM storage_links WHERE token = $1 LIMIT 1', [token]);
+  async completeStorageUpload(token: string, bytes: ArrayBuffer, workspaceId: string): Promise<StorageItem | undefined> {
+    const { rows } = await this.pool.query(
+      'DELETE FROM storage_links WHERE token = $1 AND starts_with(path, $2) AND size = $3 AND expires_at IS NULL RETURNING path, size, content_type',
+      [token, workspaceId + '/', bytes.byteLength],
+    );
     if (rows.length === 0) return undefined;
     const { path, size, content_type } = rows[0];
-    await this.pool.query('DELETE FROM storage_links WHERE token = $1', [token]);
     return this.addStorageFile(path, size, content_type, bytes);
   }
 
   async createStorageUpload(path: string, size: number, contentType: string): Promise<{ uploadUrl: string } | undefined> {
-    const used = await this.storageUsedBytes();
+    const used = await this.getStorageUsage(path.split('/')[0]);
     if (used + size > 256 * 1024 * 1024) return undefined;
-    const token = newId('upt');
+    const token = `upt_${secureRandomBytes(24).toString('base64url')}`;
     await this.pool.query('INSERT INTO storage_links (token, path, size, content_type) VALUES ($1,$2,$3,$4)', [token, path, size, contentType]);
     return { uploadUrl: `/v1/storage/uploads/${token}` };
   }
@@ -2073,13 +2077,18 @@ export class PostgresDatabase {
   }
 
   async createStorageLink(path: string, expiresIn: '1h' | '1d' | '7d'): Promise<{ url: string; expiresAt: string } | undefined> {
-    const { rows } = await this.pool.query('SELECT 1 FROM storage_items WHERE path = $1 LIMIT 1', [path]);
+    const { rows } = await this.pool.query("SELECT 1 FROM storage_items WHERE path = $1 AND kind = 'file' LIMIT 1", [path]);
     if (rows.length === 0) return undefined;
     const ms = { '1h': 3_600_000, '1d': 86_400_000, '7d': 7 * 86_400_000 }[expiresIn];
-    const token = newId('lnk');
-    const url = `https://files.dpl.app/${encodeURI(path)}?token=${token}`;
-    await this.pool.query('INSERT INTO storage_links (token, path, size, content_type) VALUES ($1,$2,0,$3)', [token, path, 'application/octet-stream']);
-    return { url, expiresAt: new Date(Date.now() + ms).toISOString() };
+    const token = `slink_${secureRandomBytes(24).toString('base64url')}`;
+    const expiresAt = new Date(Date.now() + ms).toISOString();
+    await this.pool.query('INSERT INTO storage_links (token, path, size, content_type, expires_at) VALUES ($1,$2,0,$3,$4)', [token, path, 'application/octet-stream', expiresAt]);
+    return { url: `/v1/storage/shared/${token}`, expiresAt };
+  }
+
+  async resolveStorageLink(token: string): Promise<string | undefined> {
+    const { rows } = await this.pool.query('SELECT path FROM storage_links WHERE token = $1 AND expires_at > $2', [token, isoNow()]);
+    return rows[0]?.path;
   }
 
   async getStorageUsage(workspaceId: string): Promise<number> {
@@ -2210,23 +2219,29 @@ export class PostgresDatabase {
 
   // ── webhooks ─────────────────────────────────────────────────────────────────
 
+  async findWebhookWorkspace(url: string): Promise<string | undefined> {
+    const { rows } = await this.pool.query('SELECT workspace_id FROM webhooks WHERE url = $1', [url]);
+    return rows[0]?.workspace_id ?? undefined;
+  }
+
   async getWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint | null> {
-    const { rows } = await this.pool.query('SELECT url, created_at FROM webhooks ORDER BY id DESC LIMIT 1');
+    const { rows } = await this.pool.query('SELECT url, created_at FROM webhooks WHERE workspace_id = $1', [workspaceId]);
     if (rows.length === 0) return null;
     return { url: rows[0].url, createdAt: rows[0].created_at };
   }
 
-  async rotateWebhookEndpoint(workspaceId: string): Promise<WebhookEndpoint> {
-    const token = () => Math.random().toString(36).slice(2, 10);
-    const url = `https://hooks.dpl.app/h/${token()}`;
-    await this.pool.query('DELETE FROM webhooks');
-    await this.pool.query('INSERT INTO webhooks (url, created_at) VALUES ($1,$2)', [url, isoNow()]);
-    await this.pool.query('DELETE FROM webhook_requests');
-    return { url, createdAt: isoNow() };
+  async rotateWebhookEndpoint(workspaceId: string, url: string, onlyIfMissing?: boolean): Promise<WebhookEndpoint> {
+    const update = onlyIfMissing ? 'url = webhooks.url' : 'url = EXCLUDED.url, created_at = EXCLUDED.created_at';
+    const { rows } = await this.pool.query(
+      `INSERT INTO webhooks (workspace_id, url, created_at) VALUES ($1,$2,$3)
+       ON CONFLICT (workspace_id) DO UPDATE SET ${update} RETURNING url, created_at`,
+      [workspaceId, url, isoNow()],
+    );
+    return { url: rows[0].url, createdAt: rows[0].created_at };
   }
 
   async listWebhookRequests(workspaceId: string): Promise<WebhookRequest[]> {
-    const { rows } = await this.pool.query('SELECT * FROM webhook_requests ORDER BY received_at DESC LIMIT 50');
+    const { rows } = await this.pool.query('SELECT * FROM webhook_requests WHERE workspace_id = $1 ORDER BY received_at DESC LIMIT 50', [workspaceId]);
     return rows.map((r) => ({
       id: r.id,
       method: r.method,
@@ -2242,21 +2257,21 @@ export class PostgresDatabase {
   }
 
   async clearWebhookRequests(workspaceId: string): Promise<void> {
-    await this.pool.query('DELETE FROM webhook_requests');
+    await this.pool.query('DELETE FROM webhook_requests WHERE workspace_id = $1', [workspaceId]);
   }
 
   async captureWebhookRequest(workspaceId: string, request: Omit<WebhookRequest, 'id' | 'receivedAt'>): Promise<WebhookRequest> {
     const id = `wh_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
     const receivedAt = isoNow();
     await this.pool.query(
-      'INSERT INTO webhook_requests (id, method, path, query, headers, body, content_type, size, ip, received_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-      [id, request.method, request.path, JSON.stringify(request.query), JSON.stringify(request.headers), request.body, request.contentType ?? null, request.size, request.ip, receivedAt],
+      'INSERT INTO webhook_requests (id, method, path, query, headers, body, content_type, size, ip, received_at, workspace_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+      [id, request.method, request.path, JSON.stringify(request.query), JSON.stringify(request.headers), request.body, request.contentType ?? null, request.size, request.ip, receivedAt, workspaceId],
     );
     return { ...request, id, receivedAt };
   }
 
-  async getWebhookRequest(id: string): Promise<WebhookRequest | undefined> {
-    const { rows } = await this.pool.query('SELECT * FROM webhook_requests WHERE id = $1 LIMIT 1', [id]);
+  async getWebhookRequest(workspaceId: string, id: string): Promise<WebhookRequest | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM webhook_requests WHERE id = $1 AND workspace_id = $2', [id, workspaceId]);
     if (rows.length === 0) return undefined;
     const r = rows[0];
     return { id: r.id, method: r.method, path: r.path, query: r.query, headers: r.headers, body: r.body, contentType: r.content_type ?? null, size: r.size, ip: r.ip, receivedAt: r.received_at };
@@ -2281,8 +2296,8 @@ export class PostgresDatabase {
     return { id, name: input.name, prefix: secret.slice(0, 13), mode: input.mode, access: input.access, createdAt: now, lastUsedAt: null, createdBy: user ? user.name : 'you', secret };
   }
 
-  async revokeApiKey(id: string): Promise<boolean> {
-    const res = await this.pool.query('DELETE FROM api_keys WHERE id = $1', [id]);
+  async revokeApiKey(userId: string, id: string): Promise<boolean> {
+    const res = await this.pool.query('DELETE FROM api_keys WHERE id = $1 AND user_id = $2', [id, userId]);
     return (res.rowCount ?? 0) > 0;
   }
 
