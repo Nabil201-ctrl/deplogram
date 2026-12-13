@@ -1,6 +1,6 @@
 import type { Metadata } from "next"
 
-import { getPlans, PLAN_CATALOG } from "@/lib/plans"
+import { getPlans } from "@/lib/plans"
 import { Chapter } from "@/components/marketing/chapter"
 import { Icon } from "@/components/shared/icon"
 import { CtaBand } from "@/components/marketing/cta-band"
@@ -25,9 +25,7 @@ const INCLUDED = [
 ]
 
 export default async function PricingPage() {
-  const plans = await getPlans() ?? Object.entries(PLAN_CATALOG).map(([slug, plan]) => ({
-    ...plan, slug, id: slug, description: null,
-  }))
+  const plans = await getPlans()
 
   return (
     <>
@@ -39,7 +37,13 @@ export default async function PricingPage() {
       />
 
       <Chapter wide id="plans" label="Plan comparison" title="Choose your *capacity.*" description="Compare monthly costs and the resources shared by your services. Each bar shows capacity relative to the largest plan listed.">
-        <PricingGrid plans={plans} />
+        {plans ? (
+          <PricingGrid plans={plans} />
+        ) : (
+          <div className="mx-auto max-w-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
+            Live pricing is unreachable right now. Try again shortly.
+          </div>
+        )}
       </Chapter>
       <Chapter id="included" label="Every plan" title="Included from *day one.*" description="Choose a plan based on capacity. These features are available at every tier.">
         <ul className="grid sm:grid-cols-2">
