@@ -112,16 +112,27 @@ export class TerminalService implements OnModuleDestroy {
     if (command.length > 200_000) throw new BadRequestException('This pad is too large to run.');
     const { instanceId, workspaceId } = await this.resolveInstanceId(padId, userId);
     const pad = command === 'bash' ? await this.db.getPad(padId) : undefined;
-    const files = (pad?.files ?? []).map(file => {
+    const directory = `/opt/deplogram/codepad/${Buffer.from(padId).toString('hex')}`;
+    const packageFiles = pad?.files.filter(f => f.path === 'package.json') ?? [];
+    const packageHash = packageFiles.length > 0
+      ? Buffer.from(packageFiles[0].content).toString('hex').slice(0, 16)
+      : '';
+    const hashFile = `${directory}/.package-hash`;
+    const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+    const fileWrites = (pad?.files ?? []).map(file => {
       const path = file.path.replace(/\\/g, '/');
       if (!path || path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..') || path.includes('\0')) {
         throw new BadRequestException('The pad contains an invalid file path.');
       }
-      const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
-      return `mkdir -p -- "$(dirname -- ${quote(path)})" && printf %s ${quote(Buffer.from(file.content).toString('base64'))} | base64 -d > ${quote(path)}`;
+      const q = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+      return `mkdir -p -- "$(dirname -- ${q(path)})" && printf %s ${q(Buffer.from(file.content).toString('base64'))} | base64 -d > ${q(path)}`;
     });
-    const directory = `/tmp/deplogram-codepad-${Buffer.from(padId).toString('hex')}`;
-    const bootstrap = [`mkdir -p -- '${directory}'`, `cd -- '${directory}'`, ...files].join(' && ') + '\n';
+    // Smart install: only reinstall dependencies when node_modules is missing
+    // or package.json changed. Persistent directory keeps node_modules across runs.
+    const installStep = packageHash
+      ? `if [ ! -d node_modules ] || [ ! -f ${quote(hashFile)} ] || [ "$(cat ${quote(hashFile)} 2>/dev/null)" != "${packageHash}" ]; then npm install --no-audit --no-fund --prefer-offline && printf %s ${quote(packageHash)} > ${quote(hashFile)}; fi`
+      : '';
+    const bootstrap = [`mkdir -p -- '${directory}'`, `cd -- '${directory}'`, ...fileWrites, installStep].filter(Boolean).join(' && ') + '\n';
     if (Buffer.byteLength(bootstrap) > 16000) throw new BadRequestException('This pad is too large to open in the terminal.');
     const { sessionId: remoteSessionId } = await this.execution.execInstanceStart(instanceId, command, workspaceId);
     if (pad) {
