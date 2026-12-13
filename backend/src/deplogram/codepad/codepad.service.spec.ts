@@ -61,7 +61,7 @@ describe('CodePadService ownership', () => {
   it.each(['node', 'python'] as const)('starts %s runs through the measured remote execution path', async (runtime) => {
     const pad = await service.createPad(ownerId, 'Measured pad', runtime);
 
-    await expect(service.startRun(ownerId, pad.id)).resolves.toEqual({ id: 'term_test' });
+    await expect(service.startRun(ownerId, pad.id)).resolves.toEqual({ id: 'term_test', clusterReopened: false });
     expect(terminal.startRun).toHaveBeenCalledExactlyOnceWith(
       pad.id, ownerId, expect.stringContaining(runtime === 'node' ? "node 'index.js'" : "python3 'main.py'"),
     );

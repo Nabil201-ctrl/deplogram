@@ -708,6 +708,11 @@ export class ProvisioningService {
       throw new AppError('PLAN_MISSING', 'Cannot rebuild: the instance plan no longer exists', 409);
     }
     const adapter = this.adapterFor(node as any);
+    const capacity = await adapter.getNodeCapacity(String(instance.nodeId));
+    if (capacity.workspaceStorageRecovery !== true) {
+      throw new AppError('WORKSPACE_RECOVERY_UNAVAILABLE', 'The cluster node must be upgraded before rebuilding.', 503);
+    }
+
 
     // Wipe the existing instance before rebuilding so the new image starts
     // clean: remove managed service containers (postgres/redis/mysql) that

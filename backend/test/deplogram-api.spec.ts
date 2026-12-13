@@ -1,15 +1,24 @@
+import { randomUUID } from 'node:crypto';
+import { MongoClient } from 'mongodb';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from './../src/app.module.js';
 import { configureApp } from './../src/app-config.js';
 import type { PublicPlan } from './../src/deplogram/plans/plans.service.js';
 
-describe('NairaCloud dashboard API surface (frontend contract)', () => {
+const testMongoUri = process.env.TEST_MONGODB_URI;
+describe.skipIf(!testMongoUri)('NairaCloud dashboard API surface (frontend contract)', () => {
   let app: any;
   let agent: any;
   let module: TestingModule;
+  let mongoUri: string | undefined;
+  const previousMongoUri = process.env.MONGODB_URI;
 
   beforeAll(async () => {
+    const uri = new URL(testMongoUri!);
+    uri.pathname = `/deplogram_contract_${randomUUID().replaceAll('-', '')}`;
+    mongoUri = uri.toString();
+    process.env.MONGODB_URI = mongoUri;
     module = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = module.createNestApplication();
     configureApp(app);
@@ -18,7 +27,20 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    try {
+      await app?.close();
+      if (mongoUri) {
+        const client = await MongoClient.connect(mongoUri);
+        try {
+          await client.db().dropDatabase();
+        } finally {
+          await client.close();
+        }
+      }
+    } finally {
+      if (previousMongoUri === undefined) delete process.env.MONGODB_URI;
+      else process.env.MONGODB_URI = previousMongoUri;
+    }
   });
 
   // ── unauthenticated ─────────────────────────────────────────────────────────
@@ -100,7 +122,7 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
       .send({
         name: 'Ada Lovelace',
         email: 'Ada@Example.com',
-        password: 'analytical-engine',
+        password: 'Analytical-Engine-1815',
       })
       .expect(201);
 
@@ -126,7 +148,7 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
       .send({
         name: 'Grace Hopper',
         email: 'grace@example.com',
-        password: 'hopper-1906',
+        password: 'Hopper-1906-Cobol',
       })
       .expect(201);
 
@@ -153,7 +175,7 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
       .send({
         name: 'Ada Again',
         email: 'ada@example.com',
-        password: 'analytical-engine',
+        password: 'Analytical-Engine-1815',
       })
       .expect(409);
   });
@@ -172,7 +194,7 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
   it('POST /v1/auth/sign-in sets the session cookie and returns the viewer', async () => {
     const res = await agent
       .post('/v1/auth/sign-in')
-      .send({ email: 'ada@example.com', password: 'analytical-engine' })
+      .send({ email: 'ada@example.com', password: 'Analytical-Engine-1815' })
       .expect(200);
     expect(res.body.email).toBe('ada@example.com');
     const cookies = res.headers['set-cookie'] ?? [];
@@ -192,7 +214,7 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
   it('session persists across requests after sign-in', async () => {
     await agent
       .post('/v1/auth/sign-in')
-      .send({ email: 'ada@example.com', password: 'analytical-engine' })
+      .send({ email: 'ada@example.com', password: 'Analytical-Engine-1815' })
       .expect(200);
     await agent.get('/v1/me').expect(200);
     await agent.get('/v1/workspace').expect(200);
@@ -208,7 +230,7 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
   it('POST /v1/git/connection returns the GitHub authorization URL when OAuth is configured', async () => {
     await agent
       .post('/v1/auth/sign-in')
-      .send({ email: 'ada@example.com', password: 'analytical-engine' })
+      .send({ email: 'ada@example.com', password: 'Analytical-Engine-1815' })
       .expect(200);
     const previousId = process.env.GITHUB_CLIENT_ID;
     const previousSecret = process.env.GITHUB_CLIENT_SECRET;

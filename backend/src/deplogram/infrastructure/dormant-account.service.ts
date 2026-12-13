@@ -53,7 +53,18 @@ export class DormantAccountService {
       const daysDormant = Math.floor((now.getTime() - lastActive.getTime()) / (24 * 60 * 60 * 1000));
 
       if (daysDormant >= DORMANT_DAYS) {
-        // Close the cluster
+        // Deleting the guest also deletes its local storage. Fail closed if usage cannot be checked.
+        const [file, pending, upload, artifacts] = await Promise.all([
+          this.database.getCollection('storage_items').findOne({ kind: 'file', path: { $regex: `^${workspace.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/` } }),
+          this.database.getCollection('storage_object_gc').findOne({ workspaceId: workspace.id }),
+          this.database.getCollection('storage_links').findOne({
+            storageInstanceId: { $type: 'string' },
+            path: { $regex: `^${workspace.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/` },
+            expiresAt: { $gt: now.toISOString() },
+          }),
+          this.controlPlane.getArtifactStorage(workspace.id).catch(() => undefined),
+        ]);
+        if (file || pending || upload || artifacts?.bytes !== 0) continue;
         await this.closeCluster(workspace);
       } else if (daysDormant >= WARNING_2_DAYS && !workspace.dormantWarning2SentAt) {
         // Second warning: 1 day before closing
@@ -75,15 +86,15 @@ export class DormantAccountService {
     // Delete the NairaCloud instance
     const resources = await this.database.listInfrastructureResources(workspace.id, 'instance');
     for (const resource of resources) {
-      if (resource.provider === 'nairacloud' && resource.legacyResourceId) {
+      if (resource.provider === 'nairacloud' && resource.legacyResourceId && resource.status !== 'deleting') {
         try {
           await this.controlPlane.deleteInstance(resource.legacyResourceId, workspace.id);
-          this.logger.log(`Deleted instance ${resource.legacyResourceId} for workspace ${workspace.id}`);
+          this.logger.log(`Queued deletion of instance ${resource.legacyResourceId} for workspace ${workspace.id}`);
         } catch (err) {
           this.logger.warn(`Failed to delete instance ${resource.legacyResourceId}: ${err instanceof Error ? err.message : 'unknown error'}`);
+          return;
         }
-        // Mark the resource as stopped regardless
-        await this.database.updateInfrastructureResourceStatus(workspace.id, resource.id, 'failed');
+        await this.database.updateInfrastructureResourceStatus(workspace.id, resource.id, 'deleting');
       }
     }
 

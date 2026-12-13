@@ -1,4 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
+import { AppError } from '@nairacloud/common';
 import { createHmac } from 'crypto';
 import https from 'https';
 import type { Agent } from 'https';
@@ -52,7 +53,7 @@ export class AgentClient {
   }
 
   async createInstance(spec: InstanceSpec): Promise<ProviderInstanceRef> {
-    const { data } = await this.request('POST', '/agent/v1/instances', spec);
+    const { data } = await this.request('POST', '/agent/v1/instances', spec, 65 * 60_000);
     return data as ProviderInstanceRef;
   }
 
@@ -73,9 +74,13 @@ export class AgentClient {
   }
 
   async rebuildInstance(ref: ProviderInstanceRef, image: string): Promise<ProviderInstanceRef> {
+    const capacity = await this.getNodeCapacity(ref.nodeId);
+    if (capacity.workspaceStorageRecovery !== true) {
+      throw new AppError('WORKSPACE_RECOVERY_UNAVAILABLE', 'The cluster node must be upgraded before rebuilding.', 503);
+    }
     const { data } = await this.request('POST', `/agent/v1/instances/${ref.instanceId}/rebuild`, {
       image,
-    });
+    }, 65 * 60_000);
     return data as ProviderInstanceRef;
   }
 
@@ -187,7 +192,7 @@ export class AgentClient {
     await this.request('POST', '/agent/v1/network/firewall-apply', args);
   }
 
-  private async request(method: string, path: string, body?: unknown) {
+  private async request(method: string, path: string, body?: unknown, timeout?: number) {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const payload = body ? JSON.stringify(body) : '';
     const signature = createHmac('sha256', this.hmacSecret)
@@ -197,6 +202,7 @@ export class AgentClient {
       method,
       url: path,
       data: body,
+      ...(timeout ? { timeout } : {}),
       headers: {
         'X-Timestamp': timestamp,
         'X-Signature': signature,

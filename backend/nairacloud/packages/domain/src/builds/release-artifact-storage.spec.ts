@@ -1,10 +1,29 @@
 import { createHash } from 'node:crypto';
 import { InstanceModel } from '@nairacloud/mongoose';
 import { ObjectStoreError } from '../cluster-object-store';
+import { clusterStorageForInstance, guestSshEndpoint } from '../guest-cluster-storage';
 import { ReleaseDeploymentsService } from './release-deployments.service';
 
 describe('cluster release artifacts', () => {
   afterEach(() => jest.restoreAllMocks());
+
+  it('uses the guest forwarding port and refuses a node management endpoint', () => {
+    const node = { ip: '192.0.2.3', sshPort: 22 };
+    expect(guestSshEndpoint({ ip: '10.0.0.4', sshPort: 22001 }, node)).toEqual({ host: node.ip, port: 22001 });
+    expect(() => guestSshEndpoint({ ip: '10.0.0.4', sshPort: 22 }, node)).toThrow('no valid SSH endpoint');
+    expect(() => guestSshEndpoint({ ip: '10.0.0.4' }, node)).toThrow('no valid SSH endpoint');
+  });
+
+  it('requires a running guest owned by the initiating workspace before opening storage', async () => {
+    const lookup = jest.spyOn(InstanceModel, 'findOne').mockReturnValue({
+      lean: async () => null,
+    } as unknown as ReturnType<typeof InstanceModel.findOne>);
+    await expect(clusterStorageForInstance('guest_other', 'CLUSTER_UPLOAD_BUCKET', { workspaceId: 'ws_1' }))
+      .rejects.toThrow('workspace cluster is unavailable');
+    expect(lookup).toHaveBeenCalledWith({
+      _id: 'guest_other', workspaceId: 'ws_1', deletedAt: null, status: 'RUNNING',
+    });
+  });
 
   function fixture() {
     const bytes = Buffer.from('built filesystem');
@@ -17,14 +36,14 @@ describe('cluster release artifacts', () => {
     const update = jest.fn().mockResolvedValue(undefined);
     const service: ReleaseDeploymentsService = Object.assign(
       Object.create(ReleaseDeploymentsService.prototype),
-      { clusterObjects, update, legacyArtifact: jest.fn().mockResolvedValue(null) },
+      { artifactStore: jest.fn().mockResolvedValue(clusterObjects), update, legacyArtifact: jest.fn().mockResolvedValue(null) },
     );
     return { service, bytes, checksum, clusterObjects, update };
   }
 
   it('stores the payload in the cluster and only saves its reference in the release', async () => {
     const { service, bytes, checksum, clusterObjects, update } = fixture();
-    const release = { _id: 'release_1', deploymentId: 'deployment_1' };
+    const release = { _id: 'release_1', deploymentId: 'deployment_1', instanceId: 'guest_1', partnerId: 'partner_1' };
     const artifact = await service.storeBuiltArtifact(release, 'partner_1', bytes);
     const key = artifact.artifactFileId.slice('cluster:'.length);
 
@@ -32,10 +51,12 @@ describe('cluster release artifacts', () => {
     expect(clusterObjects.put).toHaveBeenCalledWith(key, bytes, checksum);
     expect(clusterObjects.head).toHaveBeenCalledWith(key);
     expect(update).toHaveBeenCalledWith(release._id, 'partner_1', artifact);
-    await expect(service.getArtifact(artifact)).resolves.toEqual(bytes);
+    await expect(service.getArtifact({ ...release, ...artifact })).resolves.toEqual(bytes);
+    expect(Reflect.get(service, 'artifactStore')).toHaveBeenNthCalledWith(1, 'guest_1', 'partner_1');
+    expect(Reflect.get(service, 'artifactStore')).toHaveBeenNthCalledWith(2, 'guest_1', 'partner_1');
 
     clusterObjects.get.mockResolvedValue(Buffer.from('corrupt'));
-    await expect(service.getArtifact(artifact)).rejects.toThrow('failed SHA-256 verification');
+    await expect(service.getArtifact({ ...release, ...artifact })).rejects.toThrow('failed SHA-256 verification');
   });
 
   it('does not publish usage metadata when the object store reports a different byte count', async () => {

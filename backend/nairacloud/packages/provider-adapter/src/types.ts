@@ -76,6 +76,7 @@ export type InstanceHealth = {
 };
 
 export type NodeCapacity = {
+  workspaceStorageRecovery?: boolean;
   nodeId: string;
   totalCpu: number;
   totalRamMb: number;

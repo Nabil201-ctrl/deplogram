@@ -1,20 +1,18 @@
-import { randomUUID } from 'node:crypto';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DatabaseService } from '../database/database.service.js';
+import type { DatabaseService } from '../database/database.service.js';
+import { InMemoryDatabase } from '../database/in-memory-database.js';
 import { InfrastructureTenantMigrationService } from './infrastructure-tenant-migration.service.js';
 
 describe('InfrastructureTenantMigrationService', () => {
-  let db: DatabaseService;
+  let db: InMemoryDatabase;
   let service: InfrastructureTenantMigrationService;
   let userId: string;
 
   beforeEach(async () => {
-    process.env.MONGODB_URI = `mongodb://127.0.0.1:27017/deplogram_test_${randomUUID()}`;
-    db = new DatabaseService();
-    await db.connect();
-    service = new InfrastructureTenantMigrationService(db);
+    db = new InMemoryDatabase();
+    service = new InfrastructureTenantMigrationService(db as unknown as DatabaseService);
     const result = await db.signUp({
       name: 'Compute Owner',
       email: 'compute-owner@example.test',

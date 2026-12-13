@@ -15,6 +15,7 @@ type FileRecord = {
   size: number;
   public?: boolean;
   objectKey?: string;
+  storageInstanceId?: string;
 };
 
 type UploadLink = { _id: string; token: string; path: string; size: number; contentType: string };
@@ -33,11 +34,14 @@ function storageDatabase(workspaceId: string) {
         return { findOne: async () => workspace, findOneAndUpdate: async () => workspace };
       case 'projects':
       case 'deployments':
-      case 'infrastructureResources':
         return { find: () => {
           const toArray = async () => [];
           return { toArray, sort: () => ({ toArray }) };
         } };
+      case 'infrastructureResources':
+        return { find: () => ({ sort: () => ({ toArray: async () => [
+          { _id: 'guest_resource', workspaceId, kind: 'instance', provider: 'nairacloud', status: 'running', legacyResourceId: 'guest_1' },
+        ] }) }) };
       case 'storage_items':
         return {
           findOne: async (filter: Partial<FileRecord>) =>
@@ -73,7 +77,7 @@ function storageDatabase(workspaceId: string) {
         throw new Error(`Unexpected fixture collection: ${name}`);
     }
   };
-  const mongo = new MongoDatabase();
+  const mongo = new MongoDatabase(new NairaCloudControlPlaneClient());
   Object.assign(mongo, {
     db: { collection },
     client: { withSession: (operation: (value: typeof session) => Promise<unknown>) => operation(session) },
@@ -91,45 +95,38 @@ describe('storage metering across storage and usage services', () => {
 
   it('counts completed uploads and scoped provider build artifacts in their own meters', async () => {
     const workspaceId = 'ws_meter';
-    const file = Buffer.from('confirmed workspace upload');
+    const file = Buffer.from([0x00, 0x7f, 0x80, 0xff]);
     const artifactBytes = 321;
     const organizationId = `dplg_${createHash('sha256').update(workspaceId).digest('hex').slice(0, 40)}`;
     const providerRoute = `/internal/v1/platform/workspaces/${workspaceId}/organizations/${organizationId}`;
     const objects = new Map<string, { payload: Buffer; checksum: string }>();
     let built = false;
-    vi.stubEnv('CLUSTER_S3_ENDPOINT', 'http://cluster.test:9000');
-    vi.stubEnv('CLUSTER_S3_ACCESS_KEY_ID', 'fixture-access');
-    vi.stubEnv('CLUSTER_S3_SECRET_ACCESS_KEY', 'fixture-secret');
-    vi.stubEnv('CLUSTER_UPLOAD_BUCKET', 'workspace-uploads');
     vi.stubEnv('NAIRACLOUD_API_URL', 'https://control-plane.test');
     vi.stubEnv('DEPLOGRAM_SERVICE_ID', 'fixture-service');
     vi.stubEnv('DEPLOGRAM_SERVICE_SECRET', 'fixture-service-secret');
     const fetch = vi.fn(async (target: URL, init: RequestInit) => {
       const url = new URL(target);
-      if (url.hostname === 'control-plane.test') {
-        expect(new Headers(init.headers).get('x-nairacloud-service-id')).toBe('fixture-service');
-        if (url.pathname === `${providerRoute}/storage/artifacts`) {
-          return Response.json({ data: { bytes: built ? artifactBytes : 0 } });
-        }
-        if (url.pathname === `${providerRoute}/telemetry/usage/series`) return Response.json({ points: [] });
-        if (url.pathname === `${providerRoute}/telemetry/egress`) return new Response(null, { status: 404 });
-        throw new Error(`Unexpected provider request: ${url.pathname}`);
+      expect(url.hostname).toBe('control-plane.test');
+      expect(new Headers(init.headers).get('x-nairacloud-service-id')).toBe('fixture-service');
+      if (url.pathname === `${providerRoute}/storage/artifacts`) {
+        return Response.json({ data: { bytes: built ? artifactBytes : 0 } });
       }
-      if (url.hostname !== 'cluster.test') throw new Error('Unexpected object-store host.');
-      if (init.method === 'PUT') {
+      if (url.pathname === `${providerRoute}/telemetry/usage/series`) return Response.json({ points: [] });
+      if (url.pathname === `${providerRoute}/telemetry/egress`) return new Response(null, { status: 404 });
+      expect(url.pathname.startsWith(`${providerRoute}/instances/guest_1/storage/uploads/`)).toBe(true);
+      if (init.method === 'POST') {
+        expect(new Headers(init.headers).get('content-type')).toBe('application/octet-stream');
         const payload = Buffer.from(init.body as Buffer);
-        const headers = new Headers(init.headers);
         const checksum = createHash('sha256').update(payload).digest('hex');
-        expect(headers.get('x-amz-meta-sha256')).toBe(checksum);
         objects.set(url.pathname, { payload, checksum });
-        return new Response(null, { status: 200 });
+        return Response.json({ size: payload.length, checksum });
       }
       const object = objects.get(url.pathname);
       if (!object) return new Response(null, { status: 404 });
-      if (init.method === 'HEAD') return new Response(null, {
-        headers: { 'content-length': String(object.payload.length), 'x-amz-meta-sha256': object.checksum },
-      });
-      if (init.method === 'GET') return new Response(new Uint8Array(object.payload));
+      if (init.method === 'GET') {
+        expect(new Headers(init.headers).get('accept')).toBe('application/octet-stream');
+        return new Response(new Uint8Array(object.payload));
+      }
       throw new Error(`Unexpected storage operation: ${init.method}`);
     });
     vi.stubGlobal('fetch', fetch);

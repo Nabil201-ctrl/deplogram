@@ -46,12 +46,13 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) capacity(w http.ResponseWriter, _ *http.Request) {
 	usedCpu, usedRamMb, usedStorageGb := s.rt.Used()
 	writeJSON(w, 200, map[string]any{
-		"totalCpu":       s.cfg.TotalCPU,
-		"totalRamMb":     s.cfg.TotalRAMMb,
-		"totalStorageGb": s.cfg.TotalStorageGb,
-		"usedCpu":        usedCpu,
-		"usedRamMb":      usedRamMb,
-		"usedStorageGb":  usedStorageGb,
+		"totalCpu":                 s.cfg.TotalCPU,
+		"totalRamMb":               s.cfg.TotalRAMMb,
+		"totalStorageGb":           s.cfg.TotalStorageGb,
+		"usedCpu":                  usedCpu,
+		"usedRamMb":                usedRamMb,
+		"usedStorageGb":            usedStorageGb,
+		"workspaceStorageRecovery": true,
 	})
 }
 
@@ -178,8 +179,8 @@ func (s *Server) instanceAction(w http.ResponseWriter, r *http.Request) {
 		return
 	case action == "domains" && r.Method == http.MethodPut:
 		var body struct {
-			Domains    []string         `json:"domains"`
-			OriginPort int              `json:"originPort"`
+			Domains    []string            `json:"domains"`
+			OriginPort int                 `json:"originPort"`
 			Routes     []runtime.EdgeRoute `json:"routes"`
 		}
 		if e := json.NewDecoder(r.Body).Decode(&body); e != nil {

@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { AppError } from '@nairacloud/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
-import { BuildJobModel, PlanModel, PartnerProgramModel } from '@nairacloud/mongoose';
+import { BuildJobModel, InstanceModel, PlanModel, PartnerProgramModel } from '@nairacloud/mongoose';
 import { JOBS, QUEUES } from '@nairacloud/common';
 
 @Injectable()
@@ -25,7 +25,13 @@ export class BuildsService {
     partnerEmail: string,
     partnerName: string,
   ): Promise<{ id: string; status: string; logStreamId: string }> {
+    if (input.instanceId && !(await InstanceModel.exists({
+      _id: input.instanceId, partnerId: input.partnerId, deletedAt: null,
+    }))) {
+      throw new AppError('INSTANCE_NOT_FOUND', 'Build target not found for this partner.', 404);
+    }
     const existing = (await BuildJobModel.findOne({
+      partnerId: input.partnerId,
       deploymentId: input.deploymentId,
     }).lean()) as unknown as any;
     if (existing && ['PENDING', 'RUNNING'].includes(existing.status)) {

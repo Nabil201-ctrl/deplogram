@@ -1,7 +1,13 @@
+import type { Request } from 'express';
+import { rawResponse } from '@nairacloud/common';
+import { workspaceUploadStorage, putWorkspaceUpload } from '../guest-cluster-storage';
+import { ObjectStoreError } from '../cluster-object-store';
+import { platformInstanceScopeFilter } from '../instances/instances.service';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -9,6 +15,8 @@ import {
   NotFoundException,
   Param,
   Post,
+  Req,
+  StreamableFile,
   Query,
   ServiceUnavailableException,
   UseGuards,
@@ -223,6 +231,10 @@ export class PlatformInternalController {
     @Param('id') id: string,
   ) {
     const context = await this.context(workspaceId, organizationId);
+    await this.instances.getForPlatform(context.userId, context.scope, id);
+    if (await this.releases.hasStoredArtifacts(id)) {
+      throw new ConflictException('This cluster has retained release artifacts.');
+    }
     return this.instances.removeForPlatform(context.userId, context.scope, id);
   }
 
@@ -296,6 +308,53 @@ export class PlatformInternalController {
   ) {
     const context = await this.context(workspaceId, organizationId);
     return this.releases.get(id, context.partnerId, context.userId);
+  }
+
+  @Post('workspaces/:workspaceId/organizations/:organizationId/instances/:instanceId/storage/uploads/:key')
+  async uploadClusterStorage(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('instanceId') instanceId: string,
+    @Param('key') key: string,
+    @Req() request: Request,
+  ) {
+    const store = await this.uploadStore(workspaceId, organizationId, instanceId, key);
+    return putWorkspaceUpload(store, key, request.body);
+  }
+
+  @Get('workspaces/:workspaceId/organizations/:organizationId/instances/:instanceId/storage/uploads/:key')
+  async downloadClusterStorage(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('instanceId') instanceId: string,
+    @Param('key') key: string,
+  ) {
+    const store = await this.uploadStore(workspaceId, organizationId, instanceId, key);
+    try {
+      return rawResponse(new StreamableFile(await store.get(key)));
+    } catch (error) {
+      if (error instanceof ObjectStoreError && error.status === 404) {
+        throw new NotFoundException('Upload not found.');
+      }
+      throw error;
+    }
+  }
+
+  @Delete('workspaces/:workspaceId/organizations/:organizationId/instances/:instanceId/storage/uploads/:key')
+  async deleteClusterStorage(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+    @Param('instanceId') instanceId: string,
+    @Param('key') key: string,
+  ) {
+    const store = await this.uploadStore(workspaceId, organizationId, instanceId, key);
+    await store.delete(key);
+    return { deleted: true };
+  }
+
+  private async uploadStore(workspaceId: string, organizationId: string, instanceId: string, key: string) {
+    const context = await this.context(workspaceId, organizationId);
+    return workspaceUploadStorage(platformInstanceScopeFilter(context.userId, context.scope), workspaceId, instanceId, key);
   }
 
   @Get('workspaces/:workspaceId/organizations/:organizationId/storage/artifacts')

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -1313,6 +1314,21 @@ func (d *DockerRuntime) stripGuestRootPassword(id string) error {
 }
 
 func (d *DockerRuntime) Create(spec Spec) (Ref, error) {
+	id := normalizeInstanceID(spec.InstanceID)
+	if err := spec.ValidateCaps(); err != nil {
+		return Ref{}, err
+	}
+	name := d.Name(id)
+	return replaceWithWorkspaceStorage(d.secretsBase, id, (int64(spec.StorageGb)<<30)+(64<<20),
+		func(archive io.Writer) (bool, error) { return captureDockerWorkspace(name, archive) },
+		func() (Ref, error) { return d.create(spec) },
+		func(archive io.Reader) error {
+			return workspaceCommand(archive, io.Discard, "docker", "exec", "-i", name, "sh", "-ec", extractWorkspaceArchive)
+		},
+	)
+}
+
+func (d *DockerRuntime) create(spec Spec) (Ref, error) {
 	// Normalize the id once: labels, secret paths, disk image names and the
 	// container name must all be derived from the bare id, never a prefixed
 	// one, or rebuilds fork into nc-nc-<id> duplicates with empty data.

@@ -3,6 +3,7 @@ package runtime
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -217,6 +218,21 @@ func (r *IncusRuntime) writeCredentials(spec Spec) (string, error) {
 }
 
 func (r *IncusRuntime) Create(spec Spec) (Ref, error) {
+	id := normalizeInstanceID(spec.InstanceID)
+	if err := spec.ValidateCaps(); err != nil {
+		return Ref{}, err
+	}
+	name := r.Name(id)
+	return replaceWithWorkspaceStorage(r.secretsBase, id, (int64(spec.StorageGb)<<30)+(64<<20),
+		func(archive io.Writer) (bool, error) { return captureIncusWorkspace(name, archive) },
+		func() (Ref, error) { return r.create(spec) },
+		func(archive io.Reader) error {
+			return workspaceCommand(archive, io.Discard, "incus", "exec", name, "--mode=non-interactive", "--", "sh", "-ec", extractWorkspaceArchive)
+		},
+	)
+}
+
+func (r *IncusRuntime) create(spec Spec) (Ref, error) {
 	spec.InstanceID = normalizeInstanceID(spec.InstanceID)
 	// Fail closed on an incomplete plan: Incus would raise an instance with no
 	// memory or disk limit at all, which is the "more than you bought" gap.
@@ -478,7 +494,6 @@ func (r *IncusRuntime) Rebuild(id, image string, spec Spec) (Ref, error) {
 		spec.RootPassword = ""
 	}
 	previousRoutes, hadPreviousRoutes := r.loadEdge()[id]
-	_ = r.Delete(id)
 	ref, err := r.Create(spec)
 	if err != nil {
 		return Ref{}, err
@@ -713,7 +728,7 @@ func (r *IncusRuntime) HealSwap() {
 	}
 }
 func (r *IncusRuntime) EnforceDiskLimits() {}
-func (r *IncusRuntime) HealCredentials()                       {}
+func (r *IncusRuntime) HealCredentials()   {}
 func (r *IncusRuntime) Snapshot(id string) InstanceSnapshot {
 	id = normalizeInstanceID(id)
 	s := InstanceSnapshot{ID: id, Hostname: r.readMeta(id).Hostname, Image: r.readMeta(id).Image}

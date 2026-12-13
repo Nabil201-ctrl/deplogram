@@ -1,6 +1,9 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { Client, type SFTPWrapper } from 'ssh2';
 
-type BucketVariable = 'CLUSTER_UPLOAD_BUCKET' | 'CLUSTER_ARTIFACT_BUCKET';
+type StorageKind = 'CLUSTER_UPLOAD_BUCKET' | 'CLUSTER_ARTIFACT_BUCKET';
+export const MAX_WORKSPACE_UPLOAD_BYTES = 128 * 1024 ** 2;
+export interface ClusterSshInfo { host: string; port: number; username: string; password: string }
 
 export class ObjectStoreError extends Error {
   constructor(readonly status: number, method: string) {
@@ -8,122 +11,139 @@ export class ObjectStoreError extends Error {
   }
 }
 
-function sha256(body: Buffer | string): string {
-  return createHash('sha256').update(body).digest('hex');
+function missing(error: unknown): boolean {
+  const code = (error as { code?: string | number })?.code;
+  return code === 2 || code === 'ENOENT';
 }
 
-function encodePathPart(value: string): string {
-  return encodeURIComponent(value).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-}
-
-/** Private, path-style S3 storage served by the cluster. */
 export class ClusterObjectStore {
-  constructor(private readonly bucketVariable: BucketVariable) {}
+  constructor(private readonly kind: StorageKind, private readonly ssh: ClusterSshInfo) {}
+
+  private path(key: string) {
+    if (!key.split('/').every(part => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part))) {
+      throw new ObjectStoreError(400, 'key validation');
+    }
+    return `/opt/nairacloud/storage/${this.kind}/${key}`;
+  }
+
+  private async withSftp<T>(operation: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
+    const client = new Client();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<T>((resolve, reject) => {
+        timer = setTimeout(() => reject(new ObjectStoreError(504, 'timeout')), 180_000);
+        client.on('error', reject);
+        client.once('ready', () => {
+          client.sftp((error, sftp) => {
+            if (error) reject(error);
+            else void operation(sftp).then(resolve, reject);
+          });
+        });
+        client.connect({ ...this.ssh, readyTimeout: 15_000 });
+      });
+    } finally {
+      clearTimeout(timer);
+      client.end();
+    }
+  }
+
+  private async stat(sftp: SFTPWrapper, path: string) {
+    return new Promise<import('ssh2').Stats | undefined>((resolve, reject) => {
+      sftp.stat(path, (error, stats) => error ? missing(error) ? resolve(undefined) : reject(error) : resolve(stats));
+    });
+  }
+
+  private async makeParents(sftp: SFTPWrapper, path: string) {
+    let current = '';
+    for (const part of path.split('/').slice(1, -1)) {
+      current += '/' + part;
+      const directory = current;
+      if ((await this.stat(sftp, directory))?.isDirectory()) continue;
+      await new Promise<void>((resolve, reject) => {
+        sftp.mkdir(directory, { mode: 0o700 }, error => error ? reject(error) : resolve());
+      }).catch(async error => {
+        if (!(await this.stat(sftp, directory))?.isDirectory()) throw error;
+      });
+    }
+  }
 
   async put(key: string, bytes: Buffer, checksum?: string): Promise<void> {
-    await this.request('PUT', key, bytes, {
-      'content-type': 'application/octet-stream',
-      'if-none-match': '*',
-      ...(checksum ? { 'x-amz-meta-sha256': checksum } : {}),
+    const path = this.path(key);
+    if (checksum && createHash('sha256').update(bytes).digest('hex') !== checksum) throw new ObjectStoreError(422, 'write');
+    await this.withSftp(async sftp => {
+      if (await this.stat(sftp, path)) throw new ObjectStoreError(412, 'write');
+      await this.makeParents(sftp, path);
+      const temporary = `${path}.${randomUUID()}.tmp`;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const stream = sftp.createWriteStream(temporary, { flags: 'wx', mode: 0o600 });
+          stream.once('error', reject);
+          stream.once('close', resolve);
+          stream.end(bytes);
+        });
+        await new Promise<void>((resolve, reject) => {
+          sftp.ext_openssh_hardlink(temporary, path, error => error ? reject(error) : resolve());
+        }).catch(async error => {
+          if (await this.stat(sftp, path)) throw new ObjectStoreError(412, 'write');
+          throw error;
+        });
+      } finally {
+        await new Promise<void>(resolve => sftp.unlink(temporary, () => resolve()));
+      }
     });
+  }
+
+  private checkSize(size: number) {
+    if (this.kind === 'CLUSTER_UPLOAD_BUCKET' && size > MAX_WORKSPACE_UPLOAD_BYTES) {
+      throw new ObjectStoreError(413, 'read');
+    }
   }
 
   async get(key: string): Promise<Buffer> {
-    return Buffer.from(await (await this.request('GET', key)).arrayBuffer());
-  }
-
-  async verify(key: string, checksum: string, size: number): Promise<void> {
-    const response = await this.request('GET', key);
-    const reader = response.body?.getReader();
-    const hash = createHash('sha256');
-    let bytes = 0;
-    if (reader) {
+    const path = this.path(key);
+    return this.withSftp(async sftp => {
+      const chunks: Buffer[] = [];
+      let size = 0;
       try {
-        for (;;) {
-          const part = await reader.read();
-          if (part.done) break;
-          hash.update(part.value);
-          bytes += part.value.byteLength;
+        for await (const chunk of sftp.createReadStream(path)) {
+          size += chunk.length;
+          this.checkSize(size);
+          chunks.push(Buffer.from(chunk));
         }
-      } finally {
-        reader.releaseLock();
+      } catch (error) {
+        if (missing(error)) throw new ObjectStoreError(404, 'read');
+        throw error;
       }
-    }
-    if (bytes !== size || hash.digest('hex') !== checksum) throw new Error('Stored cluster object failed verification.');
-  }
-
-  async head(key: string): Promise<{ size: number; checksum: string | null } | undefined> {
-    const response = await this.request('HEAD', key).catch((error: unknown) => {
-      if (error instanceof ObjectStoreError && error.status === 404) return undefined;
-      throw error;
-    });
-    if (!response) return undefined;
-    const length = response.headers.get('content-length');
-    const size = length === null ? NaN : Number(length);
-    if (!Number.isSafeInteger(size) || size < 0) throw new Error('Cluster object size was unavailable.');
-    return { size, checksum: response.headers.get('x-amz-meta-sha256') };
-  }
-
-  async delete(key: string): Promise<void> {
-    await this.request('DELETE', key).catch((error: unknown) => {
-      if (!(error instanceof ObjectStoreError && error.status === 404)) throw error;
+      return Buffer.concat(chunks);
     });
   }
 
-  private async request(
-    method: 'PUT' | 'GET' | 'HEAD' | 'DELETE',
-    key: string,
-    body?: Buffer,
-    objectHeaders: Record<string, string> = {},
-  ): Promise<Response> {
-    const { CLUSTER_S3_ENDPOINT, CLUSTER_S3_ACCESS_KEY_ID, CLUSTER_S3_SECRET_ACCESS_KEY } = process.env;
-    const bucket = process.env[this.bucketVariable];
-    const region = process.env.CLUSTER_S3_REGION || 'us-east-1';
-    if (!CLUSTER_S3_ENDPOINT || !CLUSTER_S3_ACCESS_KEY_ID || !CLUSTER_S3_SECRET_ACCESS_KEY || !bucket) {
-      throw new Error(`Cluster object storage is not configured for ${this.bucketVariable}.`);
-    }
-    const url = new URL(CLUSTER_S3_ENDPOINT);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-      throw new Error('Invalid cluster object storage endpoint.');
-    }
-    const parts = key.split('/');
-    if (parts.some((part) => !part || part === '.' || part === '..')) throw new Error('Invalid cluster object key.');
-    url.pathname = `${url.pathname.replace(/\/$/, '')}/${[bucket, ...parts].map(encodePathPart).join('/')}`;
-
-    const timestamp = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '');
-    const date = timestamp.slice(0, 8);
-    const payloadHash = sha256(body ?? '');
-    const headers: Record<string, string> = {
-      ...objectHeaders,
-      host: url.host,
-      'x-amz-content-sha256': payloadHash,
-      'x-amz-date': timestamp,
-    };
-    const names = Object.keys(headers).sort();
-    const canonical = [
-      method, url.pathname, '', names.map((name) => `${name}:${headers[name]}\n`).join(''),
-      names.join(';'), payloadHash,
-    ].join('\n');
-    const scope = `${date}/${region}/s3/aws4_request`;
-    const signingKey = [date, region, 's3', 'aws4_request'].reduce(
-      (previous, part) => createHmac('sha256', previous).update(part).digest(),
-      Buffer.from('AWS4' + CLUSTER_S3_SECRET_ACCESS_KEY),
-    );
-    const signature = createHmac('sha256', signingKey)
-      .update(`AWS4-HMAC-SHA256\n${timestamp}\n${scope}\n${sha256(canonical)}`).digest('hex');
-    headers.authorization = `AWS4-HMAC-SHA256 Credential=${CLUSTER_S3_ACCESS_KEY_ID}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}`;
-
-    const response = await fetch(url, {
-      method,
-      headers,
-      body: body as BodyInit | undefined,
-      redirect: 'error',
-      signal: AbortSignal.timeout(180_000),
+  async head(key: string): Promise<{ size: number; checksum: string } | undefined> {
+    const path = this.path(key);
+    return this.withSftp(async sftp => {
+      const stat = await this.stat(sftp, path);
+      if (!stat) return undefined;
+      if (!stat.isFile()) throw new ObjectStoreError(409, 'inspect');
+      const hash = createHash('sha256');
+      let size = 0;
+      for await (const chunk of sftp.createReadStream(path)) {
+        hash.update(chunk);
+        size += chunk.length;
+        this.checkSize(size);
+      }
+      return { size, checksum: hash.digest('hex') };
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new ObjectStoreError(response.status, method);
-    }
-    return response;
+  }
+
+  async verify(key: string, checksum: string, size: number) {
+    const stored = await this.head(key);
+    if (stored?.size !== size || stored.checksum !== checksum) throw new Error('Stored guest object failed verification.');
+  }
+
+  async delete(key: string) {
+    const path = this.path(key);
+    return this.withSftp(sftp => new Promise<void>((resolve, reject) => {
+      sftp.unlink(path, error => error && !missing(error) ? reject(error) : resolve());
+    }));
   }
 }

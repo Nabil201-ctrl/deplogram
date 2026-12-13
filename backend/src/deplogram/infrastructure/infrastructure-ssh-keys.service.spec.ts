@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { DatabaseService } from '../database/database.service.js';
+import type { DatabaseService } from '../database/database.service.js';
+import { InMemoryDatabase } from '../database/in-memory-database.js';
 import { InfrastructureSshKeysService } from './infrastructure-ssh-keys.service.js';
 
 function makePublicKey(type = 'ssh-ed25519'): string {
@@ -14,16 +14,14 @@ function makePublicKey(type = 'ssh-ed25519'): string {
 }
 
 describe('InfrastructureSshKeysService', () => {
-  let db: DatabaseService;
+  let db: InMemoryDatabase;
   let service: InfrastructureSshKeysService;
   let firstUserId: string;
   let secondUserId: string;
 
   beforeEach(async () => {
-    process.env.MONGODB_URI = `mongodb://127.0.0.1:27017/deplogram_test_${randomUUID()}`;
-    db = new DatabaseService();
-    await db.connect();
-    service = new InfrastructureSshKeysService(db);
+    db = new InMemoryDatabase();
+    service = new InfrastructureSshKeysService(db as unknown as DatabaseService);
     const first = await db.signUp({ name: 'First Owner', email: 'ssh-first@example.test', password: 'test-password-123' });
     const second = await db.signUp({ name: 'Second Owner', email: 'ssh-second@example.test', password: 'test-password-123' });
     firstUserId = first.viewer.id;

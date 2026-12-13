@@ -1,5 +1,5 @@
 import {
-  BadGatewayException, Body, Controller, Delete, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req,
+  BadGatewayException, Body, ConflictException, Controller, Delete, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { randomBytes } from 'node:crypto';
@@ -191,6 +191,15 @@ export class InfrastructureInstancesController {
     const workspace = await this.db.currentWorkspace(userId);
     const resource = await this.db.getInfrastructureResource(workspace.id, id);
     this.assertManagedInstance(resource);
+    const [file, pending, upload, artifacts] = await Promise.all([
+      this.db.getCollection('storage_items').findOne({ storageInstanceId: resource.legacyResourceId }),
+      this.db.getCollection('storage_object_gc').findOne({ workspaceId: workspace.id, storageInstanceId: resource.legacyResourceId }),
+      this.db.getCollection('storage_links').findOne({ storageInstanceId: resource.legacyResourceId, expiresAt: { $gt: new Date().toISOString() } }),
+      this.controlPlane.getArtifactStorage(workspace.id),
+    ]);
+    if (file || pending || upload || artifacts?.bytes !== 0) {
+      throw new ConflictException('This cluster has retained files or the workspace has retained build artifacts.');
+    }
     const result = await this.controlPlane.deleteInstance(resource.legacyResourceId, workspace.id);
     const updated = await this.db.updateInfrastructureResourceStatus(workspace.id, id, 'deleting');
     if (!updated) throw new NotFoundException('Managed instance not found.');

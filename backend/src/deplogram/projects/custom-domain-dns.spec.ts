@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ownsDomain, pointsToHost } from './custom-domain-dns.js';
+import { ProjectsService } from './projects.service.js';
 
 const dns = vi.hoisted(() => ({
   resolveCname: vi.fn(), resolve4: vi.fn(), resolve6: vi.fn(), resolveTxt: vi.fn(),
@@ -43,7 +44,6 @@ describe('custom-domain DNS', () => {
 });
 
 it('returns separate ownership and hosting results for each configured project domain', async () => {
-  const { ProjectsService } = await import('./projects.service.js');
   const db = {
     getProject: vi.fn().mockResolvedValue({
       id: 'p1', url: 'https://project.node.example.net', env: [],

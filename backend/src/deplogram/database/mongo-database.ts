@@ -8,9 +8,6 @@ import { createHash, randomBytes as secureRandomBytes } from 'node:crypto';
  * (revocable, listed per user). MongoDB connection errors are fatal; the API
  * never falls back to a process-local store that would lose sessions on a cold start.
  */
-import { spawn } from 'child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'path';
 
 import { Injectable, Logger, BadGatewayException, BadRequestException, ConflictException, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { Binary, MongoClient, MongoServerError, type ClientSession, type Db } from 'mongodb';
@@ -334,7 +331,6 @@ export class MongoDatabase implements Database {
   private client: MongoClient | null = null;
   private db: Db | null = null;
   private connected = false;
-  private readonly childProcesses = new Map<string, { stop: () => void }>();
   private readonly controlPlane: NairaCloudControlPlaneClient;
 
   constructor(controlPlane: NairaCloudControlPlaneClient) {
@@ -1925,139 +1921,22 @@ export class MongoDatabase implements Database {
     return { id: updated.id, userId: updated.userId, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
   }
 
-  async startPadRun(id: string): Promise<string | undefined> {
-    const pad = await this.collection('pads').findOne({ id });
+  async startPadRun(padId: string): Promise<string | undefined> {
+    const pad = await this.getPad(padId);
     if (!pad) return undefined;
-
-    const runId = newId('run');
+    if (pad.runtime !== 'static') {
+      throw new ConflictException('CodePad execution requires the workspace cluster.');
+    }
     const now = isoNow();
-    const run: RunDoc = {
-      _id: runId,
-      id: runId,
-      padId: id,
-      status: 'running',
-      exitCode: null,
-      lines: [],
-      n: 0,
-      startedAt: now,
-      finishedAt: null,
-    };
-    await this.collection('runs').insertOne(run);
-
-    // ── Execute the pad's code ────────────────────────────────────────────
-    const padDir = `/tmp/deplogram-pads/${id}`;
-    mkdirSync(padDir, { recursive: true });
-
-    // Write saved files, creating nested directories and rejecting paths outside this pad.
-    const resolvedPadDir = resolve(padDir);
-    for (const file of pad.files ?? []) {
-      const targetPath = resolve(padDir, file.path);
-      const relativePath = relative(resolvedPadDir, targetPath);
-      if (!relativePath || relativePath.startsWith('..') || isAbsolute(relativePath)) {
-        throw new Error(`Invalid CodePad file path: ${file.path}`);
-      }
-      mkdirSync(dirname(targetPath), { recursive: true });
-      writeFileSync(targetPath, file.content);
-    }
-
-    // Resolve the runtime entry from the project manifest/files, not a hard-coded HTML path.
-    let entry = pad.entry ?? '';
-    let cmd: string;
-
-    if (pad.runtime === 'node') {
-      const pkgPath = join(padDir, 'package.json');
-      let pkg: { type?: string; main?: string; scripts?: { start?: string } } = {};
-      try {
-        pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
-      } catch {
-        // A manifest is optional for simple Node.js scripts.
-      }
-      const savedPaths = new Set((pad.files ?? []).map((file: { path: string }) => file.path));
-      const candidates = [entry, pkg.main, 'index.js', 'server.js', 'app.js', 'src/index.js', 'src/server.js']
-        .filter((candidate): candidate is string => Boolean(candidate));
-      entry = candidates.find((candidate) => savedPaths.has(candidate)) ?? '';
-      if (!entry) {
-        throw new Error('No Node.js entry file found. Add index.js, server.js, app.js, or set package.json main.');
-      }
-      const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
-      const startCommand = pkg.scripts?.start
-        ? 'npm run start'
-        : `node ${shellQuote(entry)}`;
-      cmd = `if [ -f package.json ]; then npm install --no-audit --no-fund; fi && ${startCommand}`;
-    } else if (pad.runtime === 'python') {
-      entry = entry || 'main.py';
-      const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
-      cmd = `python3 ${shellQuote(entry)}`;
-    } else {
-      // Static sites have nothing to run.
-      await this.collection('runs').updateOne(
-        { id: runId },
-        { $set: { status: 'done', exitCode: 0, finishedAt: isoNow() } },
-      );
-      return runId;
-    }
-
-    const child = spawn('bash', ['-c', cmd], {
-      cwd: padDir,
-      env: { ...process.env, PORT: '3000' },
+    const id = newId('run');
+    await this.collection('runs').insertOne({
+      _id: id, id, padId, status: 'done', exitCode: 0,
+      startedAt: now, finishedAt: now, lines: [], n: 0,
     });
-
-    child.stdout.on('data', (data: Buffer) => {
-      const text = data.toString();
-      const lines = text.split('\n').filter((l) => l.length > 0);
-      const updates = lines.map((l) => ({
-        n: ++run.n,
-        at: isoNow(),
-        text: l + '\n',
-        stream: 'stdout' as const,
-      }));
-      run.lines.push(...updates);
-      this.collection('runs').updateOne({ id: runId }, { $set: { lines: run.lines } });
-    });
-
-    child.stderr.on('data', (data: Buffer) => {
-      const text = data.toString();
-      const lines = text.split('\n').filter((l) => l.length > 0);
-      const updates = lines.map((l) => ({
-        n: ++run.n,
-        at: isoNow(),
-        text: l + '\n',
-        stream: 'stderr' as const,
-      }));
-      run.lines.push(...updates);
-      this.collection('runs').updateOne({ id: runId }, { $set: { lines: run.lines } });
-    });
-
-    child.on('exit', (code: number | null) => {
-      this.childProcesses.delete(runId);
-      run.status = code === 0 ? 'done' : 'error';
-      run.exitCode = code ?? null;
-      run.finishedAt = isoNow();
-      this.collection('runs').updateOne(
-        { id: runId },
-        { $set: { status: run.status, exitCode: run.exitCode, finishedAt: run.finishedAt } },
-      );
-    });
-
-    this.childProcesses.set(runId, {
-      stop: () => {
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          // Ignore kill errors
-        }
-      },
-    });
-
-    return runId;
+    return id;
   }
 
   async stopPadRun(id: string): Promise<void> {
-    const proc = this.childProcesses.get(id);
-    if (proc) {
-      proc.stop();
-      this.childProcesses.delete(id);
-    }
     const run = await this.collection('runs').findOne({ id });
     if (run && run.status === 'running') {
       await this.collection('runs').updateOne(
@@ -2273,17 +2152,18 @@ export class MongoDatabase implements Database {
       expiresAt: { $gt: isoNow() },
     });
     const links = this.collection('storage_links');
-    if (!(await links.findOne(uploadFilter(), { projection: { _id: 1 } }))) return undefined;
+    const pending = await links.findOne(uploadFilter(), { projection: { storageInstanceId: 1 } });
+    if (!pending) return undefined;
+    const instanceId = pending.storageInstanceId ?? await this.workspaceStorageInstance(workspaceId);
     await this.drainStorageObjectGarbage();
     const fileId = newId('file');
     const objectKey = `uploads/${workspaceId}/${fileId}`;
     const garbage = this.collection('storage_object_gc');
     // Keep an entry until the metadata transaction commits so interrupted uploads can be reclaimed.
-    await garbage.insertOne({ _id: objectKey, after: new Date(Date.now() + 10 * 60 * 1000) });
+    await garbage.insertOne({ _id: objectKey, workspaceId, storageInstanceId: instanceId, after: new Date(Date.now() + 10 * 60 * 1000) });
     const payload = Buffer.from(bytes);
     const checksum = createHash('sha256').update(payload).digest('hex');
-    await this.controlPlane.uploadClusterStorage(workspaceId, objectKey, payload);
-    const stored = await this.controlPlane.headClusterStorage(workspaceId, objectKey);
+    const stored = await this.controlPlane.uploadClusterStorage(workspaceId, instanceId, objectKey, payload);
     if (!stored || stored.size !== payload.length || stored.checksum !== checksum) {
       throw new BadGatewayException('The cluster could not confirm the stored file.');
     }
@@ -2326,6 +2206,7 @@ export class MongoDatabase implements Database {
           public: false,
           publicUrl: null,
           objectKey,
+          storageInstanceId: instanceId,
         };
         const reservation = await garbage.deleteOne({ _id: objectKey, deleting: { $ne: true } }, { session });
         if (reservation.deletedCount !== 1) return undefined;
@@ -2354,6 +2235,7 @@ export class MongoDatabase implements Database {
     if (!workspace || await this.getStorageUsage(workspaceId) + size > objectStorageLimitBytes(workspace.plan)) {
       return undefined;
     }
+    const storageInstanceId = await this.workspaceStorageInstance(workspaceId);
     const token = `upt_${secureRandomBytes(24).toString('base64url')}`;
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     await this.collection('storage_links').insertOne({
@@ -2362,10 +2244,21 @@ export class MongoDatabase implements Database {
       path,
       size,
       contentType,
+      storageInstanceId,
       expiresAt,
       createdAt: isoNow(),
     });
     return { uploadUrl: `/v1/storage/uploads/${token}` };
+  }
+
+  private async workspaceStorageInstance(workspaceId: string): Promise<string> {
+    const resources = await this.listInfrastructureResources(workspaceId, 'instance');
+    const instance = resources.reverse().find(resource =>
+      resource.provider === 'nairacloud' && resource.status === 'running' && resource.legacyResourceId);
+    if (!instance?.legacyResourceId) {
+      throw new ConflictException('Start a cluster in this workspace before using storage.');
+    }
+    return instance.legacyResourceId;
   }
 
   async renameStorageItem(
@@ -2422,10 +2315,12 @@ export class MongoDatabase implements Database {
       const filter = path === '' ? {} : {
         $or: [{ path }, { path: { $regex: `^${escapeRegex(path)}/` } }],
       };
-      const cursor = coll.find(filter, { projection: { _id: 1, path: 1, objectKey: 1 } });
+      const cursor = coll.find(filter, { projection: { _id: 1, path: 1, objectKey: 1, storageInstanceId: 1 } });
       for await (const doc of cursor) {
-        if (typeof doc.objectKey === 'string') {
-          await garbage.updateOne({ _id: doc.objectKey }, { $setOnInsert: { after: new Date() } }, { upsert: true });
+        if (typeof doc.objectKey === 'string' && typeof doc.storageInstanceId === 'string') {
+          await garbage.updateOne({ _id: doc.objectKey }, {
+            $setOnInsert: { after: new Date(), workspaceId: doc.path.split('/')[0], storageInstanceId: doc.storageInstanceId },
+          }, { upsert: true });
         }
         const removed = await coll.findOneAndDelete(
           { _id: doc._id, path: doc.path },
@@ -2444,7 +2339,10 @@ export class MongoDatabase implements Database {
     try {
       const garbage = this.collection('storage_object_gc');
       const entries = await garbage.find({ after: { $lte: new Date() } }).sort({ after: 1 }).limit(5).toArray();
-      await Promise.all(entries.map(async ({ _id: key }: { _id: string }) => {
+      await Promise.all(entries.map(async ({ _id: key, workspaceId, storageInstanceId }: {
+        _id: string; workspaceId?: string; storageInstanceId?: string;
+      }) => {
+        if (!workspaceId || !storageInstanceId) return;
         const retryAfter = new Date(Date.now() + 5 * 60 * 1000);
         const claim = await garbage.findOneAndUpdate(
           { _id: key, after: { $lte: new Date() } },
@@ -2455,8 +2353,7 @@ export class MongoDatabase implements Database {
           if (await this.collection('storage_items').findOne({ objectKey: key }, { projection: { _id: 1 } })) {
             return;
           }
-          const wsId = key.split('/')[1];
-          await this.controlPlane.deleteClusterStorage(wsId, key);
+          await this.controlPlane.deleteClusterStorage(workspaceId, storageInstanceId, key);
           await garbage.deleteOne({ _id: key });
         } catch {
           this.logger.warn('Cluster object cleanup will retry.');
@@ -2467,16 +2364,11 @@ export class MongoDatabase implements Database {
     }
   }
 
-  private async readStorageBytes(doc: { objectKey?: string; bytes?: Buffer | Binary }): Promise<Buffer | null> {
-    if (doc.objectKey) {
-      try {
-        const wsId = doc.objectKey.split('/')[1];
-        return await this.controlPlane.downloadClusterStorage(wsId, doc.objectKey);
-      } catch (error) {
-        if (error instanceof BadGatewayException && (error as any).cause === 404) return null;
-        throw error;
-      }
+  private async readStorageBytes(doc: { path: string; objectKey?: string; storageInstanceId?: string; bytes?: Buffer | Binary }): Promise<Buffer | null> {
+    if (doc.objectKey && doc.storageInstanceId) {
+      return this.controlPlane.downloadClusterStorage(doc.path.split('/')[0], doc.storageInstanceId, doc.objectKey);
     }
+    if (doc.objectKey && !doc.bytes) throw new ConflictException('This file needs to be migrated to its workspace cluster.');
     return doc.bytes instanceof Binary ? Buffer.from(doc.bytes.value()) : doc.bytes ?? null;
   }
 

@@ -1,3 +1,4 @@
+import { guestSshEndpoint } from '../guest-cluster-storage';
 import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
@@ -36,9 +37,8 @@ export class PlatformCommandService {
     const password = instance.rootPasswordEnc
       ? aes256GcmDecrypt(instance.rootPasswordEnc, this.config.get<string>('ONBOARD_ENC_KEY', ''))
       : '';
-    const host = node?.ip ?? instance.ip;
-    const port = Number(instance.sshPort ?? 22);
-    if (!host || !password || !Number.isInteger(port)) throw new AppError('SERVICE_UNAVAILABLE', 'Instance SSH is not available', 503);
+    const { host, port } = guestSshEndpoint(instance, node);
+    if (!password) throw new AppError('SERVICE_UNAVAILABLE', 'Instance SSH is not available', 503);
     const id = `exec_${randomBytes(18).toString('hex')}`;
     const ssh = new SshSession();
     const interactive = command === 'bash';

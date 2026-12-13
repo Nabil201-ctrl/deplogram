@@ -1,4 +1,4 @@
-import { Injectable, BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, BadGatewayException, ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { InfrastructureExecutionPort } from './infrastructure-execution.port.js';
 
@@ -84,65 +84,21 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     payload?: unknown,
     timeoutMs = this.config.timeoutMs,
   ): Promise<T> {
-    if (!this.isInternalConfigured()) {
-      throw new ServiceUnavailableException('Deplogram internal infrastructure service credentials are not configured.');
-    }
-    if (!pathAndQuery.startsWith('/internal/v1/') || pathAndQuery.includes('#') || pathAndQuery.includes('\\')) {
-      throw new ServiceUnavailableException('Invalid internal infrastructure API path.');
-    }
-    let target: URL;
-    try {
-      const base = new URL(this.config.baseUrl);
-      target = new URL(pathAndQuery, base);
-      if (target.origin !== base.origin || target.username || target.password || !target.pathname.startsWith('/internal/v1/')) {
-        throw new Error('origin or path mismatch');
-      }
-    } catch {
-      throw new ServiceUnavailableException('Internal infrastructure URL must be a valid HTTPS origin.');
-    }
-    const body = payload === undefined ? '' : JSON.stringify(payload);
-    // The platform verifier includes the query string in req.originalUrl.
-    const timestamp = String(Date.now());
-    const nonce = randomBytes(24).toString('hex');
-    const bodyHash = createHash('sha256').update(body).digest('hex');
-    const canonical = [this.serviceId, timestamp, nonce, method, target.pathname + target.search, bodyHash].join('\n');
-    const signature = createHmac('sha256', this.serviceSecret).update(canonical).digest('hex');
-    let response: Response;
-    try {
-      response = await this.fetcher(target, {
-        method,
-        headers: {
-          accept: 'application/json',
-          'x-nairacloud-service-id': this.serviceId,
-          'x-nairacloud-timestamp': timestamp,
-          'x-nairacloud-nonce': nonce,
-          'x-nairacloud-signature': signature,
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        ...(body ? { body } : {}),
-        signal: AbortSignal.timeout(timeoutMs),
-        redirect: 'error',
-      });
-    } catch {
-      throw new BadGatewayException('Unable to reach the private NairaCloud infrastructure service.');
-    }
+    const body = Buffer.isBuffer(payload) ? payload : payload === undefined ? undefined : JSON.stringify(payload);
+    const response = await this.internalFetch(method, pathAndQuery, body, timeoutMs);
     const responseText = await response.text();
-    if (!response.ok) {
-      throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}.`, {
-        cause: response.status,
-      });
-    }
     if (!responseText) return undefined as T;
     try { return this.unwrap<T>(JSON.parse(responseText)); }
     catch { throw new BadGatewayException('Private infrastructure service returned an invalid response.'); }
   }
 
-  private async fetchRaw(
-    method: 'GET' | 'POST' | 'DELETE' | 'HEAD',
+  private async internalFetch(
+    method: 'GET' | 'POST' | 'DELETE',
     pathAndQuery: string,
-    payload?: unknown,
-    timeoutMs = this.config.timeoutMs,
-  ): Promise<Response> {
+    body: string | Buffer | undefined,
+    timeoutMs: number,
+    accept = 'application/json',
+  ) {
     if (!this.isInternalConfigured()) {
       throw new ServiceUnavailableException('Deplogram internal infrastructure service credentials are not configured.');
     }
@@ -159,29 +115,42 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     } catch {
       throw new ServiceUnavailableException('Internal infrastructure URL must be a valid HTTPS origin.');
     }
-    const body = payload === undefined ? '' : JSON.stringify(payload);
+    // The platform verifier includes the query string in req.originalUrl.
     const timestamp = String(Date.now());
     const nonce = randomBytes(24).toString('hex');
-    const bodyHash = createHash('sha256').update(body).digest('hex');
+    const bodyHash = createHash('sha256').update(body ?? '').digest('hex');
     const canonical = [this.serviceId, timestamp, nonce, method, target.pathname + target.search, bodyHash].join('\n');
     const signature = createHmac('sha256', this.serviceSecret).update(canonical).digest('hex');
+    const binary = Buffer.isBuffer(body);
+    const requestBody = binary
+      ? body.buffer instanceof ArrayBuffer
+        ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+        : new Uint8Array(body)
+      : body;
     let response: Response;
     try {
       response = await this.fetcher(target, {
         method,
         headers: {
+          accept,
           'x-nairacloud-service-id': this.serviceId,
           'x-nairacloud-timestamp': timestamp,
           'x-nairacloud-nonce': nonce,
           'x-nairacloud-signature': signature,
-          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(body !== undefined ? { 'content-type': binary ? 'application/octet-stream' : 'application/json' } : {}),
         },
-        ...(body ? { body } : {}),
+        ...(requestBody !== undefined ? { body: requestBody } : {}),
         signal: AbortSignal.timeout(timeoutMs),
         redirect: 'error',
       });
     } catch {
       throw new BadGatewayException('Unable to reach the private NairaCloud infrastructure service.');
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}.`, {
+        cause: response.status,
+      });
     }
     return response;
   }
@@ -280,7 +249,14 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
   async deleteInstance(id: string, workspaceId: string): Promise<unknown> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
     const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/instances/${encodeURIComponent(id)}`;
-    return this.internalRequest('DELETE', path);
+    try {
+      return await this.internalRequest('DELETE', path);
+    } catch (error) {
+      if (error instanceof BadGatewayException && error.cause === 409) {
+        throw new ConflictException('The cluster cannot be deleted while it has retained releases.');
+      }
+      throw error;
+    }
   }
 
   /** Read the real NairaCloud agent samples for every instance in this workspace. */
@@ -387,62 +363,30 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     return this.internalRequest('GET', path);
   }
 
-  async uploadClusterStorage(
-    workspaceId: string,
-    key: string,
-    body: Buffer | string,
-  ): Promise<{ stored: boolean; bytes: number }> {
-    const organizationId = this.organizationIdForWorkspace(workspaceId);
-    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/storage/uploads/${encodeURIComponent(key)}`;
-    const payload = typeof body === 'string' ? body : Buffer.from(body).toString('base64');
-    const response = await this.fetchRaw('POST', path, payload);
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}. ${text}`);
-    }
-    return this.unwrap<{ stored: boolean; bytes: number }>(await response.json());
+  private clusterStoragePath(workspaceId: string, instanceId: string, key: string): string {
+    const org = this.organizationIdForWorkspace(workspaceId);
+    return `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${org}/instances/${encodeURIComponent(instanceId)}/storage/uploads/${encodeURIComponent(key)}`;
   }
 
-  async downloadClusterStorage(
-    workspaceId: string,
-    key: string,
-  ): Promise<Buffer> {
-    const organizationId = this.organizationIdForWorkspace(workspaceId);
-    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/storage/uploads/${encodeURIComponent(key)}`;
-    const response = await this.fetchRaw('GET', path);
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}. ${text}`);
-    }
-    return Buffer.from(await response.arrayBuffer());
+  async uploadClusterStorage(workspaceId: string, instanceId: string, key: string, body: Buffer) {
+    return this.internalRequest<{ size: number; checksum: string }>(
+      'POST', this.clusterStoragePath(workspaceId, instanceId, key),
+      body, 180_000,
+    );
   }
 
-  async headClusterStorage(
-    workspaceId: string,
-    key: string,
-  ): Promise<{ size: number; checksum: string | null } | undefined> {
-    const organizationId = this.organizationIdForWorkspace(workspaceId);
-    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/storage/uploads/${encodeURIComponent(key)}`;
-    const response = await this.fetchRaw('HEAD', path);
-    if (!response.ok) {
-      if (response.status === 404) return undefined;
-      const text = await response.text().catch(() => '');
-      throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}. ${text}`);
+  async downloadClusterStorage(workspaceId: string, instanceId: string, key: string): Promise<Buffer | null> {
+    try {
+      const response = await this.internalFetch('GET', this.clusterStoragePath(workspaceId, instanceId, key), undefined, 180_000, 'application/octet-stream');
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (error instanceof BadGatewayException && error.cause === 404) return null;
+      throw error;
     }
-    return this.unwrap<{ size: number; checksum: string | null }>(await response.json());
   }
 
-  async deleteClusterStorage(
-    workspaceId: string,
-    key: string,
-  ): Promise<void> {
-    const organizationId = this.organizationIdForWorkspace(workspaceId);
-    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/storage/uploads/${encodeURIComponent(key)}`;
-    const response = await this.fetchRaw('DELETE', path);
-    if (!response.ok && response.status !== 404) {
-      const text = await response.text().catch(() => '');
-      throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}. ${text}`);
-    }
+  async deleteClusterStorage(workspaceId: string, instanceId: string, key: string): Promise<void> {
+    await this.internalRequest('DELETE', this.clusterStoragePath(workspaceId, instanceId, key), undefined, 180_000);
   }
 
   async getWorkspaceEgress(workspaceId: string): Promise<{

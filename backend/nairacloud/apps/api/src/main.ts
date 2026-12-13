@@ -143,10 +143,19 @@ async function bootstrap() {
       }
     });
   });
+  const express = require('express');
+  app.use(
+    express.raw({
+      limit: '128mb',
+      type: (req: any) => req.method === 'POST'
+        && /^\/internal\/v1\/platform\/workspaces\/[^/]+\/organizations\/[^/]+\/instances\/[^/]+\/storage\/uploads\/[^/]+$/i.test(req.path)
+        && req.headers['content-type'] === 'application/octet-stream',
+      verify: (req: any, _res: unknown, buf: Buffer) => { req.rawBody = buf; },
+    }),
+  );
   // Larger body limit for agent-release uploads. Must set rawBody in verify so
   // AgentHmacGuard can sign-check POSTs (register/heartbeat/metrics). Nest's
   // rawBody:true option alone is overridden by this parser.
-  const express = require('express');
   app.use(
     express.json({
       limit: '50mb',

@@ -1,3 +1,4 @@
+import { guestSshEndpoint } from '../guest-cluster-storage';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
@@ -90,21 +91,32 @@ export class BuildQueueProcessor extends WorkerHost {
       throw new Error('Build has no plan');
     }
 
-    let instanceId = inputInstanceId || build.instanceId;
+    if (inputInstanceId && inputInstanceId !== build.instanceId) {
+      await this.failBuild(buildId, 'Queue target does not match the recorded build target');
+      return;
+    }
+    const instanceId = build.instanceId;
     let instance = instanceId
-      ? (await InstanceModel.findOne({ _id: instanceId, deletedAt: null }).lean()) as any
+      ? (await InstanceModel.findOne({ _id: instanceId, partnerId: build.partnerId, deletedAt: null }).lean()) as any
       : null;
+    if (instanceId && !instance) {
+      await this.failBuild(buildId, 'Build target not found for this partner');
+      return;
+    }
 
     if (!instance || instance.status !== InstanceStatus.RUNNING) {
+      const planId = build.plan.id ?? build.plan._id;
+      if (!planId) {
+        await this.failBuild(buildId, 'Build has no valid plan');
+        return;
+      }
       this.logger.log(`ensuring instance for build=${buildId}`);
-      instanceId = await this.provisionOrRebuildBuildInstance(build, String(build.plan._id));
-      instance = await this.waitForInstanceReady(instanceId);
+      const target = await this.provisionOrRebuildBuildInstance(build, String(planId), instance);
+      instance = await this.waitForInstanceReady(target, build.partnerId);
       if (!instance) {
         await this.failBuild(buildId, 'Instance failed to become ready');
         return;
       }
-    } else {
-      instance = (await InstanceModel.findOne({ _id: instanceId, deletedAt: null }).lean()) as any;
     }
 
     await this.executeBuild(build, instance);
@@ -162,11 +174,7 @@ export class BuildQueueProcessor extends WorkerHost {
       ? await NodeModel.findOne({ _id: instance.nodeId }).lean() as any
       : null;
     if (!node?.agentUrl || !node?.agentHmacSecret) throw new Error('Target instance node has no configured agent connection');
-    const sshHost = node.ip ?? instance.ip;
-    const sshPort = Number(instance.sshPort);
-    if (!sshHost || !Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
-      throw new Error('Target instance has no valid guest SSH endpoint; refusing to fall back to the node host SSH port');
-    }
+    const { host: sshHost, port: sshPort } = guestSshEndpoint(instance, node);
 
     const releaseKey = String(release._id);
 
@@ -622,9 +630,14 @@ export class BuildQueueProcessor extends WorkerHost {
       .then((b) => b ?? null);
   }
 
-  private async provisionOrRebuildBuildInstance(build: any, planId: string): Promise<string> {
-    if (build.instanceId) {
-      return this.rebuildInstance(build.instanceId, planId, build.image);
+  private async provisionOrRebuildBuildInstance(build: any, planId: string, existing: any): Promise<string> {
+    if (existing?.providerRef) {
+      return this.rebuildInstance(String(existing._id), build.partnerId, planId, build.image || 'ubuntu-22.04');
+    }
+    if (existing) {
+      const target = String(existing._id);
+      await this.provisioning.provision(target);
+      return target;
     }
     const instance = await InstanceModel.create({
       userId: build.partnerId,
@@ -642,28 +655,33 @@ export class BuildQueueProcessor extends WorkerHost {
       authMethod: 'password',
       status: InstanceStatus.CREATING,
     });
-    await this.provisioning.provision(instance._id.toString());
-    return instance._id.toString();
+    const instanceId = String(instance._id);
+    await this.updateBuild(String(build._id), { instanceId });
+    await this.provisioning.provision(instanceId);
+    return instanceId;
   }
 
   private async rebuildInstance(
     instanceId: string,
+    partnerId: string,
     planId: string,
     image: string,
   ): Promise<string> {
-    await InstanceModel.updateOne(
-      { _id: instanceId, deletedAt: null },
+    const target = await InstanceModel.updateOne(
+      { _id: instanceId, partnerId, deletedAt: null },
       { $set: { planId, image, status: InstanceStatus.CREATING, updatedAt: new Date() } },
     );
+    if (target.matchedCount !== 1) throw new Error('Build target not found for this partner');
     await this.provisioning.rebuild(instanceId, image);
     return instanceId;
   }
 
-  private async waitForInstanceReady(instanceId: string): Promise<any> {
+  private async waitForInstanceReady(instanceId: string, partnerId: string): Promise<any> {
     const start = Date.now();
     while (Date.now() - start < INSTANCE_READY_TIMEOUT_MS) {
       const inst = (await InstanceModel.findOne({
         _id: instanceId,
+        partnerId,
         deletedAt: null,
       }).lean()) as any;
       if (inst && inst.status === InstanceStatus.RUNNING) {
@@ -691,10 +709,14 @@ export class BuildQueueProcessor extends WorkerHost {
     const buildCommand = build.command || 'npm ci && npm run build';
     this.logger.log(`build command for build=${build.id}: ${buildCommand}`);
 
+    const node = instance.nodeId ? await NodeModel.findById(instance.nodeId).lean<{ ip?: string; sshPort?: number } | null>() : null;
+    if (instance.nodeId && !node) {
+      await this.failBuild(build.id, 'The cluster guest node is unavailable');
+      return;
+    }
     const ssh = new SshSession();
     await ssh.connect({
-      host: instance.ip,
-      port: instance.sshPort ?? 22,
+      ...guestSshEndpoint(instance, node),
       user: 'root',
       password: rootPassword,
       timeoutMs: BUILD_TIMEOUT_MS,

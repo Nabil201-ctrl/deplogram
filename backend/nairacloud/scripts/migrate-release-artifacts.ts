@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import { GridFSBucket } from 'mongodb';
-import { ClusterObjectStore, ObjectStoreError } from '../packages/domain/src/cluster-object-store';
+import { ObjectStoreError } from '../packages/domain/src/cluster-object-store';
+import { clusterStorageForInstance } from '../packages/domain/src/guest-cluster-storage';
 
 async function main() {
   const uri = process.env.DATABASE_URL;
@@ -19,9 +20,19 @@ async function main() {
 
     const chunks = db.collection(`${bucketName}.chunks`);
     const grid = new GridFSBucket(db, { bucketName });
-    const objects = new ClusterObjectStore('CLUSTER_ARTIFACT_BUCKET');
     let migrated = 0;
     for await (const file of files.find(filter)) {
+      const partnerId = file.metadata?.partnerId;
+      if (typeof partnerId !== 'string') throw new Error('Artifact has no recorded owner.');
+      const id = String(file._id);
+      const placements = await db.collection('deplogramReleases').distinct('instanceId', {
+        partnerId, $or: [{ artifactFileId: id }, { sourceArtifactFileId: id }],
+      });
+      if (placements.length !== 1 || typeof placements[0] !== 'string') {
+        console.warn(`Skipped artifact ${id}: it has no unambiguous owning cluster.`);
+        continue;
+      }
+      const objects = await clusterStorageForInstance(placements[0], 'CLUSTER_ARTIFACT_BUCKET', { partnerId });
       const checksum = file.metadata?.sha256;
       if (typeof checksum !== 'string' || !/^[a-f0-9]{64}$/.test(checksum)) {
         throw new Error(`Legacy artifact ${file._id} has no valid SHA-256 checksum.`);

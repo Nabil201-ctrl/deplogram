@@ -161,20 +161,34 @@ These predate the `/v1` API and are handy while working on the platform itself:
 
 ## Cluster file storage
 
-Configure `CLUSTER_S3_ENDPOINT`, `CLUSTER_S3_REGION`, `CLUSTER_S3_ACCESS_KEY_ID`
-and `CLUSTER_S3_SECRET_ACCESS_KEY` for the private S3-compatible service on
-your cluster. Pre-create `CLUSTER_UPLOAD_BUCKET` for Deplogram and
-`CLUSTER_ARTIFACT_BUCKET` for NairaCloud. The Deplogram API needs upload
-bucket read, write and delete access. The NairaCloud API and workers need
-artifact bucket read and write access, plus permission to detect missing keys
-via a scoped bucket list permission. Both backends must be able to reach the
-object endpoint. Keep both buckets private.
+Workspace uploads, deployment source archives, and built release artifacts are
+stored under `/opt/nairacloud/storage` inside the assigned workspace guest. The
+provider uses each guest's own SSH endpoint and credentials. A workspace
+needs a running guest with SFTP and
+OpenSSH hard-link support. The upload limit is 128 MiB per file.
 
-Run the migration previews against the intended database after configuring the
-buckets. On Deplogram, build the backend and run
+Run the migration previews against the intended database with the target
+guests running. On Deplogram, build the backend and run
 `node dist/deplogram/storage/migrate-uploads.js`. On NairaCloud, run
-`npx ts-node scripts/migrate-release-artifacts.ts` from the backend directory.
-After deploying the new readers to all API and worker instances and draining
-any in-flight legacy reads, append `--apply`. The scripts verify the stored
-bytes before removing MongoDB payloads. Release IDs and share links continue
-to refer to their existing metadata.
+`npx ts-node -r tsconfig-paths/register scripts/migrate-release-artifacts.ts` from the backend directory.
+After deploying the new readers to the API and workers and draining in-flight
+legacy reads, append `--apply`. The scripts verify the stored bytes before
+removing MongoDB payloads. Workspaces without a running guest and artifacts
+with ambiguous ownership are skipped. These scripts cover MongoDB payloads.
+Older S3-backed files require a separate transfer before retiring S3.
+
+Files follow their original guest. Stopping that guest temporarily makes
+them unavailable. Before a same-node rebuild, the updated agent copies the
+workspace storage tree to a private recovery archive on that node and
+restores it before reporting success. If restoration fails, the archive is
+kept for retry. This covers Docker and Incus rebuilds and does not provide
+cross-node replication.
+
+Docker instance backup archives are written under
+`/var/lib/nairacloud/workspace-backups` on the instance's compute node.
+Downloads stream from that node and restores verify the archive checksum
+before asking the node agent to rebuild. An archive can only be restored to
+its original node. Incus instance backup and restore are unavailable.
+
+See the [production verification checklist](../README.md#production-verification)
+for rollout order and live staging checks.
