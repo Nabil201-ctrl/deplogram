@@ -147,12 +147,15 @@ export class TerminalService implements OnModuleDestroy {
       const q = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
       return `mkdir -p -- "$(dirname -- ${q(path)})" && printf %s ${q(Buffer.from(file.content).toString('base64'))} | base64 -d > ${q(path)}`;
     });
+    // Kill any existing node process running from this pad's directory so the
+    // new server can bind to its port (prevents EADDRINUSE on rerun).
+    const killStep = pad ? `pkill -f "node.*${directory}/index.js" 2>/dev/null || true` : '';
     // Smart install: only reinstall dependencies when node_modules is missing
     // or package.json changed. Persistent directory keeps node_modules across runs.
     const installStep = packageHash
       ? `if [ ! -d node_modules ] || [ ! -f ${quote(hashFile)} ] || [ "$(cat ${quote(hashFile)} 2>/dev/null)" != "${packageHash}" ]; then npm install --no-audit --no-fund --prefer-offline && printf %s ${quote(packageHash)} > ${quote(hashFile)}; fi`
       : '';
-    const bootstrap = [`mkdir -p -- '${directory}'`, `cd -- '${directory}'`, ...fileWrites, installStep].filter(Boolean).join(' && ') + '\n';
+    const bootstrap = [`mkdir -p -- '${directory}'`, `cd -- '${directory}'`, killStep, ...fileWrites, installStep].filter(Boolean).join(' && ') + '\n';
     if (Buffer.byteLength(bootstrap) > 16000) throw new BadRequestException('This pad is too large to open in the terminal.');
     const { sessionId: remoteSessionId } = await this.execution.execInstanceStart(instanceId, command, workspaceId);
     if (pad) {
