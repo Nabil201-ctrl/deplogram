@@ -156,13 +156,11 @@ const settings: NavScope = {
 /** Every scope. The most specific `match` for the current path wins (see resolveScope). */
 export const navigationScopes: readonly NavScope[] = [workspace, project, utilities, apis, settings]
 
-/** Help, docs and feedback — pinned to the bottom of the sidebar in every scope. */
+/** Help and feedback — pinned to the bottom of the sidebar in every scope. */
 export const footerNavigation: readonly NavSection[] = [
   {
     id: "help",
     items: [
-      { id: "docs", label: "Documentation", href: "/docs", icon: "book", soon: true, keywords: ["guides", "reference"] },
-      { id: "roadmap", label: "What's coming", href: "/roadmap", icon: "news", keywords: ["roadmap", "changelog", "updates"] },
       { id: "support", label: "Help & support", href: "/contact", icon: "help", keywords: ["contact", "support"] },
       { id: "feedback", label: "Send feedback", href: "/contact?topic=feedback", icon: "message", keywords: ["idea", "bug", "report"] },
     ],

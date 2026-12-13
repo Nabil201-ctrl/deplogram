@@ -2,7 +2,7 @@
 export const siteConfig = {
   name: "Deplogram",
   /** The company Deplogram operates under. */
-  operator: "NairaCloud",
+  operator: "Rektina",
   /** Hero line — the brand personality. */
   tagline: "Deploy code. Ship fast.",
   positioning: "The lightweight developer cloud.",

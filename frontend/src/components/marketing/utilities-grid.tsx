@@ -222,16 +222,16 @@ const demos = [JsonDemo, JwtDemo, Base64Demo, RegexDemo, CronDemo, WebhookDemo]
 /** The six utilities, each card running a small live demo of what the tool does. */
 export function UtilitiesGrid() {
   return (
-    <StaggerGroup as="ul" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <StaggerGroup as="ul" className="grid gap-px border bg-border sm:grid-cols-2 lg:grid-cols-3">
       {utilities.map((utility, i) => {
         const Demo = demos[i] ?? JsonDemo
         return (
-          <StaggerItem as="li" key={utility.title} className="group flex flex-col gap-5 rounded-2xl bg-card p-2.5 pb-5 ring-1 ring-border/60">
+          <StaggerItem as="li" key={utility.title} className="group flex flex-col min-w-0 gap-5 bg-background p-4 pb-6">
             <div aria-hidden>
               <Demo />
             </div>
             <div className="flex items-start gap-3 px-2.5">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground text-background">
+              <span className="flex size-9 shrink-0 items-center justify-center bg-dot-grid text-brand-ink">
                 <Icon name={utility.icon} size="sm" />
               </span>
               <div className="grid gap-1">

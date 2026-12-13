@@ -36,10 +36,13 @@ const planSchema = z.object({
   buildArtifactStorageGb: z.number(),
   objectStorageGb: z.number(),
   remainingStorageGb: z.number(),
-  totalStorageGb: z.number(),
+  totalStorageGb: z.number().optional(),
   bandwidthGb: z.number(),
   priceNgn: z.number(),
-});
+}).transform((plan) => ({
+  ...plan,
+  totalStorageGb: plan.totalStorageGb ?? plan.buildArtifactStorageGb + plan.objectStorageGb + plan.remainingStorageGb,
+}));
 
 const plansResponseSchema = z.object({ plans: z.array(planSchema) });
 

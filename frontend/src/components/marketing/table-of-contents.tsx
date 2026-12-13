@@ -1,23 +1,20 @@
 type Heading = { id: string; text: string }
 
-/** "On this page" list for long-form pages. Sticky on desktop. */
 export function TableOfContents({ headings }: { headings: readonly Heading[] }) {
-  if (headings.length === 0) return <div />
+  if (!headings.length) return <div />
   return (
-    <nav aria-label="On this page" className="lg:sticky lg:top-28">
-      <p className="mb-4 font-mono text-xs tracking-eyebrow text-muted-foreground uppercase">On this page</p>
-      <ul className="flex flex-col gap-2 border-l border-border/70 text-sm">
-        {headings.map((heading) => (
+    <nav aria-label="On this page" className="max-h-[70svh] overflow-auto px-5 py-8 sm:px-10 lg:sticky lg:top-16 lg:py-14">
+      <p className="mb-5 font-heading text-xl tracking-tight">On this page</p>
+      <ol className="divide-y border-y">
+        {headings.map((heading, i) => (
           <li key={heading.id}>
-            <a
-              href={`#${heading.id}`}
-              className="-ml-px block border-l border-transparent pl-4 text-muted-foreground transition-colors hover:border-brand-ink hover:text-foreground"
-            >
+            <a href={`#${heading.id}`} className="flex items-baseline gap-4 py-3 text-sm text-muted-foreground hover:text-foreground">
+              <span aria-hidden="true" className="font-mono text-xs text-brand-ink">{String(i + 1).padStart(2, "0")}</span>
               {heading.text}
             </a>
           </li>
         ))}
-      </ul>
+      </ol>
     </nav>
   )
 }

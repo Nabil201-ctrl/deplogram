@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 export default function NotificationSettingsPage() {
   return (
     <Page width="narrow">
-      <PageHeader title="Notifications" description="Which emails NairaCloud sends you." />
+      <PageHeader title="Notifications" description="Which emails Deplogram sends you." />
       <NotificationSettings />
     </Page>
   )

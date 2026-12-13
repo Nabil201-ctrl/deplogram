@@ -12,8 +12,8 @@ export function Prose({ className, children }: { className?: string; children: R
   return (
     <div
       className={cn(
-        "flex flex-col gap-5 text-base leading-relaxed text-pretty text-muted-foreground",
-        "[&_h2]:mt-8 [&_h2]:scroll-mt-28 [&_h2]:font-heading [&_h2]:text-2xl [&_h2]:font-medium [&_h2]:text-foreground",
+        "flex flex-col gap-5 text-base leading-[1.8] sm:text-lg text-pretty text-muted-foreground",
+        "[&_h2]:mt-5 [&_h2]:border-t [&_h2]:pt-8 [&_h2]:tracking-tight [&_h2]:scroll-mt-28 [&_h2]:font-heading [&_h2]:text-3xl [&_h2]:font-normal [&_h2]:text-foreground",
         "[&_h3]:mt-4 [&_h3]:font-heading [&_h3]:text-subheading [&_h3]:font-medium [&_h3]:text-foreground",
         "[&_ol]:list-decimal [&_ol]:space-y-2 [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-5 [&_li]:marker:text-brand-ink",
         className
@@ -60,7 +60,7 @@ export function ContentBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
             return <CodePreview key={i} title={block.title ?? "code"} code={block.code} className="my-2" />
           case "callout":
             return (
-              <aside key={i} className="flex gap-3 border border-border/70 bg-card p-4 text-sm">
+              <aside key={i} className="flex gap-3 border-l-2 border-brand bg-brand/5 p-5 text-base">
                 <Icon name="sparkles" className="mt-0.5 text-brand-ink" />
                 <div className="flex flex-col gap-1">
                   {block.title && <p className="font-medium text-foreground">{block.title}</p>}

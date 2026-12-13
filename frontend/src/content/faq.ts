@@ -5,33 +5,23 @@ export type FaqItem = {
 
 export const faq: readonly FaqItem[] = [
   {
-    question: "How fast can I deploy my first app?",
-    answer:
-      "Create an account, connect GitHub, and select any repository. Deplogram auto-detects your runtime and build commands, provisions managed compute automatically on the free tier, and gives you a live HTTPS URL in under a minute.",
+    question: "Which projects can I deploy?",
+    answer: "Deplogram supports Vite, Next.js, Node.js, Python, PHP, Go and static sites. For a custom build environment, include a Dockerfile in your project.",
   },
   {
-    question: "Which runtimes and frameworks are supported?",
-    answer:
-      "Eight production runtimes: Vite, Next.js, Node.js, Python, PHP, Go, Static Sites, and Docker. Monorepos are supported via root directory selection, and Docker lets you run virtually any custom workload.",
+    question: "Can I deploy from a private GitHub repository?",
+    answer: "Yes. Connect GitHub and grant Deplogram access to the repository. Add secrets as environment variables in your project settings or import a .env file before you deploy.",
   },
   {
-    question: "What happens if a build or deployment fails?",
-    answer:
-      "Every deployment moves through explicit states: QUEUED, BUILDING, BUILT, DEPLOYING, and RUNNING. Failures pinpoint the exact phase — BUILD_FAILED, DEPLOY_FAILED, or CRASHED — with live searchable logs and one-click rollback to your last healthy release.",
+    question: "Can I deploy one app from a monorepo?",
+    answer: "Yes. Choose the folder that contains your app as the root directory, then review the build and start commands for that app.",
   },
   {
-    question: "What is included inside Your Galley?",
-    answer:
-      "Alongside Git deployments, every workspace includes CodePad (an in-browser Monaco editor with Run, Preview, and Deploy), Storage (files and folders with usage tracking), six browser utilities (JSON, JWT, Base64, Regex, Cron, Webhooks), and four APIs (OTP, Email, Image transform, QR).",
+    question: "Do I need a domain or a server?",
+    answer: "No. Deplogram runs your app and provides an HTTPS address on deplogram.app. You can share that address without setting up DNS or managing certificates.",
   },
   {
-    question: "Do I need to set up servers or configure DNS?",
-    answer:
-      "No. Deplogram handles builds, containers, port binding, TLS certificates, routing, and health checks automatically. Every deployment receives a live *.deplogram.app HTTPS endpoint out of the box.",
-  },
-  {
-    question: "Can I deploy private GitHub repositories and manage secrets?",
-    answer:
-      "Yes. Both public and private GitHub repositories are supported, and environment variables are encrypted at rest — you can paste or import a .env file directly with a diff preview before deploying.",
+    question: "What if my deployment fails?",
+    answer: "Open the deployment logs and find the first error. If the build failed, check the project folder, dependencies and build command. If the app failed to start, check the start command and environment variables. Fix the issue and deploy again.",
   },
 ]

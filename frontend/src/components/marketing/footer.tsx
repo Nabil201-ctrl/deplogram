@@ -1,76 +1,80 @@
-import Link from "next/link";
+import Link from "next/link"
 
-import { siteConfig } from "@/lib/site";
-import { footerNav } from "@/content/nav";
-import { Container } from "@/components/shared/container";
-import { Logo } from "@/components/shared/logo";
-import { NodeDot } from "@/components/shared/node-graph";
-import { NodeTexture } from "@/components/shared/node-texture";
+import { DeploymentGrid } from "@/components/marketing/deployment-grid"
+import { Container } from "@/components/shared/container"
+import { Logo } from "@/components/shared/logo"
+import { footerNav } from "@/content/nav"
+import { siteConfig } from "@/lib/site"
+import styles from "./footer.module.css"
+
+function EmberWordmark() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 1200 260" className={styles.wordmark}>
+      <defs>
+        <clipPath id="footer-letters">
+          <text x="8" y="196" textLength="1170" lengthAdjust="spacingAndGlyphs">
+            {siteConfig.name.toLowerCase()}
+          </text>
+        </clipPath>
+        <pattern id="footer-pixels" width="7" height="7" patternUnits="userSpaceOnUse">
+          <rect width="5.5" height="5.5" fill="var(--background)" opacity=".22" />
+        </pattern>
+        <filter id="ember-softness" x="-20%" y="-60%" width="140%" height="220%">
+          <feGaussianBlur stdDeviation="27" />
+        </filter>
+      </defs>
+      <g clipPath="url(#footer-letters)">
+        <rect width="1200" height="260" fill="var(--wordmark-base)" />
+        <g className={styles.embers}>
+          <g filter="url(#ember-softness)" fill="none">
+            <path d="M-400 20 Q-50 -70 160 135 T590 145 T1040 154 T1650 35" stroke="#c83709" strokeWidth="155" />
+            <path d="M-400 20 Q-50 -70 160 135 T590 145 T1040 154 T1650 35" stroke="#ff702d" strokeWidth="68" />
+            <path d="M-320 175 Q40 290 300 140 T755 180 T1250 155 T1660 200" stroke="var(--wordmark-shade)" strokeWidth="57" />
+          </g>
+        </g>
+        <rect width="1200" height="260" fill="url(#footer-pixels)" />
+      </g>
+    </svg>
+  )
+}
 
 export function Footer() {
-  const year = new Date().getFullYear();
-
   return (
-    <footer className="font-heading relative mt-auto overflow-hidden border-t border-border/70">
-      <NodeTexture className="-top-10 -right-24 w-144" />
-      <Container className="relative grid gap-12 py-16 lg:grid-cols-[1.2fr_2fr] lg:gap-16">
-        <div className="flex flex-col gap-5">
-          <Logo variant="signature" />
-          <p className="max-w-xs font-sans text-sm tracking-tight text-pretty text-muted-foreground">
-            {siteConfig.positioning} {siteConfig.tagline}
-          </p>
-          <Link
-            href="/roadmap"
-            className="inline-flex w-fit items-center gap-2 rounded-full elevation-control px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <NodeDot lit />
-            Deplogram v1.0 — All systems operational
-          </Link>
+    <footer className="relative mt-auto border-t border-border/70">
+      <DeploymentGrid variant="margins" />
+      <Container className="relative">
+        <div className={styles.directory}>
+          <div>
+            <Logo />
+            <p className="mt-4 text-sm text-muted-foreground">{siteConfig.positioning}</p>
+            <a className="mt-2 inline-block text-sm" href={`mailto:${siteConfig.emails.hello}`}>{siteConfig.emails.hello}</a>
+          </div>
+          <nav aria-label="Footer">
+            {footerNav.map(group => (
+              <div key={group.title}>
+                <h2 className="mb-3 font-heading text-sm font-medium">{group.title}</h2>
+                <ul>
+                  {group.links.map(link => (
+                    <li key={link.href}>
+                      <Link href={link.href} className="inline-flex min-h-9 items-center text-sm text-muted-foreground">
+                        {link.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </nav>
         </div>
-
-        <nav
-          aria-label="Footer"
-          className="grid grid-cols-2 gap-8 sm:grid-cols-4"
-        >
-          {footerNav.map((group) => (
-            <div key={group.title} className="flex flex-col gap-3 font-medium">
-              <h2 className=" text-xs text-muted-foreground tracking-tight">
-                {group.title}
-              </h2>
-              <ul className="flex flex-col gap-2.5">
-                {group.links.map((link) => (
-                  <li key={link.href}>
-                    <Link
-                      href={link.href}
-                      className="text-sm text-foreground transition-colors hover:text-foreground"
-                    >
-                      {link.label}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </nav>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-border/70 py-6 text-sm text-muted-foreground">
+          <p className="flex flex-wrap items-center gap-2">
+            &copy; {new Date().getFullYear()} {siteConfig.name} by
+            <span role="img" aria-label={siteConfig.operator} className={styles.operator} />
+          </p>
+          <p>Built for African developers and everyone else.</p>
+        </div>
       </Container>
-
-      <Container className="relative flex flex-col gap-3 border-t border-border/70 py-6 text-xs text-foreground sm:flex-row sm:items-center sm:justify-between">
-        <p>
-          © {year} {siteConfig.operator}. {siteConfig.name} is a{" "}
-          {siteConfig.operator} product.
-        </p>
-        <p>Built for African developers — and everyone else.</p>
-      </Container>
-
-      {/* One-off: the oversized wordmark scales with the viewport, so it uses a vw size, not the type scale. */}
-      <div
-        aria-hidden
-        className="pointer-events-none relative -mb-[4vw] select-none"
-      >
-        <p className="bg-linear-to-b from-foreground/10 to-transparent bg-clip-text text-center font-heading text-[19vw] leading-none font-medium tracking-tighter text-transparent">
-          deplogram
-        </p>
-      </div>
+      <EmberWordmark />
     </footer>
-  );
+  )
 }

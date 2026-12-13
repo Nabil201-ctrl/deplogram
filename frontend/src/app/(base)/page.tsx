@@ -9,9 +9,10 @@ import { CtaBand } from "@/components/marketing/cta-band"
 import { ShaderDivider } from "@/components/marketing/ember-shader"
 import { Faq } from "@/components/marketing/faq"
 import { Hero } from "@/components/marketing/hero"
-import { HeroShowcase } from "@/components/marketing/hero-showcase"
 import { JsonLd } from "@/components/marketing/json-ld"
-import { ShipShowcase, SuiteShowcase } from "@/components/marketing/ship-and-tools-showcase"
+import { ShipShowcase } from "@/components/marketing/ship-showcase"
+import { SuiteShowcase } from "@/components/marketing/ship-and-tools-showcase"
+import { DeploymentIntro } from "@/components/marketing/deployment-intro"
 import { TrustStrip } from "@/components/marketing/trust-strip"
 
 const homeTitle = `${siteConfig.name} — Deploy production apps on one lightweight developer cloud`
@@ -30,15 +31,13 @@ export default function HomePage() {
     <>
       <JsonLd faq={faq} />
 
-      <Hero {...c.hero} visual={<HeroShowcase />} />
+      <Hero {...c.hero} />
 
       <TrustStrip />
 
-      <ShaderDivider />
+      <DeploymentIntro />
 
       <BentoShowcase />
-
-      <ShaderDivider />
 
       <ShipShowcase />
 

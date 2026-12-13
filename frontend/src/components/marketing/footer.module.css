@@ -1,0 +1,63 @@
+.directory {
+  display: grid;
+  gap: 2.5rem;
+  padding-block: clamp(2.5rem, 5vw, 5rem);
+}
+
+.directory nav {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  row-gap: 2rem;
+}
+
+.directory a { transition: color .2s; }
+.directory a:is(:hover, :focus-visible) { color: var(--brand-ink); }
+
+/* The supplied mark occupies the center of a square artboard. */
+.operator {
+  width: 5rem;
+  height: 1.875rem;
+  background: var(--foreground);
+  mask: url("/brand/rektina.svg") 54% 47% / 118% auto no-repeat;
+}
+
+.wordmark {
+  --wordmark-base: color-mix(in srgb, currentColor 22%, transparent);
+  --wordmark-shade: var(--background);
+  display: block;
+  width: 100%;
+  pointer-events: none;
+  user-select: none;
+  background: var(--background);
+  position: relative;
+}
+
+:global(.light) .wordmark {
+  --wordmark-base: #ffc9af;
+  --wordmark-shade: #ffad80;
+}
+
+.wordmark text {
+  font: 600 250px var(--font-heading), sans-serif;
+  letter-spacing: -16px;
+}
+
+@media (min-width: 40rem) {
+  .directory nav { grid-template-columns: repeat(4, 1fr); }
+}
+
+@media (min-width: 64rem) {
+  .directory {
+    grid-template-columns: 1fr 2fr;
+    gap: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .embers { animation: drift 15s ease-in-out infinite alternate; }
+}
+
+@keyframes drift {
+  from { transform: translate(-180px, -25px); }
+  to { transform: translate(200px, 25px); }
+}

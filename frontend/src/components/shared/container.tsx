@@ -3,10 +3,10 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
 
-const containerVariants = cva("mx-auto w-full px-4 sm:px-6 lg:px-8", {
+const containerVariants = cva("mx-auto w-full px-(--site-gutter)", {
   variants: {
     size: {
-      default: "max-w-[1152px]",
+      default: "max-w-(--site-width)",
       narrow: "max-w-3xl",
     },
   },
@@ -15,7 +15,7 @@ const containerVariants = cva("mx-auto w-full px-4 sm:px-6 lg:px-8", {
 
 type ContainerProps = React.ComponentProps<"div"> & VariantProps<typeof containerVariants>
 
-/** Max-width + gutter wrapper aligned to the 1080px editorial rhythm. */
+/** Shared page width and responsive gutters. */
 export function Container({ className, size, ...props }: ContainerProps) {
   return <div className={cn(containerVariants({ size }), className)} {...props} />
 }

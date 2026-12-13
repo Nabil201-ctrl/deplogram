@@ -6,6 +6,8 @@ import { AccentText } from "@/components/shared/accent-text";
 import { Eyebrow } from "@/components/shared/eyebrow";
 import { FadeInUp } from "@/components/shared/motion/fade-in-up";
 
+import styles from "./marketing-design.module.css";
+
 const sectionHeaderVariants = cva("flex flex-col", {
   variants: {
     align: {
@@ -40,7 +42,7 @@ export function SectionHeader({
   return (
     <FadeInUp className={cn(sectionHeaderVariants({ align }), className)}>
       {eyebrow && <Eyebrow className="mb-4">{eyebrow}</Eyebrow>}
-      <Heading className="max-w-7xl font-heading text-heading font-medium text-balance tracking-tight">
+      <Heading className={cn(styles.sectionTitle, "max-w-7xl")}>
         <AccentText text={title} />
       </Heading>
       {description && (

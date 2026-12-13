@@ -48,8 +48,8 @@ export const lifecycle: readonly { state: LifecycleState; description: string }[
 
 export const failureStates: readonly { state: FailureState; after: LifecycleState; description: string }[] = [
   { state: "BUILD_FAILED", after: "BUILDING", description: "The build stopped. The logs say exactly where." },
-  { state: "DEPLOY_FAILED", after: "DEPLOYING", description: "It built, but it didn't start. Not the same thing." },
-  { state: "CRASHED", after: "RUNNING", description: "It was running, then it wasn't. Health checks noticed." },
+  { state: "DEPLOY_FAILED", after: "DEPLOYING", description: "The build succeeded, but the app failed to start. Check the start command and port." },
+  { state: "CRASHED", after: "RUNNING", description: "The app stopped running. Check the runtime logs for the last error." },
 ]
 
 /** Build time vs run time (brief §5). */

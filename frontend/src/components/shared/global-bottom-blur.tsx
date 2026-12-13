@@ -79,7 +79,7 @@ export function GlobalBottomBlur() {
       animate={{ opacity: visible ? 1 : 0 }}
       transition={{ duration: reduceMotion ? 0 : 0.4, ease: "easeOut" }}
     >
-      <ProgressiveBlur height={`clamp(72px, ${BLUR_HEIGHT_VH}vh, 160px)`} steps={5} maxBlur={16} />
+      <ProgressiveBlur height={`var(--marketing-blur-height, clamp(72px, ${BLUR_HEIGHT_VH}vh, 160px))`} steps={5} maxBlur={16} />
     </motion.div>
   )
 }

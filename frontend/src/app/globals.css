@@ -254,6 +254,22 @@
   }
 }
 
+/* Shared container geometry. The marketing grid divides the inner width into squares. */
+:root {
+  --site-width: 1280px;
+  --site-gutter: 1rem;
+  --site-columns: 4;
+  --site-span: calc(min(100%, var(--site-width)) - 2 * var(--site-gutter));
+}
+
+@media (min-width: 40rem) {
+  :root { --site-gutter: 1.5rem; --site-columns: 8; }
+}
+
+@media (min-width: 64rem) {
+  :root { --site-gutter: 2rem; --site-columns: 12; }
+}
+
 /* Light theme (secondary) — pure white canvas, untinted neutrals */
 :root {
   --radius: 0.625rem;
@@ -295,6 +311,24 @@
   --sidebar-accent-foreground: var(--foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
+}
+
+/* Keep the marketing palette available to portalled menus as well as the page. */
+html.light:has(main[data-marketing]) {
+  --background: #fcfcfb;
+  --foreground: #1b1a19;
+  --muted-foreground: #595754;
+  --border: #e5e3df;
+  --secondary: #eeedea;
+  --muted: #f3f2ef;
+  --brand-ink: #c73e15;
+  --input: #d4d1cc;
+  --marketing-blur-height: clamp(36px, 6vh, 64px);
+}
+
+html.light:has(main[data-marketing]) .bevel {
+  background-image: none;
+  box-shadow: 0 1px 2px rgb(40 25 10 / .1);
 }
 
 /* Dark theme (primary — the default via next-themes) — pure black canvas, near-black surfaces */

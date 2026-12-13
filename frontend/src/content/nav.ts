@@ -1,43 +1,35 @@
 import type { NavGroup, NavLink } from "@/content/types"
 
-export const productMenu: readonly NavLink[] = [
+export const productMenu: readonly NavGroup[] = [
   {
-    label: "Deploy",
-    href: "/deploy",
-    description: "GitHub push to live HTTPS URL with real-time logs.",
-    icon: "rocket",
+    title: "Platform",
+    links: [
+      { label: "Deploy", icon: "git-branch", href: "/deploy" },
+      { label: "CodePad", icon: "code", href: "/codepad" },
+      { label: "Storage", icon: "database", href: "/storage" },
+      { label: "Runtimes", icon: "layers", href: "/runtimes" },
+    ],
   },
   {
-    label: "Runtimes",
-    href: "/runtimes",
-    description: "Vite, Next.js, Node.js, Python, PHP, Go, Static Sites, Docker.",
-    icon: "layers",
-  },
-  {
-    label: "CodePad",
-    href: "/codepad",
-    description: "In-browser editor with Run, Save, Preview and Deploy.",
-    icon: "code",
-  },
-  {
-    label: "Storage",
-    href: "/storage",
-    description: "Workspace file & object storage right beside your apps.",
-    icon: "database",
-  },
-  {
-    label: "Utilities & APIs",
-    href: "/tools",
-    description: "Six everyday browser utilities and four APIs on one key.",
-    icon: "wrench",
+    title: "Tools",
+    links: [
+      { label: "Toolbox", icon: "grid", href: "/tools" },
+      { label: "Utilities", icon: "wrench", href: "/tools#utilities" },
+      { label: "APIs", icon: "braces", href: "/tools#apis" },
+    ],
   },
 ]
 
+export const featuredWorkflow = {
+  label: "Three ways to ship",
+  href: "/#workflows",
+}
+
 export const mainNav: readonly NavLink[] = [
   { label: "Pricing", href: "/pricing" },
-  { label: "Runtimes", href: "/runtimes" },
-  { label: "Roadmap", href: "/roadmap" },
-  { label: "Blog", href: "/blog" },
+  { label: "About", href: "/about" },
+  { label: "FAQ", href: "/#faq" },
+  { label: "Contact", href: "/contact" },
 ]
 
 export const footerNav: readonly NavGroup[] = [
@@ -55,16 +47,15 @@ export const footerNav: readonly NavGroup[] = [
   {
     title: "Platform",
     links: [
+      { label: "FAQ", href: "/#faq" },
       { label: "Create account", href: "/signup" },
       { label: "Sign in", href: "/signin" },
-      { label: "Roadmap", href: "/roadmap" },
     ],
   },
   {
     title: "Company",
     links: [
       { label: "About", href: "/about" },
-      { label: "Blog", href: "/blog" },
       { label: "Contact", href: "/contact" },
     ],
   },

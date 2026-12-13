@@ -5,7 +5,6 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { ProductWindow } from "@/components/marketing/product-window"
 
 type ToolId = "json" | "base64" | "jwt"
 
@@ -66,16 +65,12 @@ export function ToolPlayground() {
   )
   const id = React.useId()
   const result = run(tool, reverse, inputs[tool])
-  const current = tools.find((t) => t.id === tool)!
   const modeLabels = modes[tool]
 
   return (
-    <ProductWindow
-      title={`utilities / ${current.label.toLowerCase()}`}
-      actions={<span className="font-mono text-[0.625rem] text-muted-foreground">runs in your browser</span>}
-    >
+    <div className="min-w-0 overflow-hidden bg-background">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 p-3">
-        <div role="group" aria-label="Utility" className="flex flex-wrap gap-1 rounded-full elevation-control p-1">
+        <div role="group" aria-label="Utility" className="flex flex-wrap gap-1 p-1">
           {tools.map((t) => (
             <button
               key={t.id}
@@ -86,7 +81,7 @@ export function ToolPlayground() {
                 setReverse(false)
               }}
               className={cn(
-                "h-8 rounded-full px-3.5 text-sm whitespace-nowrap transition-colors",
+                "h-10 cursor-pointer rounded-full px-3.5 text-sm whitespace-nowrap transition-colors",
                 tool === t.id ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
               )}
             >
@@ -103,7 +98,7 @@ export function ToolPlayground() {
                 aria-pressed={reverse === (i === 1)}
                 onClick={() => setReverse(i === 1)}
                 className={cn(
-                  "h-8 rounded-full px-3.5 text-sm transition-colors",
+                  "h-10 cursor-pointer rounded-full px-3.5 text-sm transition-colors",
                   reverse === (i === 1) ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -113,7 +108,7 @@ export function ToolPlayground() {
           </div>
         )}
       </div>
-      <div className="grid md:grid-cols-2">
+      <div className="grid min-w-0 md:grid-cols-2">
         <div className="grid gap-2 border-b border-border/70 p-4 md:border-r md:border-b-0">
           <Label htmlFor={`${id}-input`} className="font-mono text-xs tracking-eyebrow text-muted-foreground uppercase">
             Input
@@ -127,7 +122,7 @@ export function ToolPlayground() {
             data-lenis-prevent
           />
         </div>
-        <div className="grid content-start gap-2 bg-background/60 p-4">
+        <div className="grid min-w-0 content-start gap-2 bg-background/60 p-4">
           <span id={`${id}-output`} className="font-mono text-xs tracking-eyebrow text-muted-foreground uppercase">
             Output
           </span>
@@ -141,6 +136,6 @@ export function ToolPlayground() {
           </output>
         </div>
       </div>
-    </ProductWindow>
+    </div>
   )
 }

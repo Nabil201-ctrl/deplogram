@@ -9,10 +9,10 @@ import { StaggerGroup, StaggerItem } from "@/components/shared/motion/stagger"
 /** Icon + title + one-liner, stacked — sits beside a product window. */
 export function FeatureStack({ items, className }: { items: readonly FeatureItem[]; className?: string }) {
   return (
-    <StaggerGroup as="ul" className={cn("flex flex-col gap-6", className)}>
+    <StaggerGroup as="ul" className={cn("flex flex-col divide-y divide-border/70 border-y border-border/70", className)}>
       {items.map((item) => (
-        <StaggerItem as="li" key={item.title} className="flex gap-4">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg elevation-control text-brand-ink">
+        <StaggerItem as="li" key={item.title} className="flex gap-4 py-6">
+          <span className="flex size-10 shrink-0 items-center justify-center bg-dot-grid text-brand-ink">
             <Icon name={item.icon} size="md" />
           </span>
           <div className="grid gap-1">

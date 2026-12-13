@@ -76,7 +76,7 @@ export function DeployConsole({ className }: { className?: string }) {
         <nav aria-hidden className="hidden flex-col gap-0.5 border-r border-border/70 bg-background/40 p-2.5 lg:flex">
           <div className="mb-3 flex items-center gap-2 px-2 pt-1.5">
             <span className="flex size-6 items-center justify-center rounded-md bg-foreground text-background">
-              <Icon name="hexagon" size="xs" />
+              <Icon name="nodejs" size="xs" />
             </span>
             <span className="truncate text-xs font-medium">orders-api</span>
           </div>
@@ -101,7 +101,7 @@ export function DeployConsole({ className }: { className?: string }) {
               <p className="truncate font-heading text-base font-medium tracking-tight">feat: add order filters</p>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[0.6875rem] text-muted-foreground">
                 <Meta icon="git-branch" label="main · 8c41e0a" />
-                <Meta icon="hexagon" label="Node.js 22" />
+                <Meta icon="nodejs" label="Node.js 22" />
                 <Meta icon="clock" label={`${elapsed}s`} live={!done} />
               </div>
             </div>

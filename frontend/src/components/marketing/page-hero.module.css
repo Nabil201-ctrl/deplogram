@@ -1,0 +1,28 @@
+.layout {
+  display: grid;
+  --line: color-mix(in srgb, var(--foreground) 12%, transparent);
+  box-shadow: inset 1px 0 var(--line), inset -1px 0 var(--line);
+}
+.copy { padding: clamp(2.5rem, 6vw, 6rem) clamp(1.25rem, 4vw, 4rem); }
+.copy h1 {
+  font: 400 clamp(2.35rem, 4.6vw, 4rem)/1.04 var(--font-heading), sans-serif;
+  letter-spacing: -.05em;
+  text-wrap: balance;
+}
+.art {
+  --symbol-columns: var(--site-columns);
+  position: relative;
+  min-height: 11rem;
+  border-top: 1px solid var(--line);
+}
+.art > div { height: 100%; padding-bottom: 2rem; }
+.art svg { width: clamp(7rem, 16vw, 12rem); }
+@media (min-width: 48rem) {
+  .layout { grid-template-columns: 1fr 1fr; }
+  .art { --symbol-columns: 4; border-top: none; box-shadow: inset 1px 0 var(--line); }
+  .art > div { padding-bottom: 4rem; }
+}
+@media (min-width: 64rem) {
+  .layout { grid-template-columns: 7fr 5fr; }
+  .art { --symbol-columns: 5; }
+}

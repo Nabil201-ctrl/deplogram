@@ -94,7 +94,7 @@ export function AppSidebar({ footer }: { footer?: React.ReactNode }) {
             <SidebarNav sections={scope.sections} />
           </motion.div>
         )}
-        {/* Help, docs and feedback sit at the bottom in every scope. */}
+        {/* Help and feedback sit at the bottom in every scope. */}
         <SidebarNav sections={footerSections} className="mt-auto" />
       </SidebarContent>
 

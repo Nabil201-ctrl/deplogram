@@ -1,0 +1,110 @@
+.title {
+  padding: clamp(2.5rem, 5vw, 5rem) 1rem;
+  text-align: center;
+  text-wrap: balance;
+  font: 400 clamp(2rem, 4vw, 3.5rem)/1.06 var(--font-heading), sans-serif;
+  letter-spacing: -.05em;
+}
+
+.tools, .faq {
+  --line: color-mix(in srgb, var(--foreground) 12%, transparent);
+  display: grid;
+  background: var(--line);
+  padding: 1px;
+  gap: 1px;
+}
+
+.tools { --count: 1; grid-template-columns: repeat(var(--count), minmax(0, 1fr)); }
+.tools a, .intro, .questions { background: var(--background); }
+
+.symbol {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: clamp(8rem, 13vw, 11rem);
+  background: radial-gradient(ellipse closest-side, color-mix(in srgb, var(--brand) 9%, transparent), transparent);
+}
+
+.symbol::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  mask: url("/deployment-grid.svg") repeat left top / calc(100% / var(--symbol-columns, calc(var(--site-columns) / var(--count)))) auto;
+}
+
+.symbol svg {
+  position: relative;
+  width: 6.75rem;
+  color: var(--brand-ink);
+}
+
+:global(.light) .symbol svg {
+  color: var(--brand);
+  --scan-highlight: var(--brand-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .symbol path { animation: scan 4s ease-in-out infinite; }
+  .tools a:is(:hover, :focus-visible) .symbol path { animation-duration: 1.5s; }
+  .toggle::after { transition: transform .2s ease; }
+}
+
+@keyframes scan {
+  0%, 35%, 100% { opacity: .85; }
+  16% { opacity: 1; transform: translateY(-3px); fill: var(--scan-highlight, var(--foreground)); }
+}
+
+.copy { padding: 1.5rem clamp(1.25rem, 2vw, 2rem) 2rem; }
+.copy h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font: 450 1.25rem var(--font-heading), sans-serif;
+  letter-spacing: -.03em;
+}
+.copy p { margin-top: .5rem; font-size: .9375rem; line-height: 1.5; color: var(--muted-foreground); }
+.tools a:is(:hover, :focus-visible) h3 { color: var(--brand-ink); }
+
+.faq { margin-top: clamp(3rem, 6vw, 6rem); }
+.intro { padding: clamp(1.5rem, 3vw, 3rem); }
+.intro .title { text-align: left; padding: 0 0 .75rem; font-size: clamp(2rem, 3.5vw, 3rem); }
+.questions { --inset: clamp(1.25rem, 3vw, 2.5rem); }
+.questions .trigger {
+  padding: 1.5rem var(--inset);
+  align-items: center;
+  gap: 1.5rem;
+  border-radius: 0;
+  font: 450 clamp(1rem, 1.5vw, 1.1875rem)/1.35 var(--font-heading), sans-serif;
+  letter-spacing: -.02em;
+  text-decoration: none;
+}
+.questions .trigger [data-slot="accordion-trigger-icon"] { display: none; }
+.trigger:hover, .trigger[aria-expanded="true"] { color: var(--brand-ink); }
+.toggle { position: relative; flex: 0 0 1rem; height: 1rem; }
+.toggle::before, .toggle::after {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 1.5px;
+  background: currentColor;
+}
+.trigger[aria-expanded="false"] .toggle::after { transform: rotate(90deg); }
+.questions .answer {
+  padding: 0 var(--inset) 1.5rem;
+  font-size: 1rem;
+  color: var(--muted-foreground);
+  line-height: 1.65;
+}
+
+@media (min-width: 40rem) {
+  .tools { --count: 2; }
+}
+@media (min-width: 64rem) {
+  .tools { --count: 4; }
+  .faq { grid-template-columns: 1fr 2fr; }
+  .intro {
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--foreground) 11%, transparent) 1px, transparent 1px);
+    background-size: 12px 12px;
+  }
+}

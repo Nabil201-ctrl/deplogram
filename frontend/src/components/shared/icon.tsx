@@ -211,7 +211,23 @@ const icons = {
   zap: FlashIcon,
 } satisfies Record<string, IconSvgElement>
 
-export type IconName = keyof typeof icons
+// Monochrome brand marks from Simple Icons 16.41.0 (https://simpleicons.org).
+const stackMarks = {
+  vite: "/stack/vite.svg",
+  nextjs: "/stack/nextjs.svg",
+  nodejs: "/stack/nodejs.svg",
+  python: "/stack/python.svg",
+  php: "/stack/php.svg",
+  go: "/stack/go.svg",
+  html5: "/stack/html5.svg",
+  docker: "/stack/docker.svg",
+} as const
+
+export type IconName = keyof typeof icons | keyof typeof stackMarks
+
+function isStackMark(name: IconName): name is keyof typeof stackMarks {
+  return Object.hasOwn(stackMarks, name)
+}
 
 const sizes = {
   xs: "size-3.5",
@@ -236,15 +252,30 @@ type IconProps = {
 
 /** Consistent Hugeicons wrapper: fixed size scale + stroke width, colour from `currentColor`. */
 export function Icon({ name, size = "sm", className, label, filled = false }: IconProps) {
+  const props = {
+    className: cn(sizes[size], "shrink-0", className),
+    "aria-hidden": label ? undefined : true,
+    "aria-label": label,
+    role: label ? "img" : undefined,
+  }
+
+  if (isStackMark(name)) {
+    const mask = `url("${stackMarks[name]}") center / contain no-repeat`
+    return (
+      <span
+        {...props}
+        className={cn("inline-block bg-current", props.className)}
+        style={{ mask, WebkitMask: mask }}
+      />
+    )
+  }
+
   return (
     <HugeiconsIcon
       icon={icons[name]}
       strokeWidth={1.5}
       {...(filled && { fill: "currentColor", fillOpacity: 0.3 })}
-      className={cn(sizes[size], "shrink-0", className)}
-      aria-hidden={label ? undefined : true}
-      aria-label={label}
-      role={label ? "img" : undefined}
+      {...props}
     />
   )
 }

@@ -21,7 +21,7 @@ export function ContactForm({ defaultTopic = "general" }: { defaultTopic?: Conta
 
   if (state.status === "success") {
     return (
-      <div role="status" className="flex flex-col items-start gap-4 rounded-2xl elevation-surface p-6 sm:p-8">
+      <div role="status" className="flex flex-col items-start gap-4 bg-background p-5 sm:p-10">
         <span className="flex size-10 items-center justify-center rounded-full bg-brand text-brand-foreground">
           <Icon name="check" />
         </span>
@@ -40,7 +40,7 @@ export function ContactForm({ defaultTopic = "general" }: { defaultTopic?: Conta
   const topic = value("topic") ?? defaultTopic
 
   return (
-    <form action={formAction} noValidate className="relative grid gap-5 rounded-2xl elevation-surface p-6 sm:p-8">
+    <form action={formAction} noValidate className="relative grid gap-5 bg-background p-5 sm:p-10">
       <div aria-hidden className="absolute -left-[9999px] h-px w-px overflow-hidden">
         <input type="text" name="company_website" tabIndex={-1} autoComplete="off" />
       </div>

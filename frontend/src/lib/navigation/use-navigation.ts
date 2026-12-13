@@ -21,7 +21,7 @@ export type SearchableNavItem = {
 export type AppNavigation = {
   /** The scope the sidebar shows for this route (workspace, a project, settings…). */
   scope: ResolvedNavScope | null
-  /** Help/docs/feedback, pinned to the bottom in every scope. */
+  /** Help and feedback, pinned to the bottom in every scope. */
   footer: ResolvedNavSection[]
   /** Active chain inside the current scope — feeds the breadcrumbs. */
   trail: ResolvedNavItem[]

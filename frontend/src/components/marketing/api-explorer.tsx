@@ -7,8 +7,6 @@ import { cn } from "@/lib/utils"
 import { DURATION, EASE_OUT } from "@/lib/motion"
 import type { ApiItem } from "@/content/tools"
 import { Icon } from "@/components/shared/icon"
-import { GradientStage } from "@/components/marketing/gradient-stage"
-import { ProductWindow } from "@/components/marketing/product-window"
 
 const BASE = "https://api.deplogram.app"
 const languages = ["cURL", "Node.js", "Python"] as const
@@ -45,7 +43,7 @@ const SEND_MS = 900
  */
 export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
   const ref = React.useRef<HTMLDivElement>(null)
-  const inView = useInView(ref, { amount: 0.35, once: true })
+  const inView = useInView(ref, { amount: 0.1, once: true })
   const reduceMotion = useReducedMotion()
   const [active, setActive] = React.useState(0)
   const [lang, setLang] = React.useState<Language>("cURL")
@@ -82,7 +80,7 @@ export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
   const responseLines = api.response.split("\n")
 
   return (
-    <div ref={ref} className="grid overflow-hidden rounded-3xl elevation-surface lg:grid-cols-[minmax(0,22rem)_1fr]">
+    <div ref={ref} className="grid overflow-hidden lg:grid-cols-[1fr_2fr]">
       <div role="tablist" aria-label="APIs" aria-orientation="vertical" onKeyDown={onKeyDown} className="grid grid-cols-2 lg:grid-cols-1">
         {apis.map((item, i) => {
           const selected = i === active
@@ -97,20 +95,20 @@ export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
               tabIndex={selected ? 0 : -1}
               onClick={() => select(i)}
               className={cn(
-                "relative flex items-start gap-4 border-b border-border/70 px-5 py-5 text-left transition-colors outline-none odd:border-r focus-visible:bg-muted sm:px-6 lg:odd:border-r-0 lg:last:border-b-0",
+                "relative flex min-w-0 items-start gap-2 border-b border-border/70 px-2 py-5 sm:gap-4 text-left transition-colors outline-none odd:border-r focus-visible:bg-muted sm:px-6 lg:odd:border-r-0 lg:last:border-b-0",
                 selected ? "bg-muted/60" : "hover:bg-muted/30"
               )}
             >
               <span
                 className={cn(
-                  "flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors",
+                  "hidden size-9 shrink-0 sm:flex items-center justify-center rounded-lg transition-colors",
                   selected ? "bg-foreground text-background" : "border border-border/70 bg-card text-muted-foreground"
                 )}
               >
                 <Icon name={item.icon} />
               </span>
               <span className="grid gap-1">
-                <span className={cn("font-heading text-lg font-medium tracking-tight", !selected && "text-muted-foreground")}>{item.title}</span>
+                <span className={cn("font-heading text-sm sm:text-lg font-medium tracking-tight", !selected && "text-muted-foreground")}>{item.title}</span>
                 <span className="hidden text-sm text-pretty text-muted-foreground sm:block">{item.description}</span>
                 <span className="mt-1 hidden font-mono text-[0.6875rem] text-muted-foreground sm:block">
                   {item.method} {item.endpoint}
@@ -122,11 +120,8 @@ export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
         })}
       </div>
 
-      <GradientStage variant="b" source="flow" className="rounded-none p-3 sm:p-8 lg:p-10">
-        <ProductWindow
-          title={`api reference / ${api.title.toLowerCase()}`}
-          actions={<span className="font-mono text-[0.625rem] text-muted-foreground">illustrative</span>}
-        >
+      <div className="min-w-0 bg-dot-grid p-2 sm:p-6">
+        <div className="min-w-0 overflow-hidden border bg-background">
           <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${active}`}>
             {/* Request bar */}
             <div className="flex items-center gap-2 border-b border-border/70 p-3">
@@ -143,14 +138,14 @@ export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
                 className="inline-flex h-8 items-center gap-1.5 rounded-full bg-foreground px-3.5 text-xs font-medium text-background transition-opacity hover:opacity-90"
               >
                 {phase === "sending" ? <Icon name="loader" size="xs" className="animate-spin" /> : <Icon name="play" size="xs" />}
-                Send
+                Preview
               </button>
             </div>
 
-            <div className="grid md:grid-cols-[1.15fr_1fr]">
+            <div className="grid min-w-0 md:grid-cols-[1.15fr_1fr]">
               {/* Request */}
               <div className="min-w-0 border-b border-border/70 md:border-r md:border-b-0">
-                <div className="flex gap-4 border-b border-border/70 px-4 text-[0.6875rem]">
+                <div className="flex flex-wrap gap-x-4 border-b border-border/70 px-4 text-xs">
                   {languages.map((l) => (
                     <button
                       key={l}
@@ -194,7 +189,7 @@ export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
                     )}
                   </AnimatePresence>
                 </div>
-                <div className="relative h-64 p-4 font-mono text-[0.6875rem] leading-relaxed">
+                <div className="relative h-64 overflow-auto p-4 font-mono text-[0.6875rem] leading-relaxed">
                   {phase === "sending" && (
                     <span className="absolute inset-x-0 top-0 h-px overflow-hidden">
                       <span className="block h-full w-1/3 animate-scan bg-brand" />
@@ -219,8 +214,8 @@ export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
               </div>
             </div>
           </div>
-        </ProductWindow>
-      </GradientStage>
+        </div>
+      </div>
     </div>
   )
 }

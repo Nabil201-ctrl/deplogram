@@ -14,7 +14,7 @@ export type TextPoint = {
   meta?: string
 }
 
-const gridVariants = cva("grid gap-x-8 gap-y-10", {
+const gridVariants = cva("grid gap-px border bg-border", {
   variants: {
     columns: {
       2: "sm:grid-cols-2",
@@ -40,7 +40,7 @@ export function TextPoints({ items, columns, numbered = false, className }: Text
   return (
     <StaggerGroup as={numbered ? "ol" : "ul"} className={cn(gridVariants({ columns }), className)}>
       {items.map((item, i) => (
-        <StaggerItem as="li" key={item.title} className="flex flex-col gap-3 border-t border-border/70 pt-6">
+        <StaggerItem as="li" key={item.title} className="flex min-w-0 flex-col gap-3 bg-background p-6 sm:p-8">
           {numbered ? (
             <span className="font-mono text-xs tracking-eyebrow text-brand-ink">{String(i + 1).padStart(2, "0")}</span>
           ) : (

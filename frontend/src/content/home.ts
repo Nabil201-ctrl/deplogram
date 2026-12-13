@@ -1,5 +1,3 @@
-import type { IconName } from "@/content/types"
-
 /**
  * Official-launch homepage and marketing copy.
  * Visual-first: short, scannable headlines and labels that pair with live animated illustrations.
@@ -7,132 +5,97 @@ import type { IconName } from "@/content/types"
  */
 export const homeCopy = {
   hero: {
-    headline: "Deploy production apps.\nZero cloud clutter.",
-    description:
-      "Connect GitHub, pick a runtime, and ship to a live HTTPS URL in seconds.",
-    primaryCta: "Start deploying",
-    secondaryCta: "Explore Deploy",
+    headline: "Deploy your\napps from\nGitHub.",
   },
   trust: {
-    lead: "Ship on",
-    highlight: "8 production runtimes.",
-    tail: "From a solo weekend project to a full production stack.",
-    includedLabel: "Included underneath:",
-    capabilities: [
-      { label: "Zero-config", icon: "scan-search" as IconName },
-      { label: "Live logs", icon: "scroll-text" as IconName },
-      { label: "TLS routing", icon: "shield" as IconName },
-      { label: "CodePad", icon: "code" as IconName },
-      { label: "Storage", icon: "database" as IconName },
-      { label: "One-key APIs", icon: "plug" as IconName },
-    ],
+    title: "You write the code.",
+    accent: "We run the servers.",
+    description: "Deplogram handles builds, routing and HTTPS. You can trace each release to its commit, inspect the logs and see how your app performs under real traffic.",
+  },
+  intro: {
+    title: "From commit to *production.*",
+    description: "Connect your GitHub repo and choose a branch. On each push, Deplogram builds your app and serves it over HTTPS.",
   },
   bento: {
-    title: "More than *deployment.*",
-    description:
-      "Every stage from commit to live traffic is observable, animated in real time, and wired into one cohesive platform.",
-    cta: { label: "Explore Deploy", href: "/deploy" },
+    title: "What happens after you *push?*",
     cards: {
+      detect: {
+        title: "Runtime detection",
+        description: "Deplogram reads your project files to identify your runtime and suggest build and start commands.",
+        href: "/runtimes",
+      },
       pipeline: {
-        title: "Explicit Build Pipeline",
-        description: "Watch commits move through QUEUED, BUILDING, BUILT, DEPLOYING and RUNNING — zero guesswork.",
-        meta: "5 lifecycle states",
+        title: "Build logs",
+        description: "Follow each commit through the build. If a command fails, see exactly where it stopped.",
+        href: "/deploy",
+      },
+      routing: {
+        title: "Automatic HTTPS",
+        description: "Every app gets a secure deplogram.app address. Deplogram handles routing and TLS certificates.",
         href: "/deploy",
       },
       telemetry: {
-        title: "Live Traffic & Telemetry",
-        description: "Per-second request bars, latency, error rates, and container CPU/RAM right beside every project.",
-        meta: "Real-time stream",
-        href: "/deploy",
-      },
-      detect: {
-        title: "Zero-Config Detection",
-        description: "Point at any repository or monorepo folder — we detect your runtime, commands, and .env keys.",
-        meta: "Instant inspect",
-        href: "/runtimes",
-      },
-      runtimes: {
-        title: "Eight Production Runtimes",
-        description: "Vite, Next.js, Node.js, Python, PHP, Go, Static Sites, and Docker — dependable out of the box.",
-        meta: "8 runtimes",
-        href: "/runtimes",
-      },
-      routing: {
-        title: "Instant HTTPS & Edge Routing",
-        description: "Every live deployment automatically receives a routed TLS endpoint on *.deplogram.app.",
-        meta: "TLS included",
+        title: "Live metrics",
+        description: "Track requests, latency and errors alongside CPU and memory usage as traffic changes.",
         href: "/deploy",
       },
     },
   },
   ship: {
-    title: "Built for *how you ship.*",
-    description:
-      "Push from GitHub, write directly inside CodePad, or bring a Dockerfile — every path runs on the same reliable engine.",
+    title: "Three ways to *ship.*",
     workflows: [
       {
-        id: "git" as const,
-        eyebrow: "GitHub Integration",
-        title: "Push to deploy",
-        description: "Connect public or private repos. Pick a branch or subdirectory, and every push ships automatically.",
+        name: "GitHub",
+        icon: "github",
+        description: "Connect a public or private repository. Choose a branch and, for a monorepo, the folder you want to deploy.",
+        action: "Explore GitHub deployments",
         href: "/deploy",
       },
       {
-        id: "codepad" as const,
-        eyebrow: "CodePad Editor",
-        title: "Write & ship in browser",
-        description: "Prototype an API or landing page in a full Monaco editor with Run, Preview, and one-click Deploy.",
+        name: "CodePad",
+        icon: "code",
+        description: "Start with a blank file in your browser. Run your code, preview the result and deploy directly from the editor.",
+        action: "Explore CodePad",
         href: "/codepad",
       },
       {
-        id: "docker" as const,
-        eyebrow: "Container Native",
-        title: "Bring any Dockerfile",
-        description: "Custom binaries, background workers, or niche stacks — if it runs in a container, it runs here.",
+        name: "Docker",
+        icon: "docker",
+        description: "Use a Dockerfile when your app needs custom dependencies. Define the build steps and startup command yourself.",
+        action: "See Docker support",
         href: "/runtimes#docker",
       },
     ],
-    deepDives: {
-      secrets: {
-        title: "Encrypted secrets & one-key APIs",
-        description:
-          "Import an entire .env file with live diff preview, and call OTP, Email, Image, and QR APIs with a single workspace key.",
-        href: "/tools",
-      },
-      rollbacks: {
-        title: "Safe rollouts & instant rollbacks",
-        description:
-          "Every build artifact is preserved. If a release misbehaves, roll back to a proven deployment in one click.",
-        href: "/deploy",
-      },
-    },
+    deepDives: [
+      { icon: "lock", title: "Encrypted secrets", description: "Review changes before importing your .env file.", href: "/deploy" },
+      { icon: "undo", title: "Deployment rollbacks", description: "Restore a previous release in one click.", href: "/deploy" },
+    ],
   },
   suite: {
-    title: "Everything in *Your Galley.*",
-    description: "Your deployments sit front and centre — backed by the everyday tools developers actually open.",
+    title: "One workspace. *Four tools.*",
     items: [
       {
-        id: "codepad" as const,
+        id: "codepad",
         title: "CodePad",
-        description: "In-browser editor with live Run, Preview, and Deploy.",
+        description: "Write, run and preview code in your browser.",
         href: "/codepad",
       },
       {
-        id: "storage" as const,
+        id: "storage",
         title: "Storage",
-        description: "Folders, instant uploads, and usage meters beside your apps.",
+        description: "Organize project files and track storage usage.",
         href: "/storage",
       },
       {
-        id: "utilities" as const,
-        title: "Developer Utilities",
-        description: "JSON, JWT, Base64, Regex, Cron, and Webhook inspector.",
+        id: "utilities",
+        title: "Developer utilities",
+        description: "Format JSON, inspect tokens and test webhooks.",
         href: "/tools#utilities",
       },
       {
-        id: "apis" as const,
+        id: "apis",
         title: "Platform APIs",
-        description: "OTP, transactional Email, Image transform, and QR codes.",
+        description: "Send emails and verification codes, transform images or generate QR codes.",
         href: "/tools#apis",
       },
     ],
@@ -142,9 +105,8 @@ export const homeCopy = {
   },
   deploy: {
     eyebrow: "Deploy",
-    title: "From repository to *live URL* in seconds.",
-    description:
-      "Connect GitHub, verify the detected runtime and settings, and watch your deployment stream live with full logs and health checks.",
+    title: "Deploy from *GitHub.*",
+    description: "Connect your GitHub repo, follow the build logs, and open your app at its own HTTPS address.",
   },
   lifecycle: {
     eyebrow: "Deployment lifecycle",
@@ -160,41 +122,32 @@ export const homeCopy = {
   },
   codepad: {
     eyebrow: "CodePad",
-    title: "Write, run, and deploy *without leaving the browser.*",
-    description:
-      "A serious in-browser editor built on Monaco. Run code, preview live output, save snapshots, and deploy straight to production.",
+    title: "Code in your *browser.*",
+    description: "Open an editor in your browser. Write a few lines, preview the result, and deploy when you're ready.",
   },
   storage: {
     eyebrow: "Storage",
-    title: "Object & file storage *beside your projects.*",
-    description:
-      "Upload assets, organise folders, search instantly, and track workspace storage usage without spinning up a separate cloud bucket.",
+    title: "Storage for *assets and datasets.*",
+    description: "Upload files, organize them into folders, and track space alongside the apps that use them.",
   },
   tools: {
     eyebrow: "Utilities & APIs",
-    title: "Six utilities and four APIs, *ready on day one.*",
-    description:
-      "Everyday developer utilities in your browser and production OTP, Email, Image, and QR APIs behind a single workspace key.",
+    title: "Developer tools *and APIs.*",
+    description: "Format JSON, inspect a webhook, or call the email and QR APIs with one workspace key.",
   },
   principles: {
     eyebrow: "Principles",
     title: "Built to be dependable.",
     description: "The architectural decisions behind Deplogram — and the cloud complexity we deliberately keep out of your way.",
   },
-  roadmap: {
-    eyebrow: "Roadmap",
-    title: "Shipped in v1.0, and *what comes next.*",
-    description: "Deplogram is live. Here is everything available today and what we are building next.",
-  },
   cta: {
-    title: "Deploy your first app today.",
+    title: "Ready to ship?",
     description:
-      "Create a free account, connect your GitHub repository, and go from commit to a live HTTPS URL in under a minute.",
+      "Connect a GitHub repo and deploy your first app for free.",
     primary: "Start deploying",
     secondary: "Explore Deploy",
   },
   faq: {
-    eyebrow: "FAQ",
-    title: "Questions before you deploy.",
+    title: "Before you *deploy.*",
   },
 } as const

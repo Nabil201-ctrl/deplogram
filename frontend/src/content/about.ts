@@ -1,20 +1,19 @@
+import { siteConfig } from "@/lib/site"
 import type { FeatureItem } from "@/content/types"
 
 export const aboutCopy = {
   hero: {
     title: "About *Deplogram.*",
-    description:
-      "Deplogram is a lightweight developer cloud built by NairaCloud for builders who want to move from commit to production without wrestling a sprawling cloud console.",
+    description: `A developer cloud built by ${siteConfig.operator} for teams and independent developers.`,
   },
   story: {
-    title: "A focused developer cloud.",
+    title: "Why we built *Deplogram.*",
     paragraphs: [
-      "Shipping an app shouldn't require learning dozens of IAM policies, VPC settings, and unrelated cloud services before your first endpoint answers a request.",
-      "Deplogram keeps deployment at the centre: connect GitHub, pick one of eight battle-tested runtimes, review the detected configuration, and watch your build stream to a live HTTPS URL. Right beside your projects sit CodePad, Storage, six daily utilities, and four ready-to-call APIs.",
-      "Deplogram v1.0 is officially live — create your account and start shipping on reliable, managed infrastructure today.",
+      "We wanted the first step after writing an app to be sharing it. Setting up a server, routing traffic and managing certificates can take longer than building the first version.",
+      "With Deplogram, you choose a repository and review the build settings. We run your app and give you an HTTPS address you can share.",
     ],
   },
-  quote: "A calm, visual experience on the surface — backed by dependable deployment infrastructure underneath.",
+  quote: "Our goal is to make the hundredth deployment as straightforward as the first.",
 } as const
 
 /** Product principles, written for developers. */

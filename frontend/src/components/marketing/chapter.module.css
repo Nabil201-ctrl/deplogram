@@ -1,0 +1,83 @@
+.chapter {
+  --rule: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --pad: clamp(1.25rem, 3vw, 2.75rem);
+  position: relative;
+  scroll-margin-top: 3.5rem;
+  border-bottom: 1px solid var(--rule);
+}
+.chapter + [data-closing-cta] { margin-top: 0; border-top: 0; }
+.split, .wide { box-shadow: inset 1px 0 var(--rule), inset -1px 0 var(--rule); }
+.intro {
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: 1.25rem;
+  padding: clamp(2.5rem, 5vw, 5rem) var(--pad);
+  border-bottom: 1px solid var(--rule);
+}
+.label {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  margin-bottom: 1.25rem;
+  font: .8rem var(--font-mono), monospace;
+  color: var(--muted-foreground);
+}
+.label::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin: 0 7px;
+  background: var(--brand);
+  box-shadow: -7px 0 var(--brand), 7px 0 var(--brand), 0 7px var(--brand), 0 -7px var(--brand);
+}
+.intro h2 {
+  font: 400 clamp(1.9rem, 3vw, 2.875rem)/1.06 var(--font-heading), sans-serif;
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+.summary, .rows p {
+  text-wrap: pretty;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+  max-width: 40rem;
+}
+.body { min-width: 0; }
+.pipeline { padding: 1.5rem 0; max-width: 22rem; }
+.rows li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .65rem clamp(1rem, 2vw, 1.75rem);
+  padding: 1.75rem var(--pad);
+  align-items: start;
+}
+.rows li + li { border-top: 1px solid var(--rule); }
+.rows h3 { font: 450 1.25rem/1.3 var(--font-heading), sans-serif; letter-spacing: -.025em; }
+.rows p { margin-top: .375rem; font-size: .96rem; }
+.rows code { grid-column: 2; font-size: .8rem; overflow-wrap: anywhere; }
+.mark {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  aspect-ratio: 1;
+  border: 1px solid var(--rule);
+  color: var(--brand-ink);
+  font: .8rem var(--font-mono), monospace;
+  background: radial-gradient(var(--rule) .7px, transparent 1px) center / 6px 6px;
+}
+@media (min-width: 48rem) {
+  .wide .intro { grid-template-columns: 1fr 1fr; align-items: end; gap: 3rem; }
+  .rows li:has(code) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .rows code { grid-column: 3; align-self: center; }
+}
+@media (min-width: 64rem) {
+  .split { display: grid; grid-template-columns: 1fr 2fr; }
+  .split .intro {
+    align-content: start;
+    border: 0;
+    background: linear-gradient(var(--background) 42%, transparent),
+      radial-gradient(var(--rule) 1px, transparent 1px) center / 12px 12px;
+    box-shadow: inset 1px 0 var(--rule);
+  }
+  .split .body { border-left: 1px solid var(--rule); align-content: center; }
+}

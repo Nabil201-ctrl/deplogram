@@ -7,7 +7,6 @@ import { cn } from "@/lib/utils"
 import { siteConfig } from "@/lib/site"
 import { lifecycle } from "@/content/deploy"
 import { runtimes } from "@/content/runtimes"
-import { roadmap, roadmapStatusLabel, type RoadmapStatus } from "@/content/roadmap"
 import { Icon } from "@/components/shared/icon"
 
 /**
@@ -227,56 +226,6 @@ export function ApiIllustration({ className }: { className?: string }) {
             </p>
           ))}
         </div>
-      </Panel>
-    </div>
-  )
-}
-
-const phaseProgress: Record<RoadmapStatus, number> = { done: 1, now: 0.62, next: 0.06, later: 0 }
-
-/** Roadmap: the four phases with their progress filling in; the current phase keeps moving. */
-export function RoadmapIllustration({ className }: { className?: string }) {
-  const ref = React.useRef<HTMLDivElement>(null)
-  const inView = useInView(ref, { amount: 0.4, once: true })
-  const reduceMotion = useReducedMotion()
-
-  return (
-    <div ref={ref} className="flex w-full justify-center">
-      <Panel className={cn("max-w-xl", className)}>
-        <PanelBar title="deplogram / roadmap" right={<span className="text-orange-300">building</span>} />
-        <ol className="grid gap-1 p-3">
-          {roadmap.map((phase, i) => {
-            const progress = phaseProgress[phase.status]
-            const now = phase.status === "now"
-            return (
-              <li key={phase.phase} className={cn("grid gap-2.5 rounded-lg px-3 py-3", now && "bg-white/[0.07]")}>
-                <div className="flex items-center justify-between gap-3 text-xs">
-                  <span className="flex min-w-0 items-center gap-3">
-                    <span
-                      className={cn(
-                        "flex size-5 shrink-0 items-center justify-center rounded-full border font-mono text-[0.5625rem]",
-                        phase.status === "done" ? "border-white bg-white text-neutral-950" : now ? "border-orange-400 text-orange-300" : "border-white/20 text-white/40"
-                      )}
-                    >
-                      {phase.status === "done" ? <Icon name="check" className="size-3" /> : i + 1}
-                    </span>
-                    <span className={cn("truncate", phase.status === "later" || phase.status === "next" ? "text-white/55" : "text-white")}>{phase.title}</span>
-                  </span>
-                  <span className={cn("shrink-0 font-mono text-[0.625rem]", now ? "text-orange-300" : "text-white/45")}>{roadmapStatusLabel[phase.status]}</span>
-                </div>
-                <div className="relative ml-8 h-1 overflow-hidden rounded-full bg-white/10">
-                  <motion.div
-                    className={cn("h-full rounded-full", now ? "bg-orange-400" : "bg-white")}
-                    initial={{ width: reduceMotion ? `${progress * 100}%` : "0%" }}
-                    animate={{ width: inView ? `${progress * 100}%` : "0%" }}
-                    transition={{ duration: 1.4, delay: 0.2 + i * 0.15, ease: [0.16, 1, 0.3, 1] }}
-                  />
-                  {now && !reduceMotion && <span className="absolute inset-y-0 left-0 w-1/3 animate-scan bg-gradient-to-r from-transparent via-white/40 to-transparent" />}
-                </div>
-              </li>
-            )
-          })}
-        </ol>
       </Panel>
     </div>
   )

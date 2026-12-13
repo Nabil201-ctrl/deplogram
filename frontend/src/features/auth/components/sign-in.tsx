@@ -1,5 +1,6 @@
 "use client"
 
+import { siteConfig } from "@/lib/site"
 import * as React from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -234,7 +235,7 @@ export function SignIn() {
         </div>
 
         <footer className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <span>© {new Date().getFullYear()} NairaCloud</span>
+          <span>© {new Date().getFullYear()} {siteConfig.operator}</span>
           <Link href="/legal/terms" className="hover:text-foreground">
             Terms
           </Link>

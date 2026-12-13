@@ -1,86 +1,56 @@
-
+import { Chapter, GuideRows, PipelineArt } from "@/components/marketing/chapter"
 import { createMetadata } from "@/lib/metadata"
-import { backendResponsibilities, deploySteps } from "@/content/deploy"
+import { backendResponsibilities, deploySteps, lifecycle, failureStates } from "@/content/deploy"
 import { homeCopy } from "@/content/home"
 import { runtimeConfigFields } from "@/content/runtimes"
-import { Container } from "@/components/shared/container"
-import { FadeInUp } from "@/components/shared/motion/fade-in-up"
-import { SectionWrapper } from "@/components/shared/section-wrapper"
 import { CtaBand } from "@/components/marketing/cta-band"
-import { DeployConsole } from "@/components/marketing/deploy-console"
-import { DeployIllustration } from "@/components/marketing/product-illustrations"
-import { TextPoints } from "@/components/marketing/text-points"
-import { ScreenSwitch } from "@/components/shared/screen-switch"
-import { LifecycleBand } from "@/components/marketing/lifecycle-band"
 import { SimpleHero } from "@/components/marketing/simple-hero"
-import { ProductStage } from "@/components/marketing/product-cards"
 import { PrinciplesGrid } from "@/components/marketing/principles-grid"
-import { SectionHeader } from "@/components/marketing/section-header"
 import { SpecRows } from "@/components/marketing/spec-rows"
 
 export const metadata = createMetadata({
   title: "Deploy apps from GitHub in minutes",
-  description:
-    "Deploy a GitHub repository to a live URL in five steps: source, runtime, configure, deploy, live. Clear build progress, logs and deployment states across eight runtimes.",
+  description: homeCopy.deploy.description,
   path: "/deploy",
 })
 
 export default function DeployPage() {
   return (
     <>
-      <SimpleHero title={homeCopy.deploy.title} primary={{ label: "Start deploying", href: "/signup" }} secondary={{ label: "See the runtimes", href: "/runtimes" }} />
+      <SimpleHero symbol="deploy" title={homeCopy.deploy.title} description={homeCopy.deploy.description} primary={{ label: "Start deploying", href: "/signup" }} secondary={{ label: "See the runtimes", href: "/runtimes" }} />
 
-      <SectionWrapper spacing="compact" className="pt-0">
-        <Container>
-          <FadeInUp distance={28}>
-            <ProductStage variant="b">
-              <ScreenSwitch desktop={<DeployConsole className="mx-auto max-w-5xl" />} mobile={<DeployIllustration />} />
-            </ProductStage>
-          </FadeInUp>
-        </Container>
-      </SectionWrapper>
+      <Chapter label="01 / Setup" aside={<PipelineArt />} title="From your repository to a *live URL.*"
+        description="Choose what to ship. Deplogram handles the build and gives you an address to share.">
+        <GuideRows items={deploySteps.map(step => ({ title: step.title, description: step.detail }))} />
+      </Chapter>
 
-      <SectionWrapper>
-        <Container>
-          <SectionHeader
-            eyebrow="How it works"
-            title="Five steps from repository to *live.*"
-            description="The same flow for every runtime. Sensible defaults at each step, so most deploys are a few clicks."
-          />
-          <TextPoints
-            items={deploySteps.map((step) => ({ title: step.title, description: step.detail }))}
-            columns={3}
-            numbered
-            className="mt-12 sm:mt-16"
-          />
-        </Container>
-      </SectionWrapper>
+      <Chapter label="02 / Configuration" title="Review your *defaults.*"
+        description="Keep the detected settings or adapt them to your app.">
+        <SpecRows rows={runtimeConfigFields} />
+      </Chapter>
 
-      <SectionWrapper>
-        <Container className="grid gap-12 lg:grid-cols-[1fr_1.6fr] lg:gap-16">
-          <SectionHeader
-            eyebrow="Configure"
-            title="Only the settings that *matter.*"
-            description="Each runtime exposes the same five settings, with sensible defaults you can override."
-          />
-          <SpecRows rows={runtimeConfigFields} />
-        </Container>
-      </SectionWrapper>
+      <Chapter id="lifecycle" wide label="03 / Release status" title="Follow a *deployment.*"
+        description="A build produces an artifact. The deployment is ready when the app passes its health checks and starts serving traffic.">
+        <ol className="grid gap-px bg-border lg:grid-cols-5">
+          {lifecycle.map((stage, i) => (
+            <li key={stage.state} className="relative flex flex-col gap-4 bg-background p-6">
+              <span className="flex items-center gap-3 font-mono text-sm">
+                <span className="size-2 bg-brand motion-safe:animate-pulse" style={{ animationDelay: `${i * .4}s` }} />
+                {stage.state}
+              </span>
+              <p className="text-sm leading-relaxed text-muted-foreground">{stage.description}</p>
+            </li>
+          ))}
+        </ol>
+        <details className="border-t">
+          <summary className="cursor-pointer px-6 py-5 font-heading text-lg">What do the failure states mean?</summary>
+          <GuideRows items={failureStates.map(item => ({ title: item.state, description: item.description, icon: "circle-x" }))} />
+        </details>
+      </Chapter>
 
-      <LifecycleBand {...homeCopy.lifecycle} />
-
-      <SectionWrapper>
-        <Container>
-          <SectionHeader
-            eyebrow="Underneath"
-            title="Complexity stays *underneath.*"
-            description="The deploy screen stays simple because the platform does the heavy lifting. Here's what it's responsible for."
-          />
-          <div className="mt-12 sm:mt-16">
-            <PrinciplesGrid items={backendResponsibilities} />
-          </div>
-        </Container>
-      </SectionWrapper>
+      <Chapter wide label="04 / Infrastructure" title="What Deplogram *manages.*" description="From the first dependency install to the next health check, these tasks run for every release.">
+        <PrinciplesGrid items={backendResponsibilities} />
+      </Chapter>
 
       <CtaBand {...homeCopy.cta} />
     </>

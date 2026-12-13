@@ -16,13 +16,14 @@ const nextConfig: NextConfig = {
       source, destination: `${target}${source}`,
     }));
   },
-  // Pages retired with the MVP rescope (Oct 2026). Temporary, so they can come back after launch.
+  // Keep retired marketing URLs usable without caching a permanent destination.
   async redirects() {
     return [
-      { source: "/changelog", destination: "/roadmap", permanent: false },
-      { source: "/pricing", destination: "/signup", permanent: false },
-      { source: "/status", destination: "/roadmap", permanent: false },
-      { source: "/docs/:path*", destination: "/roadmap", permanent: false },
+      { source: "/roadmap", destination: "/about", permanent: false },
+      { source: "/changelog", destination: "/about", permanent: false },
+      { source: "/status", destination: "/contact?topic=support", permanent: false },
+      { source: "/docs/:path*", destination: "/deploy", permanent: false },
+      { source: "/blog/:path*", destination: "/", permanent: false },
       { source: "/careers", destination: "/about", permanent: false },
     ];
   },

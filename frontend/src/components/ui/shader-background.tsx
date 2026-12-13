@@ -28,7 +28,7 @@ export function hexToShaderColor(hex: string): ShaderColor {
  */
 export const shaderPalettes = {
   emberDark: ["#010101", "#0c0302", "#4d1508", "#e34f26"].map(hexToShaderColor),
-  emberLight: ["#ffffff", "#fff3ec", "#ffcab5", "#ff5c35"].map(hexToShaderColor),
+  emberLight: ["#fcfcfb", "#fff8f1", "#ffe3cf", "#ffae80"].map(hexToShaderColor),
 } as const
 
 const VERT = `attribute vec2 a_position;
@@ -304,11 +304,12 @@ type ShaderBackgroundProps = {
   className?: string
   /** 2–8 sRGB stops (0..1), darkest first. Defaults to the Deplogram ember palette. */
   colors?: readonly ShaderColor[]
+  light?: boolean
   /** Animation speed multiplier (1 = default). */
   speed?: number
 }
 
-export function ShaderBackground({ className, colors = shaderPalettes.emberDark, speed = 1 }: ShaderBackgroundProps) {
+export function ShaderBackground({ className, colors = shaderPalettes.emberDark, light = false, speed = 1 }: ShaderBackgroundProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const colorKey = JSON.stringify(colors)
 
@@ -362,8 +363,12 @@ export function ShaderBackground({ className, colors = shaderPalettes.emberDark,
     }
     gl.uniform3fv(uni.colors, new Float32Array(padded.flat()))
     gl.uniform4f(uni.shape, UNIFORMS.scale, UNIFORMS.intensity, UNIFORMS.paramA, UNIFORMS.warp)
-    gl.uniform4f(uni.surface, UNIFORMS.detail, UNIFORMS.contrast, UNIFORMS.brightness, UNIFORMS.saturation)
-    gl.uniform4f(uni.finish, UNIFORMS.hue, UNIFORMS.vignette, UNIFORMS.blur, UNIFORMS.grain)
+    // Preserve the paper tone at the edges instead of shading it with a dark vignette.
+    const surface = light
+      ? { ...UNIFORMS, contrast: 1, brightness: 0, saturation: 1, vignette: 0, grain: .012 }
+      : UNIFORMS
+    gl.uniform4f(uni.surface, surface.detail, surface.contrast, surface.brightness, surface.saturation)
+    gl.uniform4f(uni.finish, surface.hue, surface.vignette, surface.blur, surface.grain)
     gl.uniform4f(uni.transform, UNIFORMS.seed, UNIFORMS.rotate, UNIFORMS.drift, UNIFORMS.oklab)
     gl.uniform4f(uni.cursor, 0, UNIFORMS.cursorEffect, UNIFORMS.cursorStrength, UNIFORMS.cursorRadius)
 
@@ -532,7 +537,7 @@ export function ShaderBackground({ className, colors = shaderPalettes.emberDark,
       }, 0)
       pendingContextReleases.set(canvas, releaseTimer)
     }
-  }, [colorKey, speed])
+  }, [colorKey, light, speed])
 
   return (
     <canvas

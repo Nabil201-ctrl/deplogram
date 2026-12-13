@@ -24,13 +24,13 @@ export function LifecycleBand({ eyebrow, title, description, showBuildVsRun = tr
       <Container className="relative">
         <SectionHeader eyebrow={eyebrow} title={title} description={description} />
 
-        <FadeInUp className="relative mt-12 overflow-hidden rounded-3xl elevation-surface sm:mt-16">
-          <StaggerGroup as="ol" className="grid grid-cols-1 sm:grid-cols-5">
+        <FadeInUp className="relative mt-12 overflow-hidden border border-border/70 sm:mt-16">
+          <StaggerGroup as="ol" className="grid grid-cols-1 lg:grid-cols-5">
             {lifecycle.map((step, i) => (
               <StaggerItem
                 as="li"
                 key={step.state}
-                className="relative flex flex-col gap-8 border-border/70 p-6 not-last:border-b sm:not-last:border-r sm:not-last:border-b-0"
+                className="relative flex flex-col gap-8 border-border/70 p-6 not-last:border-b lg:not-last:border-r lg:not-last:border-b-0"
               >
                 <span className="font-mono text-xs text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
                 <span className="grid gap-2">
@@ -46,9 +46,9 @@ export function LifecycleBand({ eyebrow, title, description, showBuildVsRun = tr
           </div>
         </FadeInUp>
 
-        <StaggerGroup as="ul" className="mt-4 grid gap-4 sm:grid-cols-3">
+        <StaggerGroup as="ul" className="mt-4 grid gap-4 lg:grid-cols-3">
           {failureStates.map((failure) => (
-            <StaggerItem as="li" key={failure.state} className="flex items-start gap-4 rounded-2xl elevation-surface p-5">
+            <StaggerItem as="li" key={failure.state} className="flex items-start gap-4 border border-border/70 p-5">
               <Icon name="circle-x" className="mt-0.5 text-destructive" />
               <div className="grid gap-2">
                 <p className="flex flex-wrap items-center gap-2">
@@ -64,7 +64,7 @@ export function LifecycleBand({ eyebrow, title, description, showBuildVsRun = tr
         {showBuildVsRun && (
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             {[buildVsRun.build, buildVsRun.run].map((side, i) => (
-              <FadeInUp key={side.title} delay={i * 0.08} className="flex flex-col gap-5 rounded-3xl elevation-surface p-6 sm:p-8">
+              <FadeInUp key={side.title} delay={i * 0.08} className="flex flex-col gap-5 border border-border/70 p-6 sm:p-8">
                 <p className="font-mono text-xs tracking-eyebrow text-brand-ink uppercase">{side.title}</p>
                 <p className="font-heading text-subheading font-medium text-balance">{side.description}</p>
                 <ul className="grid gap-3 text-sm sm:grid-cols-2">

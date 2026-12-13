@@ -1,75 +1,53 @@
+import type { ReactNode } from "react"
 import Link from "next/link"
 
-import { cn } from "@/lib/utils"
-import { buttonVariants } from "@/components/ui/button"
+import { AccentText } from "@/components/shared/accent-text"
 import { Container } from "@/components/shared/container"
-import { Icon } from "@/components/shared/icon"
-import { FadeInUp } from "@/components/shared/motion/fade-in-up"
-import { TextReveal } from "@/components/shared/motion/text-reveal"
-import { EmberShader } from "@/components/marketing/ember-shader"
+import { buttonVariants } from "@/components/ui/button"
+import { DeploymentWave } from "./deployment-wave"
+import { PixelSymbol, type SymbolId } from "./pixel-symbol"
+import styles from "./page-hero.module.css"
 
-type HeroAction = { label: string; href?: string; onClick?: () => void }
+type HeroAction = { label: string; href: string }
 
 type SimpleHeroProps = {
-  /** Headline; `*highlight*` markers are ignored here — this hero stays plain. */
+  symbol: SymbolId
   title: string
-  primary: HeroAction
+  description?: string
+  primary?: HeroAction
   secondary?: HeroAction
+  eyebrow?: string
+  children?: ReactNode
 }
 
-/** Subpage opener backed by the Deplogram ember silk shader, one headline and two pill buttons. */
-export function SimpleHero({ title, primary, secondary }: SimpleHeroProps) {
+export function SimpleHero({ symbol, title, description, primary, secondary, eyebrow, children }: SimpleHeroProps) {
   return (
-    <header className="relative -mt-14 overflow-hidden pt-36 pb-20 sm:pt-44 sm:pb-28">
-      <EmberShader speed={0.7} fade="bottom" className="absolute inset-0 opacity-75" />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-linear-to-b from-background/70 via-background/25 to-transparent"
-      />
-      <Container className="relative flex flex-col items-center text-center">
-        <TextReveal
-          as="h1"
-          immediate
-          text={title.replaceAll("*", "")}
-          className="max-w-4xl font-heading text-display font-medium text-balance"
-        />
-        <FadeInUp delay={0.28} className="mt-8 flex flex-wrap items-center justify-center gap-2.5">
-          {primary.href ? (
-            <Link
-              href={primary.href}
-              className={cn(buttonVariants({ variant: "default", size: "sm" }), "group px-4 text-[0.8125rem]")}
-            >
-              {primary.label}
-              <Icon
-                name="arrow-up-right"
-                className="transition-transform duration-300 ease-out-expo group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-              />
-            </Link>
-          ) : (
-            <button
-              type="button"
-              onClick={primary.onClick}
-              className={cn(buttonVariants({ variant: "default", size: "sm" }), "group px-4 text-[0.8125rem]")}
-            >
-              {primary.label}
-              <Icon
-                name="arrow-up-right"
-                className="transition-transform duration-300 ease-out-expo group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-              />
-            </button>
-          )}
-          {secondary && secondary.href && (
-            <Link
-              href={secondary.href}
-              className={cn(
-                buttonVariants({ variant: "outline", size: "sm" }),
-                "bg-card/65 px-4 text-[0.8125rem] backdrop-blur-md",
-              )}
-            >
-              {secondary.label}
-            </Link>
-          )}
-        </FadeInUp>
+    <header className="relative border-b border-border/70">
+      <Container>
+        <div className={styles.layout}>
+          <div className={styles.copy}>
+            {eyebrow && <p className="mb-4 text-sm text-muted-foreground">{eyebrow}</p>}
+            <h1><AccentText text={title} /></h1>
+            {description && <p className="mt-5 max-w-lg text-pretty text-muted-foreground sm:text-lg">{description}</p>}
+            {primary && (
+              <div className="mt-8 flex flex-wrap gap-2">
+                <Link href={primary.href} className={buttonVariants({ variant: "inverted", size: "lg", className: "px-4" })}>
+                  {primary.label}
+                </Link>
+                {secondary && (
+                  <Link href={secondary.href} className={buttonVariants({ variant: "secondary", size: "lg", className: "px-4" })}>
+                    {secondary.label}
+                  </Link>
+                )}
+              </div>
+            )}
+            {children && <div className="mt-6">{children}</div>}
+          </div>
+          <div className={styles.art} aria-hidden="true">
+            <PixelSymbol id={symbol} />
+            <DeploymentWave />
+          </div>
+        </div>
       </Container>
     </header>
   )

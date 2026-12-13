@@ -1,6 +1,5 @@
 "use client"
 
-import * as React from "react"
 import { useTheme } from "next-themes"
 
 import { cn } from "@/lib/utils"
@@ -19,15 +18,12 @@ type EmberShaderProps = {
  */
 export function EmberShader({ className, speed = 0.9, fade = "both" }: EmberShaderProps) {
   const { resolvedTheme } = useTheme()
-  const [mounted, setMounted] = React.useState(false)
-  React.useEffect(() => setMounted(true), [])
-
-  const isLight = mounted && resolvedTheme === "light"
+  const isLight = resolvedTheme === "light"
   const colors = isLight ? shaderPalettes.emberLight : shaderPalettes.emberDark
 
   return (
     <div aria-hidden className={cn("pointer-events-none relative overflow-hidden", className)}>
-      <ShaderBackground colors={colors} speed={speed} className="h-full w-full" />
+      <ShaderBackground light={isLight} colors={colors} speed={speed} className="h-full w-full" />
       {(fade === "both" || fade === "bottom") && (
         <div className="absolute inset-x-0 bottom-0 h-44 bg-linear-to-t from-background via-background/80 to-transparent" />
       )}

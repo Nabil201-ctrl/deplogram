@@ -1,5 +1,6 @@
 import * as React from "react"
 
+import { DeploymentGrid } from "@/components/marketing/deployment-grid"
 import { Footer } from "@/components/marketing/footer"
 import { Navbar } from "@/components/marketing/navbar"
 import { StickyCta } from "@/components/marketing/sticky-cta"
@@ -16,7 +17,8 @@ export function MarketingShell({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
       <Navbar />
-      <main id="main" className="flex flex-1 flex-col">
+      <main id="main" data-marketing className="relative flex flex-1 flex-col">
+        <DeploymentGrid variant="margins" />
         {children}
       </main>
       <Footer />

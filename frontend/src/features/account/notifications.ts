@@ -18,8 +18,8 @@ export const notificationEvents = [
   { id: "limit_reached", group: "Usage", label: "You reach a plan limit", description: "What stopped and when it resets." },
   { id: "new_sign_in", group: "Security", label: "A new device signs in", description: "Always on — it's how you'd notice someone else in your account.", locked: true },
   { id: "api_keys", group: "Security", label: "An API key is created or revoked", description: "Including by the API." },
-  { id: "product_updates", group: "From NairaCloud", label: "Product updates", description: "What's new, about once a month." },
-  { id: "tips", group: "From NairaCloud", label: "Getting-started tips", description: "A few short emails in your first weeks." },
+  { id: "product_updates", group: "From Deplogram", label: "Product updates", description: "What's new, about once a month." },
+  { id: "tips", group: "From Deplogram", label: "Getting-started tips", description: "A few short emails in your first weeks." },
 ] as const
 
 export type NotificationEvent = (typeof notificationEvents)[number]["id"]

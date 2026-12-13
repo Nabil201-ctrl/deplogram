@@ -1,0 +1,139 @@
+.title {
+  padding: clamp(3rem, 6vw, 5.5rem) 1rem;
+  text-align: center;
+  text-wrap: balance;
+  font: 400 clamp(2rem, 4vw, 3.5rem)/1.06 var(--font-heading), sans-serif;
+  letter-spacing: -.05em;
+}
+
+.grid {
+  display: grid;
+  --line: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --cells: var(--site-columns);
+  border-bottom: 1px solid var(--line);
+}
+
+.panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1rem;
+  border-top: 1px solid var(--line);
+  box-shadow: inset 1px 0 var(--line), inset -1px 0 var(--line);
+  transition: background-color .25s;
+}
+
+.panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  mask: url("/deployment-grid.svg") repeat left bottom / calc(100% / var(--cells)) auto;
+  opacity: .55;
+}
+
+.copy {
+  position: relative;
+  padding: clamp(1.5rem, 3vw, 2.75rem) clamp(1.25rem, 3.25vw, 3rem) 1rem;
+  background: linear-gradient(var(--background) 50%, transparent);
+}
+
+.copy h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 450 clamp(1.3rem, 2vw, 1.625rem)/1.25 var(--font-heading), sans-serif;
+  letter-spacing: -.035em;
+}
+
+.copy svg { color: var(--muted-foreground); }
+.copy p {
+  margin-top: .625rem;
+  max-width: 26rem;
+  color: var(--muted-foreground);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.panel:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--brand) 3%, transparent);
+}
+.panel:is(:hover, :focus-visible) .copy svg { color: var(--brand-ink); }
+
+.art {
+  position: relative;
+  width: min(100%, 32rem);
+  margin: auto auto 1.25rem;
+  aspect-ratio: 480 / 220;
+  background: radial-gradient(ellipse closest-side, color-mix(in srgb, var(--brand) 8%, transparent), transparent);
+}
+
+.art > svg:first-child {
+  display: block;
+  width: 100%;
+  font-family: var(--font-mono), monospace;
+  mask-image: linear-gradient(90deg, transparent, black 16%, black 84%, transparent);
+}
+
+.surface {
+  fill: var(--background);
+  stroke: color-mix(in srgb, var(--foreground) 22%, transparent);
+}
+
+.caption {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  top: 81%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: .375rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 2rem;
+  background: var(--background);
+  font: .75rem var(--font-mono), monospace;
+}
+
+.signal {
+  stroke: var(--brand);
+  stroke-width: 4;
+  stroke-dasharray: 3 97;
+  stroke-dashoffset: -30;
+}
+.orbit { transform-origin: 240px 96px; }
+.bar { transform-origin: center; color: var(--brand); opacity: .38; }
+
+@media (min-width: 48rem) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --cells: calc(var(--site-columns) / 2);
+  }
+  .panel:nth-child(odd) { box-shadow: inset 1px 0 var(--line); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .scan { animation: scan 3s ease-in-out infinite alternate; }
+  .layer { animation: assemble 4s ease-in-out infinite; }
+  .signal { animation: flow 2.4s linear infinite; }
+  .orbit { animation: rotate 17s linear infinite; }
+  .bar { animation: pulse 3s ease-in-out infinite; }
+}
+
+@keyframes scan {
+  from { transform: translateY(-40px); }
+  to { transform: translateY(48px); }
+}
+@keyframes assemble {
+  50% { transform: translateY(-10px); }
+}
+@keyframes flow {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -100; }
+}
+@keyframes rotate { to { transform: rotate(360deg); } }
+@keyframes pulse {
+  0%, 100% { transform: scaleY(.42); opacity: .14; }
+  50% { transform: scaleY(1); opacity: .56; }
+}

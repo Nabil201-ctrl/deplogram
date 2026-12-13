@@ -49,18 +49,18 @@ export function GalleyMock({ className }: { className?: string }) {
   const live = dashboardState === "RUNNING"
 
   const projects: Project[] = [
-    { name: "orders-api", runtime: "Node.js", icon: "hexagon", branch: "main", commit: "feat: add order filters", state: "RUNNING", updated: "2m ago", traffic: [8, 12, 10, 16, 14, 20, 18, 24, 22, 28] },
+    { name: "orders-api", runtime: "Node.js", icon: "nodejs", branch: "main", commit: "feat: add order filters", state: "RUNNING", updated: "2m ago", traffic: [8, 12, 10, 16, 14, 20, 18, 24, 22, 28] },
     {
       name: "admin-dashboard",
       runtime: "Next.js",
-      icon: "triangle",
+      icon: "nextjs",
       branch: "main",
       commit: "fix: table pagination",
       state: dashboardState,
       updated: live ? "just now" : "deploying",
       traffic: live ? [4, 6, 5, 9, 8, 12, 10, 14, 13, 16] : [],
     },
-    { name: "docs-site", runtime: "Static Sites", icon: "file-text", branch: "gh-pages", commit: "docs: storage guide", state: "BUILD_FAILED", updated: "1h ago", traffic: [] },
+    { name: "docs-site", runtime: "Static Sites", icon: "html5", branch: "gh-pages", commit: "docs: storage guide", state: "BUILD_FAILED", updated: "1h ago", traffic: [] },
   ]
 
   const activity: Activity[] = [
