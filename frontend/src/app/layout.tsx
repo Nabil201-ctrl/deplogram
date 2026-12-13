@@ -1,8 +1,23 @@
 import type { Metadata, Viewport } from "next";
+import { Geist_Mono, Host_Grotesk, Inter_Tight } from "next/font/google";
 
 import "./globals.css";
+import { cn } from "@/lib/utils";
 import { siteConfig } from "@/lib/site";
 import { Providers } from "@/components/shared/providers";
+
+const hostGrotesk = Host_Grotesk({
+  subsets: ["latin"],
+  variable: "--font-host-grotesk",
+});
+const interTight = Inter_Tight({
+  subsets: ["latin"],
+  variable: "--font-inter-tight",
+});
+const geistMono = Geist_Mono({
+  subsets: ["latin"],
+  variable: "--font-geist-mono",
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.url),
@@ -44,7 +59,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       suppressHydrationWarning
-      className="h-full"
+      className={cn(
+        hostGrotesk.variable,
+        interTight.variable,
+        geistMono.variable,
+        "h-full",
+      )}
     >
       <body className="flex min-h-full flex-col">
         <Providers>{children}</Providers>
