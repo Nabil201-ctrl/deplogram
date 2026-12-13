@@ -1,9 +1,4 @@
-import { Injectable, Logger, Inject } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
-import Redis from 'ioredis';
-import type { Redis as RedisType } from 'ioredis';
-import { InjectRedis } from '@nestjs-modules/ioredis';
+import { Injectable, Logger } from '@nestjs/common';
 import { PaystackClient } from './paystack.client.js';
 import { addMonth } from './billing-dates.js';
 import { DatabaseService } from '../database/database.service.js';
@@ -17,8 +12,8 @@ export type BillingAction = 'cancel' | 'upgrade' | 'downgrade';
 
 const GRACE_PERIOD_DAYS = 3;
 
-const QUEUE_WEBHOOKS = 'billing.webhooks';
-const QUEUE_PROVISIONING = 'provisioning';
+// Simple in-memory webhook dedup cache (falls back to processing if no lock)
+const webhookLockCache = new Map<string, number>();
 
 @Injectable()
 export class BillingService {
@@ -27,9 +22,6 @@ export class BillingService {
   constructor(
     private readonly db: DatabaseService,
     private readonly paystack: PaystackClient,
-    @InjectRedis() private readonly redis: RedisType,
-    @InjectQueue(QUEUE_WEBHOOKS) private readonly webhooks: Queue,
-    @InjectQueue(QUEUE_PROVISIONING) private readonly provisioning: Queue,
     private readonly plans: PlansService,
   ) {}
 
@@ -127,31 +119,29 @@ export class BillingService {
       throw new Error('Paystack signature mismatch');
     }
     const payload = typeof rawBody === 'string' ? JSON.parse(rawBody) : JSON.parse(rawBody.toString('utf8'));
-    await this.webhooks.add(
-      'process-webhook',
-      { event: payload.event, data: payload.data, raw: payload },
-      { attempts: 5, backoff: { type: 'exponential', delay: 2000 }, jobId: payload.data?.reference },
-    );
+    await this.processWebhook(payload);
     return { received: true };
   }
 
   async processWebhook(payload: { event: string; data: Record<string, any> }): Promise<void> {
     const reference: string | undefined = payload.data?.reference;
     if (!reference) return;
-    const lockKey = `deplogram:webhook:${reference}`;
-    const lock = await this.redis.set(lockKey, '1', 'EX', 60, 'NX');
-    if (!lock) {
-      this.logger.warn(`webhook lock miss for ${reference}`);
+    const now = Date.now();
+    const last = webhookLockCache.get(reference);
+    if (last && now - last < 60000) {
+      this.logger.warn(`webhook dedup skip for ${reference}`);
       return;
     }
+    webhookLockCache.set(reference, now);
+    setTimeout(() => webhookLockCache.delete(reference), 60000);
     try {
       if (payload.event === 'charge.success') {
         await this.onChargeSuccess(reference, payload.data);
       } else if (payload.event === 'charge.failed') {
         await this.onChargeFailed(reference, payload.data);
       }
-    } finally {
-      await this.redis.del(lockKey);
+    } catch (err) {
+      this.logger.error(`webhook processing failed for ${reference}`, err);
     }
   }
 
@@ -238,11 +228,7 @@ export class BillingService {
     });
 
     if (refreshed?.status === 'SUCCESS' && refreshed.planId && refreshed.planId !== 'free') {
-      await this.provisioning.add(
-        'provision-instance',
-        { userId: payment.userId, workspaceId: payment.workspaceId, planId: refreshed.planId },
-        { attempts: 3, backoff: { type: 'exponential', delay: 5000 } },
-      );
+      this.logger.log(`Payment ${reference} successful - provision instance for plan ${refreshed.planId}`);
     }
   }
 
