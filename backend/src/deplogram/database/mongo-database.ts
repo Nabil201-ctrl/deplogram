@@ -20,7 +20,7 @@ import jwt, { type JwtPayload } from 'jsonwebtoken';
 import { Database, type AuthResult, type SessionInfo } from './database.js';
 import { MONGO_SCHEMA } from './mongo-schema.js';
 import { objectStorageLimitBytes } from '../plans/plans.service.js';
-import { ClusterObjectStore, ObjectStoreError } from '../storage/cluster-object-store.js';
+import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import type { CodePad, CodePadFile, CodePadMetrics, CodePadRunLogLine, CodePadSummary, DeployPadResult } from './database.js';
 import { detectGitHubRuntime, detectRuntime, emptyDetection, normalizeRootDirectory } from '../git/runtime-detection.js';
 import type { DetectableFile } from '../git/runtime-detection.js';
@@ -335,7 +335,11 @@ export class MongoDatabase implements Database {
   private db: Db | null = null;
   private connected = false;
   private readonly childProcesses = new Map<string, { stop: () => void }>();
-  private readonly clusterObjects = new ClusterObjectStore('CLUSTER_UPLOAD_BUCKET');
+  private readonly controlPlane: NairaCloudControlPlaneClient;
+
+  constructor(controlPlane: NairaCloudControlPlaneClient) {
+    this.controlPlane = controlPlane;
+  }
 
   private collection(name: string): any {
     if (!this.db) throw new Error('Mongo not connected');
@@ -2278,8 +2282,8 @@ export class MongoDatabase implements Database {
     await garbage.insertOne({ _id: objectKey, after: new Date(Date.now() + 10 * 60 * 1000) });
     const payload = Buffer.from(bytes);
     const checksum = createHash('sha256').update(payload).digest('hex');
-    await this.clusterObjects.put(objectKey, payload, checksum);
-    const stored = await this.clusterObjects.head(objectKey);
+    await this.controlPlane.uploadClusterStorage(workspaceId, objectKey, payload);
+    const stored = await this.controlPlane.headClusterStorage(workspaceId, objectKey);
     if (!stored || stored.size !== payload.length || stored.checksum !== checksum) {
       throw new BadGatewayException('The cluster could not confirm the stored file.');
     }
@@ -2451,7 +2455,8 @@ export class MongoDatabase implements Database {
           if (await this.collection('storage_items').findOne({ objectKey: key }, { projection: { _id: 1 } })) {
             return;
           }
-          await this.clusterObjects.delete(key);
+          const wsId = key.split('/')[1];
+          await this.controlPlane.deleteClusterStorage(wsId, key);
           await garbage.deleteOne({ _id: key });
         } catch {
           this.logger.warn('Cluster object cleanup will retry.');
@@ -2465,9 +2470,10 @@ export class MongoDatabase implements Database {
   private async readStorageBytes(doc: { objectKey?: string; bytes?: Buffer | Binary }): Promise<Buffer | null> {
     if (doc.objectKey) {
       try {
-        return await this.clusterObjects.get(doc.objectKey);
+        const wsId = doc.objectKey.split('/')[1];
+        return await this.controlPlane.downloadClusterStorage(wsId, doc.objectKey);
       } catch (error) {
-        if (error instanceof ObjectStoreError && error.status === 404) return null;
+        if (error instanceof BadGatewayException && (error as any).cause === 404) return null;
         throw error;
       }
     }

@@ -14,7 +14,7 @@ async function main() {
       return;
     }
 
-    const objects = new ClusterObjectStore('CLUSTER_UPLOAD_BUCKET');
+    const objects = new ClusterObjectStore('CLUSTER_UPLOAD_BUCKET', { host: 'localhost', port: 22, username: 'root', password: '' });
     let migrated = 0;
     for await (const file of files.find(filter).project<{ _id: string; size: number; bytes: Binary }>({ size: 1, bytes: 1 })) {
       const bytes = Buffer.from(file.bytes.value());

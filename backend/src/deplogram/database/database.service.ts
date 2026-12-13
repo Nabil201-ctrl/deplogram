@@ -8,10 +8,11 @@
  * `userId` / `workspaceId`, and the HTTP layer resolves the requesting user from
  * the session cookie on each request.
  */
-import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
+import { Injectable, OnModuleInit, Logger, Inject, forwardRef } from '@nestjs/common';
 
 import { Database, type CodePadMetrics } from './database.js';
 import { MongoDatabase } from './mongo-database.js';
+import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import type { GitDirectoryEntry } from '../types.js';
 
 @Injectable()
@@ -20,14 +21,14 @@ export class DatabaseService implements OnModuleInit {
   private readonly logger = new Logger(DatabaseService.name);
   private db: MongoDatabase;
 
-  constructor() {
+  constructor(@Inject(forwardRef(() => NairaCloudControlPlaneClient)) private readonly controlPlane: NairaCloudControlPlaneClient) {
     DatabaseService.instance = this;
     const mongoUri = process.env.MONGODB_URI?.trim() || process.env.DATABASE_URL?.trim();
     if (!mongoUri || !/^mongodb(\+srv)?:\/\//i.test(mongoUri)) {
       throw new Error('MongoDB is required. Set MONGODB_URI or DATABASE_URL to a mongodb:// URI.');
     }
     process.env.MONGODB_URI = mongoUri;
-    this.db = new MongoDatabase();
+    this.db = new MongoDatabase(this.controlPlane);
     return;
   }
 
