@@ -4,10 +4,18 @@ import { z } from "zod"
 import { apiFetch } from "@/lib/api-client"
 
 /** Plans are defined by limits, not metering (brief §6). */
-export const planSchema = z.enum(["free", "plus", "pro", "enterprise"])
+export const planSchema = z.enum(["free", "starter", "basic", "standard", "pro", "plus", "enterprise"])
 export type Plan = z.infer<typeof planSchema>
 
-export const planLabel: Record<Plan, string> = { free: "Free", plus: "Plus", pro: "Pro", enterprise: "Enterprise" }
+export const planLabel: Record<Plan, string> = {
+  free: "Free",
+  starter: "Starter",
+  basic: "Basic",
+  standard: "Standard",
+  pro: "Pro",
+  plus: "Plus",
+  enterprise: "Enterprise",
+}
 
 export const workspaceSchema = z.object({
   id: z.string(),

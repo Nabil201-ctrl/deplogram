@@ -3,9 +3,19 @@ import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureResource } from '../database/database.js';
 import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
-import { Plan, Project, Usage, UsageLimit, UsageLimitId } from '../types.js';
+import { objectStorageLimitBytes, PlansService } from '../plans/plans.service.js';
+import type { Plan, Usage, UsageLimit, UsageLimitId } from '../types.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const GIB = 1024 ** 3;
+const GB = 1000 ** 3;
+const planActivityLimits: Record<Plan, { deployments: number; buildMinutes: number }> = {
+  free: { deployments: 3, buildMinutes: 120 },
+  starter: { deployments: 5, buildMinutes: 1000 },
+  basic: { deployments: 20, buildMinutes: 5000 },
+  standard: { deployments: 50, buildMinutes: 10000 },
+  pro: { deployments: 100, buildMinutes: 20000 },
+};
 
 function trafficByHour(points: import('../types.js').TrafficPoint[]): number[][] {
   const rows: number[][] = [];
@@ -29,6 +39,7 @@ export class UsageService {
   constructor(
     private readonly db: DatabaseService,
     private readonly controlPlane: NairaCloudControlPlaneClient,
+    private readonly plans: PlansService,
   ) {}
 
   async current(userId: string): Promise<Usage> {
@@ -39,8 +50,12 @@ export class UsageService {
     const deployments = await this.db.allDeployments(workspace.id);
 
     const now = Date.now();
-    const start = periodStart();
-    const end = periodEnd();
+    const today = new Date(now);
+    today.setUTCHours(0, 0, 0, 0);
+    const year = today.getUTCFullYear();
+    const month = today.getUTCMonth();
+    const start = Date.UTC(year, month, 1);
+    const end = Date.UTC(year, month + 1, 1);
     const buildDurations = await Promise.all(deployments
       .filter(deployment => deployment.providerReleaseId && Date.parse(deployment.createdAt) >= start && Date.parse(deployment.createdAt) <= now)
       .map(async deployment => {
@@ -58,16 +73,18 @@ export class UsageService {
       }));
     const buildMinutes = Math.round(buildDurations.reduce((sum, duration) => sum + duration, 0) / 60000 * 100) / 100;
 
-    const resources = await this.db.listInfrastructureResources(workspace.id, 'instance');
-    const compute = await this.computeUsage(workspace.id, resources);
-    const [storageBytes, buildArtifactBytes, objectStorageBytes] = await Promise.all([
+    const [compute, artifactStorage, objectStorageBytes, egress] = await Promise.all([
+      this.db.listInfrastructureResources(workspace.id, 'instance')
+        .then((resources) => this.computeUsage(workspace.id, resources)),
+      this.controlPlane.getArtifactStorage(workspace.id).catch(() => undefined),
       this.db.getStorageUsage(workspace.id),
-      this.db.getBuildArtifactStorageUsage(workspace.id),
-      this.db.getObjectStorageUsage(workspace.id),
+      this.controlPlane.getWorkspaceEgress(workspace.id).catch(() => undefined),
     ]);
+    const artifactBytes = artifactStorage?.bytes;
+    const buildArtifactBytes = typeof artifactBytes === 'number' && Number.isSafeInteger(artifactBytes) && artifactBytes >= 0
+      ? artifactBytes
+      : undefined;
 
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
     const firstDay = today.getTime() - 59 * DAY_MS;
     const daily = Array<number>(60).fill(0);
     const traffic = (await Promise.all(projects.map(project =>
@@ -108,13 +125,21 @@ export class UsageService {
 
     const bytesByProject = new Map<string, number>();
     for (const point of requestsPeriod) {
-      if (point.responseBytes === undefined) continue;
-      bytesByProject.set(point.projectId, (bytesByProject.get(point.projectId) ?? 0) + point.responseBytes);
+      const { projectId, responseBytes } = point;
+      if (typeof responseBytes !== 'number' || !Number.isSafeInteger(responseBytes) || responseBytes < 0) continue;
+      bytesByProject.set(projectId, (bytesByProject.get(projectId) ?? 0) + responseBytes);
     }
     const bandwidthByProject = projects.filter(project => bytesByProject.has(project.id))
       .map(project => ({ projectId: project.id, name: project.name, bytes: bytesByProject.get(project.id)! }));
-    const bandwidthBytes = bandwidthByProject.reduce((sum, project) => sum + project.bytes, 0);
-    const limits = this.getLimits(plan).map((limit) => {
+    const measuredEgress = egress && Date.parse(egress.periodStart) === start &&
+      egress.measuredInstances > 0 && Number.isSafeInteger(egress.bytes) && egress.bytes >= 0
+      ? egress
+      : undefined;
+    const bandwidthBytes = measuredEgress?.bytes ?? bandwidthByProject.reduce((sum, project) => sum + project.bytes, 0);
+    const bandwidthSource: Usage['bandwidthSource'] = measuredEgress
+      ? measuredEgress.complete ? 'workspace-egress' : 'partial-workspace-egress'
+      : 'runtime-proxy';
+    const limits = this.getLimits(plan).flatMap((limit) => {
       const used = this.usedStatic(
         limit.id,
         buildMinutes,
@@ -124,12 +149,12 @@ export class UsageService {
         projectIds,
         deployments,
       );
-      return { ...limit, used, unit: unitFor(limit.id) };
+      return used === undefined ? [] : [{ ...limit, used, unit: unitFor(limit.id) }];
     });
 
     const storageByKind = [
-      { kind: 'container' as const, bytes: storageBytes },
-      { kind: 'static' as const, bytes: buildArtifactBytes },
+      { kind: 'Object storage', bytes: objectStorageBytes },
+      ...(buildArtifactBytes === undefined ? [] : [{ kind: 'Build artifacts', bytes: buildArtifactBytes }]),
     ];
 
     return {
@@ -141,6 +166,7 @@ export class UsageService {
       requests,
       builds,
       bandwidthByProject,
+      bandwidthSource,
       storageByKind,
       trafficByHour: byHour,
       periodRequests: requestsPeriod.length,
@@ -149,56 +175,29 @@ export class UsageService {
     };
   }
 
-  private getLimits(plan: Plan) {
-    const planLimits: Record<string, Omit<UsageLimit, 'used' | 'unit'>[]> = {
-      free: [
-        { id: 'active_deployments', label: 'Active deployments', limit: 3 },
-        { id: 'build_minutes', label: 'Build minutes', limit: 120 },
-        { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 },
-        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 2 * 1024 * 1024 * 1024 },
-        { id: 'object_storage', label: 'Object storage', limit: 3 * 1024 * 1024 * 1024 },
-      ],
-      starter: [
-        { id: 'active_deployments', label: 'Active deployments', limit: 5 },
-        { id: 'build_minutes', label: 'Build minutes', limit: 1000 },
-        { id: 'bandwidth', label: 'Bandwidth', limit: 5 * 1024 * 1024 * 1024 },
-        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 3 * 1024 * 1024 * 1024 },
-        { id: 'object_storage', label: 'Object storage', limit: 5 * 1024 * 1024 * 1024 },
-      ],
-      basic: [
-        { id: 'active_deployments', label: 'Active deployments', limit: 20 },
-        { id: 'build_minutes', label: 'Build minutes', limit: 5000 },
-        { id: 'bandwidth', label: 'Bandwidth', limit: 50 * 1024 * 1024 * 1024 },
-        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 5 * 1024 * 1024 * 1024 },
-        { id: 'object_storage', label: 'Object storage', limit: 10 * 1024 * 1024 * 1024 },
-      ],
-      standard: [
-        { id: 'active_deployments', label: 'Active deployments', limit: 50 },
-        { id: 'build_minutes', label: 'Build minutes', limit: 10000 },
-        { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 * 1024 },
-        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 20 * 1024 * 1024 * 1024 },
-        { id: 'object_storage', label: 'Object storage', limit: 40 * 1024 * 1024 * 1024 },
-      ],
-      pro: [
-        { id: 'active_deployments', label: 'Active deployments', limit: 100 },
-        { id: 'build_minutes', label: 'Build minutes', limit: 20000 },
-        { id: 'bandwidth', label: 'Bandwidth', limit: 500 * 1024 * 1024 * 1024 },
-        { id: 'build_artifact_storage', label: 'Build artifact storage', limit: 25 * 1024 * 1024 * 1024 },
-        { id: 'object_storage', label: 'Object storage', limit: 50 * 1024 * 1024 * 1024 },
-      ],
-    };
-    return planLimits[plan] ?? [];
+  private getLimits(plan: Plan): Omit<UsageLimit, 'used' | 'unit'>[] {
+    const catalogPlan = this.plans.getPublic(plan);
+    if (!catalogPlan) return [];
+
+    const activity = planActivityLimits[plan];
+    return [
+      { id: 'active_deployments', label: 'Active deployments', limit: activity.deployments },
+      { id: 'build_minutes', label: 'Build minutes', limit: activity.buildMinutes },
+      { id: 'bandwidth', label: 'Bandwidth', limit: catalogPlan.bandwidthGb * GB },
+      { id: 'build_artifact_storage', label: 'Build artifact storage', limit: catalogPlan.buildArtifactStorageGb * GIB },
+      { id: 'object_storage', label: 'Object storage', limit: objectStorageLimitBytes(plan) },
+    ];
   }
 
   private usedStatic(
     limitId: UsageLimitId,
     buildMinutes: number,
     bandwidthBytes: number,
-    buildArtifactBytes: number,
+    buildArtifactBytes: number | undefined,
     objectStorageBytes: number,
     _projectIds: Set<string>,
     deployments: import('../types.js').Deployment[],
-  ): number {
+  ): number | undefined {
     switch (limitId) {
       case 'active_deployments':
         return deployments.filter((d) => d.live).length;
@@ -283,17 +282,6 @@ export class UsageService {
 
 function isFailed(state: string): boolean {
   return state === 'BUILD_FAILED' || state === 'DEPLOY_FAILED' || state === 'CRASHED';
-}
-
-function periodStart(): number {
-  const date = new Date();
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
-}
-
-/** When the current monthly period resets: the first instant of next month (UTC). */
-function periodEnd(): number {
-  const date = new Date();
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
 }
 
 function unitFor(limitId: UsageLimitId): UsageLimit['unit'] {

@@ -255,6 +255,15 @@ export class PlatformInternalController {
     );
   }
 
+  @Get('workspaces/:workspaceId/organizations/:organizationId/telemetry/egress')
+  async telemetryEgress(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return this.usage.workspaceEgress({ partnerId: context.partnerId, userId: context.userId });
+  }
+
   @Get('workspaces/:workspaceId/organizations/:organizationId/usage')
   async reconcileUsage(
     @Param('workspaceId') workspaceId: string,
@@ -287,6 +296,15 @@ export class PlatformInternalController {
   ) {
     const context = await this.context(workspaceId, organizationId);
     return this.releases.get(id, context.partnerId, context.userId);
+  }
+
+  @Get('workspaces/:workspaceId/organizations/:organizationId/storage/artifacts')
+  async getArtifactStorage(
+    @Param('workspaceId') workspaceId: string,
+    @Param('organizationId') organizationId: string,
+  ) {
+    const context = await this.context(workspaceId, organizationId);
+    return { bytes: await this.releases.storedArtifactBytesForOwner(context.partnerId, context.userId) };
   }
 
   @Post('workspaces/:workspaceId/organizations/:organizationId/releases/:id/rollback')

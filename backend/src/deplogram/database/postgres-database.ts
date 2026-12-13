@@ -2114,17 +2114,7 @@ export class PostgresDatabase {
   }
 
   async getStorageUsage(workspaceId: string): Promise<number> {
-    const { rows } = await this.pool.query('SELECT COALESCE(SUM(size), 0) as total FROM storage_items WHERE path LIKE $1', [`${workspaceId}/%`]);
-    return Number(rows[0].total);
-  }
-
-  async getBuildArtifactStorageUsage(workspaceId: string): Promise<number> {
-    const { rows } = await this.pool.query('SELECT COALESCE(SUM(size), 0) as total FROM storage_items WHERE path LIKE $1 AND path LIKE $2', [workspaceId + '/%', '%/build/%']);
-    return Number(rows[0].total);
-  }
-
-  async getObjectStorageUsage(workspaceId: string): Promise<number> {
-    const { rows } = await this.pool.query('SELECT COALESCE(SUM(size), 0) as total FROM storage_items WHERE path LIKE $1 AND path NOT LIKE $2', [workspaceId + '/%', '%/build/%']);
+    const { rows } = await this.pool.query("SELECT COALESCE(SUM(size), 0) as total FROM storage_items WHERE kind = 'file' AND starts_with(path, $1)", [`${workspaceId}/`]);
     return Number(rows[0].total);
   }
 

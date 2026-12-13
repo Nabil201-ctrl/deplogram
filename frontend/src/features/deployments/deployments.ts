@@ -1,9 +1,11 @@
 import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useEffect, useRef } from "react"
 import { z } from "zod"
 
 import { apiFetch } from "@/lib/api-client"
 import { toHost } from "@/lib/format"
 import { deploymentStateSchema, projectKeys } from "@/features/projects/projects"
+import { usageKeys } from "@/features/usage/usage"
 
 export const deploymentTriggerSchema = z.enum(["git", "manual", "redeploy", "rollback"])
 export type DeploymentTrigger = z.infer<typeof deploymentTriggerSchema>
@@ -165,7 +167,20 @@ export const deploymentQuery = (deploymentId: string) =>
   })
 
 export function useDeployment(deploymentId: string) {
-  return useQuery({ ...deploymentQuery(deploymentId), enabled: Boolean(deploymentId) })
+  const query = useQuery({ ...deploymentQuery(deploymentId), enabled: Boolean(deploymentId) })
+  const queryClient = useQueryClient()
+  const previous = useRef<Pick<Deployment, "id" | "state"> | undefined>(undefined)
+  const deployment = query.data
+  useEffect(() => {
+    if (!deployment) return
+    const last = previous.current
+    if (last?.id === deployment.id && last.state !== deployment.state && isInProgress(last.state) &&
+      (deployment.state === "BUILT" || !isInProgress(deployment.state))) {
+      void queryClient.invalidateQueries({ queryKey: usageKeys.current() })
+    }
+    previous.current = { id: deployment.id, state: deployment.state }
+  }, [deployment, queryClient])
+  return query
 }
 
 export const logStepIdSchema = z.enum(["clone", "install", "build", "deploy", "runtime"])

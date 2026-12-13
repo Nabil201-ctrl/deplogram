@@ -84,15 +84,17 @@ type Ref struct {
 }
 
 type Metrics struct {
-	CPUPct       float64 `json:"cpuPct"`
-	RAMMb        int     `json:"ramMb"`
-	DiskGb       float64 `json:"diskGb"`
-	NetworkMb    float64 `json:"networkMb"`
-	NetworkInMb  float64 `json:"networkInMb,omitempty"`
-	NetworkOutMb float64 `json:"networkOutMb,omitempty"`
-	DiskIoMb     float64 `json:"diskIoMb,omitempty"`
-	PIDs         int     `json:"pids,omitempty"`
-	Timestamp    int64   `json:"timestamp"`
+	CPUPct           float64 `json:"cpuPct"`
+	RAMMb            int     `json:"ramMb"`
+	DiskGb           float64 `json:"diskGb"`
+	NetworkMb        float64 `json:"networkMb"`
+	NetworkInMb      float64 `json:"networkInMb,omitempty"`
+	NetworkOutMb     float64 `json:"networkOutMb,omitempty"`
+	NetworkOutBytes  *uint64 `json:"networkOutBytes,omitempty"`
+	NetworkCounterID string  `json:"networkCounterId,omitempty"`
+	DiskIoMb         float64 `json:"diskIoMb,omitempty"`
+	PIDs             int     `json:"pids,omitempty"`
+	Timestamp        int64   `json:"timestamp"`
 }
 
 // ServiceInfo is one container running inside an instance (nested DinD).
@@ -131,11 +133,11 @@ type PortProbe struct {
 var _ Runtime = (*DockerRuntime)(nil)
 
 type DockerRuntime struct {
-	cfg   config.Config
-	mu    sync.Mutex
+	cfg    config.Config
+	mu     sync.Mutex
 	edgeMu sync.Mutex
-	ports map[string]int
-	next  int
+	ports  map[string]int
+	next   int
 	// extras holds DNAT-published service ports per instance (not docker -p).
 	// SSH stays in ports/docker -p; extras survive without recreating the guest.
 	extras map[string][]PortMapping
@@ -2518,15 +2520,20 @@ func (d *DockerRuntime) Metrics(id string) (Metrics, error) {
 		}
 	}
 	diskGb := d.instanceDiskUsedGb(id)
+	pidOutput, _ := exec.Command("docker", "inspect", "-f", "{{.State.Pid}}", name).Output()
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(pidOutput)))
+	networkOutBytes, networkCounterID := networkEgress(pid)
 	return Metrics{
-		CPUPct:       cpuPct,
-		RAMMb:        ramMb,
-		DiskGb:       diskGb,
-		NetworkMb:    networkMb,
-		NetworkInMb:  networkInMb,
-		NetworkOutMb: networkOutMb,
-		DiskIoMb:     diskIoMb,
-		PIDs:         pids,
+		CPUPct:           cpuPct,
+		RAMMb:            ramMb,
+		DiskGb:           diskGb,
+		NetworkMb:        networkMb,
+		NetworkInMb:      networkInMb,
+		NetworkOutMb:     networkOutMb,
+		NetworkOutBytes:  networkOutBytes,
+		NetworkCounterID: networkCounterID,
+		DiskIoMb:         diskIoMb,
+		PIDs:             pids,
 	}, nil
 }
 

@@ -5,7 +5,7 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 
 import { cn } from "@/lib/utils"
-import { formatBytes, formatRelativeTime } from "@/lib/format"
+import { formatBytes, formatRelativeTime, formatStorageBytes } from "@/lib/format"
 import { ApiError, API_URL } from "@/lib/api-client"
 import { useUsage } from "@/features/usage/usage"
 import {
@@ -412,10 +412,10 @@ function useWideScreen() {
 
 const hatch = "bg-[repeating-linear-gradient(135deg,color-mix(in_oklab,var(--foreground)_10%,transparent)_0_3px,transparent_3px_7px)]"
 
-/** Ruler marks that land on round numbers: 0, 1 GB, 2 GB… — at most six. */
+/** Ruler marks use the same binary units as the storage allowance. */
 function rulerTicks(limit: number) {
-  const steps = [1e8, 2.5e8, 5e8, 1e9, 2e9, 2.5e9, 5e9, 1e10, 2e10, 2.5e10, 5e10, 1e11, 2.5e11, 5e11, 1e12]
-  const step = steps.find((s) => limit / s <= 6) ?? limit / 5
+  const steps = [0.125, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 250, 500, 1024]
+  const step = (steps.find((s) => limit / (s * 1024 ** 3) <= 6) ?? limit / (5 * 1024 ** 3)) * 1024 ** 3
   const ticks: number[] = []
   for (let t = 0; t < limit - step / 2; t += step) ticks.push(t)
   return [...ticks, limit]
@@ -430,14 +430,12 @@ function UsageStrip() {
   const { data } = useUsage()
   const entered = useEntered()
   const limit = data?.limits.find((l) => l.id === "object_storage")
-  if (!data || !limit) return <Skeleton className="h-[146px] rounded-xl" />
+  if (!data) return <Skeleton className="h-[146px] rounded-xl" />
+  if (!limit) return <p className="text-sm text-muted-foreground">Object storage usage is unavailable.</p>
 
   const tone = limitTone(limit.used / limit.limit)
   const shades: ChartColor[] = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"]
-  const kinds = data.storageByKind.map((k, i) => ({ ...k, color: shades[i % shades.length] }))
-  // Anything the breakdown hasn't caught up with yet (a fresh upload) still shows as used.
-  const unaccounted = limit.used - kinds.reduce((sum, k) => sum + k.bytes, 0)
-  if (unaccounted > 0) kinds.push({ kind: "Recent uploads", bytes: unaccounted, color: shades[kinds.length % shades.length] })
+  const kinds = limit.used > 0 ? [{ kind: "Object storage", bytes: limit.used, color: shades[0] }] : []
   const free = Math.max(0, limit.limit - limit.used)
   const ticks = rulerTicks(limit.limit)
 
@@ -447,12 +445,12 @@ function UsageStrip() {
         <div className="grid gap-1">
           <p className="text-[0.6875rem] font-medium tracking-[0.08em] text-muted-foreground uppercase">Storage</p>
           <p className="flex flex-wrap items-baseline gap-x-2">
-            <span className={cn("font-mono text-2xl font-medium tracking-tight tabular-nums", tone.label !== "ok" && tone.text)}>{formatBytes(limit.used, 2)}</span>
-            <span className="text-sm text-muted-foreground">used of {formatBytes(limit.limit)}</span>
+            <span className={cn("font-mono text-2xl font-medium tracking-tight tabular-nums", tone.label !== "ok" && tone.text)}>{formatStorageBytes(limit.used, 2)}</span>
+            <span className="text-sm text-muted-foreground">used of {formatStorageBytes(limit.limit)}</span>
           </p>
         </div>
         <p className="text-sm text-muted-foreground">
-          <span className="font-mono text-foreground tabular-nums">{formatBytes(free, 2)}</span> free
+          <span className="font-mono text-foreground tabular-nums">{formatStorageBytes(free, 2)}</span> free
           <span className="mx-2 text-border">|</span>
           <Link href="/dashboard/usage" className="underline-offset-2 hover:text-foreground hover:underline">
             Usage &amp; limits →
@@ -460,15 +458,15 @@ function UsageStrip() {
         </p>
       </div>
 
-      <div role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={limit.limit} aria-valuenow={limit.used} aria-valuetext={`${formatBytes(limit.used)} of ${formatBytes(limit.limit)}`} className="mt-4">
+      <div role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={limit.limit} aria-valuenow={Math.min(limit.used, limit.limit)} aria-valuetext={`${formatStorageBytes(limit.used)} of ${formatStorageBytes(limit.limit)}`} className="mt-4">
         {/* The track: one segment per kind, then the free space. */}
         <div className="surface-sunken flex h-3.5 gap-[2px] rounded-full p-[3px]">
           {kinds.map((k, i) => (
             <span
               key={k.kind}
-              title={`${k.kind}: ${formatBytes(k.bytes)}`}
+              title={`${k.kind}: ${formatStorageBytes(k.bytes)}`}
               className="h-full origin-left rounded-full transition-transform duration-700 ease-out-expo motion-reduce:transition-none"
-              style={{ width: `${(k.bytes / limit.limit) * 100}%`, background: chartColor(k.color), transform: `scaleX(${entered ? 1 : 0})`, transitionDelay: `${i * 90}ms` }}
+              style={{ width: `${Math.min(1, k.bytes / limit.limit) * 100}%`, background: chartColor(k.color), transform: `scaleX(${entered ? 1 : 0})`, transitionDelay: `${i * 90}ms` }}
             />
           ))}
           <span className={cn("h-full flex-1 rounded-full", hatch)} />
@@ -482,7 +480,7 @@ function UsageStrip() {
               style={{ left: `${(t / limit.limit) * 100}%` }}
             >
               <span className="h-1.5 w-px bg-foreground/20" />
-              <span className="font-mono text-[0.625rem] whitespace-nowrap text-muted-foreground tabular-nums">{t === 0 ? "0" : formatBytes(t, 0)}</span>
+              <span className="font-mono text-[0.625rem] whitespace-nowrap text-muted-foreground tabular-nums">{t === 0 ? "0" : formatStorageBytes(t)}</span>
             </span>
           ))}
         </div>
@@ -493,13 +491,13 @@ function UsageStrip() {
           <li key={k.kind} className="flex items-center gap-1.5">
             <span className="size-2 rounded-[3px]" style={{ background: chartColor(k.color) }} />
             {k.kind}
-            <span className="font-mono text-foreground/85 tabular-nums">{formatBytes(k.bytes)}</span>
+            <span className="font-mono text-foreground/85 tabular-nums">{formatStorageBytes(k.bytes)}</span>
           </li>
         ))}
         <li className="flex items-center gap-1.5">
           <span className={cn("size-2 rounded-[3px] ring-1 ring-foreground/15", hatch)} />
           Free
-          <span className="font-mono text-foreground/85 tabular-nums">{formatBytes(free)}</span>
+          <span className="font-mono text-foreground/85 tabular-nums">{formatStorageBytes(free)}</span>
         </li>
       </ul>
     </section>

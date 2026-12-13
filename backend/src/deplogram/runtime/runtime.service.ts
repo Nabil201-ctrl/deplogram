@@ -65,13 +65,13 @@ export class RuntimeService {
       headers: Record<string, string>;
       body?: string | null;
     },
-  ): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+  ): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
     const { deployment, targetUrl } = await this.resolveTarget(projectId);
     const start = Date.now();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     const path = input.path.split('?')[0];
-    let result: { status: number; headers: Record<string, string>; body: string };
+    let result: { status: number; headers: Record<string, string>; body: Buffer };
 
     try {
       const target = new URL(targetUrl);
@@ -86,12 +86,16 @@ export class RuntimeService {
       response.headers.forEach((value, key) => {
         headers[key] = value;
       });
-      result = { status: response.status, headers, body: await response.text() };
+      result = { status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) };
     } catch (err) {
       this.logger.error(
         `Proxy failed for project ${projectId}: ${err instanceof Error ? err.name : 'Unknown error'}`,
       );
-      result = { status: 502, headers: {}, body: 'Upstream unavailable' };
+      result = {
+        status: 502,
+        headers: { 'content-type': 'text/plain; charset=utf-8' },
+        body: Buffer.from('Upstream unavailable'),
+      };
     } finally {
       clearTimeout(timeout);
     }
@@ -99,7 +103,7 @@ export class RuntimeService {
     try {
       await this.logRequest(deployment, {
         error: result.status >= 400,
-        responseBytes: Buffer.byteLength(result.body),
+        responseBytes: result.body.byteLength,
         city: 'unknown',
         status: result.status,
         latencyMs: Date.now() - start,

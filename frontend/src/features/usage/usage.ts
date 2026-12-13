@@ -24,6 +24,7 @@ export const usageSchema = z.object({
   /** Builds per day, by outcome. */
   builds: z.array(z.object({ date: z.string(), succeeded: z.number(), failed: z.number() })),
   bandwidthByProject: z.array(z.object({ projectId: z.string(), name: z.string(), bytes: z.number() })),
+  bandwidthSource: z.enum(["workspace-egress", "partial-workspace-egress", "runtime-proxy"]).default("runtime-proxy"),
   storageByKind: z.array(z.object({ kind: z.string(), bytes: z.number() })),
   /** Requests by weekday (Mon first) and hour of day, UTC — 7 rows × 24 columns. */
   trafficByHour: z.array(z.array(z.number()).length(24)).length(7),

@@ -552,6 +552,9 @@ func (r *IncusRuntime) Metrics(id string) (Metrics, error) {
 	var arr []map[string]any
 	if json.Unmarshal(out, &arr) == nil && len(arr) > 0 {
 		if state, ok := arr[0]["state"].(map[string]any); ok {
+			if pid, ok := state["pid"].(float64); ok {
+				m.NetworkOutBytes, m.NetworkCounterID = networkEgress(int(pid))
+			}
 			if cpu, ok := state["cpu"].(map[string]any); ok {
 				if usage, ok := cpu["usage"].(float64); ok {
 					m.CPUPct = usage

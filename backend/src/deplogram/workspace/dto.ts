@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { PLANS, type Plan } from '../types.js';
 
 export class WorkspaceDto {
   @ApiProperty({ example: 'ws_personal' })
@@ -10,6 +11,6 @@ export class WorkspaceDto {
   @ApiProperty({ example: 'personal' })
   kind: 'personal' | 'team';
 
-  @ApiProperty({ example: 'free' })
-  plan: 'free' | 'plus' | 'pro' | 'enterprise';
+  @ApiProperty({ example: 'free', enum: [...PLANS, 'plus', 'enterprise'] })
+  plan: Plan | 'plus' | 'enterprise';
 }

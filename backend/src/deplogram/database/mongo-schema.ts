@@ -46,7 +46,9 @@ export const MONGO_SCHEMA: Record<string, MongoIndexDefinition[]> = {
   storage_items: [
     { keys: { path: 1 }, options: { unique: true, name: 'storage_items_path_unique' } },
     { keys: { kind: 1, createdAt: -1 }, options: { name: 'storage_items_kind_created' } },
+    { keys: { objectKey: 1 }, options: { name: 'storage_items_object_key', unique: true, sparse: true } },
   ],
+  storage_object_gc: [{ keys: { after: 1 }, options: { name: 'storage_object_gc_due' } }],
   webhookEndpoints: [{ keys: { url: 1 }, options: { unique: true, name: "webhook_capture_url" } }],
   webhookRequests: [{ keys: { workspaceId: 1, receivedAt: -1 }, options: { name: "webhook_requests_workspace_received" } }],
   storage_links: [

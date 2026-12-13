@@ -1,11 +1,9 @@
 "use client"
 
-import * as React from "react"
-
-import { formatBytes, formatPercent } from "@/lib/format"
+import { formatStorageBytes, formatPercent } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { useUsage } from "@/features/usage/usage"
-import { SegmentedMeter, UsageMeter, limitTone } from "@/components/charts"
+import { useUsage, type UsageLimit } from "@/features/usage/usage"
+import { UsageMeter, limitTone } from "@/components/charts"
 
 function StorageMeter({ title, used, limit }: { title: string; used: number; limit: number }) {
   const ratio = limit > 0 ? used / limit : 0
@@ -20,41 +18,34 @@ function StorageMeter({ title, used, limit }: { title: string; used: number; lim
       </div>
       <UsageMeter used={used} limit={limit} label={title} />
       <p className="font-mono text-xs text-muted-foreground tabular-nums">
-        <span className="text-foreground">{formatBytes(used)}</span> of {limit > 0 ? formatBytes(limit) : "—"}
+        <span className="text-foreground">{formatStorageBytes(used)}</span> of {formatStorageBytes(limit)}
       </p>
     </div>
   )
 }
 
-/** Shows storage usage vs the workspace plan limit, split into build artifact storage and object storage. */
-export function StorageUsageBar({ className }: { className?: string }) {
-  const { data } = useUsage()
-
-  if (!data) return null
-
-  const buildArtifactLimit = data.limits.find((l) => l.id === "build_artifact_storage")
-  const objectLimit = data.limits.find((l) => l.id === "object_storage")
-  const storageByKind = (data.storageByKind ?? []).filter((s) => s.bytes > 0)
-
+export function StorageLimitMeters({ limits, className }: { limits: UsageLimit[]; className?: string }) {
   return (
-    <div className={cn("grid gap-3 rounded-2xl border border-border/70 bg-card p-3", className)}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <StorageMeter title="Build artifact storage" used={buildArtifactLimit?.used ?? 0} limit={buildArtifactLimit?.limit ?? 0} />
-        <StorageMeter title="Object storage" used={objectLimit?.used ?? 0} limit={objectLimit?.limit ?? 0} />
-      </div>
-
-      {storageByKind.length > 0 && (
-        <div className="surface-raised rounded-xl p-3.5">
-          <SegmentedMeter
-            segments={storageByKind.map((s) => ({
-              key: s.kind,
-              label: s.kind.charAt(0).toUpperCase() + s.kind.slice(1),
-              value: s.bytes,
-            }))}
-            format={(v) => formatBytes(v)}
-          />
-        </div>
-      )}
+    <div className={cn("grid gap-3", className)}>
+      {([
+        ["build_artifact_storage", "Build artifact storage"],
+        ["object_storage", "Object storage"],
+      ] as const).map(([id, title]) => {
+        const limit = limits.find((entry) => entry.id === id)
+        return limit
+          ? <StorageMeter key={id} title={title} used={limit.used} limit={limit.limit} />
+          : <p key={id} className="self-center text-xs text-muted-foreground">{title} usage is unavailable.</p>
+      })}
     </div>
   )
+}
+
+export function StorageUsageBar({ className }: { className?: string }) {
+  const { data } = useUsage()
+  return data ? (
+    <StorageLimitMeters
+      limits={data.limits}
+      className={cn("rounded-2xl border border-border/70 bg-card p-3 sm:grid-cols-2", className)}
+    />
+  ) : null
 }

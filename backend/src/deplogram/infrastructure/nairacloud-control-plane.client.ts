@@ -332,6 +332,23 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     return this.internalRequest('GET', path);
   }
 
+  async getArtifactStorage(workspaceId: string): Promise<{ bytes: number }> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/storage/artifacts`;
+    return this.internalRequest('GET', path);
+  }
+
+  async getWorkspaceEgress(workspaceId: string): Promise<{
+    periodStart: string;
+    bytes: number;
+    measuredInstances: number;
+    complete: boolean;
+  }> {
+    const organizationId = this.organizationIdForWorkspace(workspaceId);
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/telemetry/egress`;
+    return this.internalRequest('GET', path);
+  }
+
   async status(): Promise<NairaCloudControlPlaneStatus> {
     const checkedAt = new Date().toISOString();
     if (!this.isInternalConfigured()) {

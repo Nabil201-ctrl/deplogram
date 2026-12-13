@@ -3,7 +3,8 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
-import { formatBytes, formatCompact, formatNumber, formatPercent } from "@/lib/format"
+import { formatBytes, formatCompact, formatNumber, formatPercent, formatStorageBytes } from "@/lib/format"
+import { StorageLimitMeters } from "@/features/storage/components/storage-usage-bar"
 import { useUsage, useInfrastructureUsage, type Usage, type UsageLimit } from "@/features/usage/usage"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/app-shell/error-state"
@@ -15,7 +16,6 @@ import {
   Delta,
   DotProgressList,
   Heatmap,
-  SegmentedMeter,
   Stat,
   StatGroup,
   TickGauge,
@@ -41,7 +41,8 @@ const computeSeries: ChartSeries<"cpuPct">[] = [
   { key: "cpuPct", label: "CPU %", color: "chart-1" },
 ]
 
-function formatLimitValue(limit: Pick<UsageLimit, "unit">, value: number) {
+function formatLimitValue(limit: Pick<UsageLimit, "id" | "unit">, value: number) {
+  if (limit.id === "build_artifact_storage" || limit.id === "object_storage") return formatStorageBytes(value)
   if (limit.unit === "bytes") return formatBytes(value)
   if (limit.unit === "minutes") return `${formatNumber(value)} min`
   return formatNumber(value)
@@ -129,7 +130,6 @@ export function UsageOverview() {
   const failedBuilds = data ? sum(data.builds.map((d) => d.failed)) : 0
   const buildMinutes = limit("build_minutes")
   const bandwidth = limit("bandwidth")
-  const storage = limit("object_storage")
   const peak = data ? peakOf(data.trafficByHour) : null
   const hourlyAverage = data ? sum(data.trafficByHour.flat()) / (7 * 24) : 0
   const resetsIn = data ? daysUntil(data.period.end) : null
@@ -206,19 +206,27 @@ export function UsageOverview() {
           )}
         </ChartCard>
 
-        <ChartCard title="Recorded response bandwidth by project" icon="network" action={<span>This period</span>} loading={loading} skeletonHeight={220}>
+        <ChartCard title="Bandwidth" icon="network" action={<span>This period</span>} loading={loading} skeletonHeight={220}>
           {data && bandwidth && (
             <>
               <Headline value={formatBytes(bandwidth.used)} caption={`of ${formatBytes(bandwidth.limit)} included`} />
               <TickMeter value={bandwidth.used / bandwidth.limit} color={limitTone(bandwidth.used / bandwidth.limit).label === "ok" ? "chart-1" : "brand"} label="Bandwidth used" className="mt-5" />
-              {data.bandwidthByProject.length > 0 ? (
-                <DotProgressList
-                  className="mt-2"
-                  items={data.bandwidthByProject.map((p) => ({ key: p.projectId, label: p.name, value: p.bytes }))}
-                  format={(v) => formatBytes(v)}
-                />
-              ) : (
-                <p className="mt-3 text-xs text-muted-foreground">No response bytes recorded by the runtime proxy in this billing period.</p>
+              <p className="mt-3 text-xs text-muted-foreground">
+                {data.bandwidthSource === "workspace-egress"
+                  ? "Network egress from workspace instances, including traffic served through the edge."
+                  : data.bandwidthSource === "partial-workspace-egress"
+                    ? "Measured network egress. Some workspace instances or time windows have missing samples."
+                    : "Workspace egress is unavailable. This total covers recorded runtime proxy responses."}
+              </p>
+              {data.bandwidthByProject.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs text-muted-foreground">Runtime proxy responses by project</p>
+                  <DotProgressList
+                    className="mt-2"
+                    items={data.bandwidthByProject.map((p) => ({ key: p.projectId, label: p.name, value: p.bytes }))}
+                    format={(v) => formatBytes(v)}
+                  />
+                </div>
               )}
             </>
           )}
@@ -254,12 +262,7 @@ export function UsageOverview() {
 
         <div className="grid gap-4">
           <ChartCard title="Storage" icon="database" loading={loading} skeletonHeight={90}>
-            {data && storage && (
-              <>
-                <Headline value={formatBytes(storage.used)} caption={`of ${formatBytes(storage.limit)} · ${formatPercent(storage.used / storage.limit, 0)} used`} />
-                <SegmentedMeter segments={data.storageByKind.map((s) => ({ key: s.kind, label: s.kind, value: s.bytes }))} format={(v) => formatBytes(v)} />
-              </>
-            )}
+            {data && <StorageLimitMeters limits={data.limits} />}
           </ChartCard>
           <ChartCard title="Responses without a server error" icon="heart-pulse" action={<span>This period</span>} loading={loading} skeletonHeight={60}>
             {data &&

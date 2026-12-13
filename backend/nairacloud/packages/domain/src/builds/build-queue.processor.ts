@@ -112,7 +112,7 @@ export class BuildQueueProcessor extends WorkerHost {
 
 
   /**
-   * Deploy a pre-built immutable artifact from GridFS. The previous process
+   * Deploy a pre-built immutable artifact from storage. The previous process
    * and edge route stay live while the candidate is staged on a separate port.
    */
   private async runReleaseDeployment(
@@ -406,18 +406,21 @@ export class BuildQueueProcessor extends WorkerHost {
         }
 
         if (!hasBuiltArtifact) {
-          // Freeze the exact post-build filesystem into GridFS. A retry or
+          // Freeze the exact post-build filesystem into cluster storage. A retry or
           // rollback will restore these bytes rather than rebuilding source.
           const builtArchivePath = `/tmp/deplogram-${releaseKey}.release.tar.gz`;
-          await ssh.mustExec(
-            `tar -czf ${this.shellQuote(builtArchivePath)} --exclude='./.git' -C ${this.shellQuote(releaseDir)} .`,
-            120_000,
-          );
-          const builtArchive = await ssh.readFile(builtArchivePath);
-          const stored = await this.releases.storeBuiltArtifact(release, partnerId, builtArchive);
-          Object.assign(release, stored);
-          await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'succeeded', message: 'Immutable build artifact stored and checksum verified' });
-          await ssh.exec(`rm -f ${this.shellQuote(builtArchivePath)}`, 10_000, { enableGroqObserver: false });
+          try {
+            await ssh.mustExec(
+              `tar -czf ${this.shellQuote(builtArchivePath)} --exclude='./.git' -C ${this.shellQuote(releaseDir)} .`,
+              120_000,
+            );
+            const builtArchive = await ssh.readFile(builtArchivePath);
+            const stored = await this.releases.storeBuiltArtifact(release, partnerId, builtArchive);
+            Object.assign(release, stored);
+            await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'succeeded', message: 'Immutable build artifact stored and checksum verified' });
+          } finally {
+            await ssh.exec(`rm -f ${this.shellQuote(builtArchivePath)}`, 10_000, { enableGroqObserver: false }).catch(() => undefined);
+          }
         }
       }
 

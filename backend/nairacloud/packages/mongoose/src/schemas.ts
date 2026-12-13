@@ -807,6 +807,8 @@ const usageMetricSchema = new Schema(
     networkMb: { type: Number },
     networkInMb: { type: Number },
     networkOutMb: { type: Number },
+    networkOutBytes: { type: Number },
+    networkCounterId: { type: String },
     diskIoMb: { type: Number },
     pids: { type: Number },
     timestamp: { type: Date, default: Date.now },

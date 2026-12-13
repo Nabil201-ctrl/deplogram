@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from './../src/app.module.js';
 import { configureApp } from './../src/app-config.js';
+import type { PublicPlan } from './../src/deplogram/plans/plans.service.js';
 
 describe('NairaCloud dashboard API surface (frontend contract)', () => {
   let app: any;
@@ -70,17 +71,21 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
 
   it('GET /v1/plans returns the catalog without a session', async () => {
     const res = await agent.get('/v1/plans').expect(200);
-    expect(res.body.plans).toHaveLength(5);
-    expect(res.body.plans[0]).toMatchObject({ slug: 'free', priceNgn: 0 });
-    expect(res.body.plans[1]).toMatchObject({ slug: 'starter', priceNgn: 5_000 });
-    expect(res.body.plans[2]).toMatchObject({ slug: 'basic', priceNgn: 7_000 });
-    expect(res.body.plans[3]).toMatchObject({ slug: 'standard', priceNgn: 14_000 });
-    expect(res.body.plans[4]).toMatchObject({ slug: 'pro', priceNgn: 20_000 });
-    // Paid plans carry NairaCloud's base price plus NGN 1,000; Free stays free.
-    for (const plan of res.body.plans) {
-      expect(typeof plan.priceNgn).toBe('number');
-      expect(plan.priceNgn).toBeGreaterThanOrEqual(0);
-    }
+    expect(res.body.plans.map((plan: PublicPlan) => [
+      plan.slug,
+      plan.priceNgn,
+      plan.buildArtifactStorageGb,
+      plan.objectStorageGb,
+      plan.remainingStorageGb,
+      plan.totalStorageGb,
+      plan.bandwidthGb,
+    ])).toEqual([
+      ['free', 0, 2, 3, 0, 5, 0.5],
+      ['starter', 5_000, 5, 10, 5, 20, 5],
+      ['basic', 7_000, 10, 20, 10, 40, 50],
+      ['standard', 14_000, 20, 40, 20, 80, 500],
+      ['pro', 20_000, 25, 50, 25, 100, 500],
+    ]);
   });
 
   it('GET /v1/settings is 401 when signed out', async () => {
@@ -128,7 +133,7 @@ describe('NairaCloud dashboard API surface (frontend contract)', () => {
     const workspace = await agent.get('/v1/workspace').expect(200);
     expect(workspace.body).toMatchObject({
       kind: 'personal',
-      plan: expect.stringMatching(/^(free|plus|pro|enterprise)$/),
+      plan: 'free',
     });
 
     const projects = await agent.get('/v1/projects').expect(200);

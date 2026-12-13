@@ -19,16 +19,16 @@ const consequence: Record<UsageLimit["id"], { reached: string; near: string }> =
     near: "Builds pause when you reach the limit, until it resets.",
   },
   bandwidth: {
-    reached: "Traffic to your projects may be slowed until your limit resets.",
-    near: "Traffic may be slowed once you reach the limit, until it resets.",
+    reached: "Recorded traffic has used your monthly bandwidth allowance. It resets at the start of next month (UTC).",
+    near: "See the bandwidth meter for usage so far this month.",
   },
   build_artifact_storage: {
-    reached: "New builds are paused until old build artifacts are cleared or your plan is upgraded.",
+    reached: "Stored build artifacts have used your plan's allowance.",
     near: "Build artifact storage is nearly full.",
   },
   object_storage: {
-    reached: "File uploads are paused. Delete files you no longer need to make room.",
-    near: "File uploads pause once you reach the object storage limit.",
+    reached: "Delete files you no longer need to make room before uploading again.",
+    near: "Check the remaining space before uploading large files.",
   },
 }
 

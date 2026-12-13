@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import mongoose, { type ClientSession } from 'mongoose';
+import { UsageMetricModel } from './schemas';
 
 @Injectable()
 export class MongooseService implements OnModuleInit, OnModuleDestroy {
@@ -17,6 +18,10 @@ export class MongooseService implements OnModuleInit, OnModuleDestroy {
     if (mongoose.connection.readyState === 0) {
       await mongoose.connect(uri, { serverSelectionTimeoutMS: 15_000 });
     }
+    await UsageMetricModel.collection.createIndex(
+      { instanceId: 1, timestamp: 1, networkOutBytes: 1 },
+      { name: 'workspace_network_egress', partialFilterExpression: { networkOutBytes: { $exists: true } } },
+    );
     this.logger.log('connected to MongoDB');
   }
 

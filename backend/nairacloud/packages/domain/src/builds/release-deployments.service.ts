@@ -1,8 +1,7 @@
 import { ConflictException, Inject, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { GridFSBucket, ObjectId } from 'mongodb';
+import { ClusterObjectStore, ObjectStoreError } from '../cluster-object-store';
 import { createHash } from 'node:crypto';
-import { Readable } from 'node:stream';
-import { finished } from 'node:stream/promises';
 import { InstanceModel, PartnerProgramModel } from '@nairacloud/mongoose';
 import { MongooseService } from '@nairacloud/mongoose';
 import { ConfigService } from '@nestjs/config';
@@ -35,6 +34,7 @@ export interface SubmitReleaseInput {
 @Injectable()
 export class ReleaseDeploymentsService implements OnModuleInit {
   private readonly bucketName = 'deplogramReleaseArtifacts';
+  private readonly clusterObjects = new ClusterObjectStore('CLUSTER_ARTIFACT_BUCKET');
 
   constructor(
     private readonly mongoose: MongooseService,
@@ -48,10 +48,6 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     await db.collection('deplogramReleases').createIndex(
       { partnerId: 1, deploymentId: 1 },
       { unique: true, name: 'deplogram_release_partner_deployment_unique' },
-    );
-    await db.collection(`${this.bucketName}.files`).createIndex(
-      { 'metadata.partnerId': 1, 'metadata.deploymentId': 1, 'metadata.artifactKind': 1 },
-      { unique: true, name: 'deplogram_artifact_kind_unique' },
     );
     await db.collection('deplogramProjectRoutes').createIndex(
       { partnerId: 1, projectId: 1 },
@@ -423,6 +419,28 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     }, this.instanceUrl(instance, projectRoute?.routeLabel ?? release.routeLabel));
   }
 
+  async storedArtifactBytesForOwner(partnerId: string, ownerUserId: string): Promise<number> {
+    // Released instances may still own retained build artifacts.
+    const instances = await InstanceModel.find({ partnerId, userId: ownerUserId }).select({ _id: 1 }).lean();
+    if (instances.length === 0) return 0;
+
+    const [usage] = await this.db().collection('deplogramReleases').aggregate<{ bytes: number }>([
+      { $match: { partnerId, instanceId: { $in: instances.map((instance) => String(instance._id)) }, artifactFileId: { $type: 'string' } } },
+      // Multiple releases can reference one artifact after a rollback.
+      { $group: { _id: '$artifactFileId', size: { $max: '$artifactBytes' } } },
+      { $set: { legacyId: { $convert: { input: '$_id', to: 'objectId', onError: null } } } },
+      { $lookup: { from: `${this.bucketName}.files`, localField: 'legacyId', foreignField: '_id', as: 'file' } },
+      { $group: { _id: null, bytes: { $sum: {
+        $cond: [
+          { $eq: ['$legacyId', null] },
+          '$size',
+          { $ifNull: [{ $arrayElemAt: ['$file.length', 0] }, 0] },
+        ],
+      } } } },
+    ]).toArray();
+    return usage?.bytes ?? 0;
+  }
+
   async getArtifact(release: any): Promise<Buffer> {
     if (!release.artifactFileId || !release.artifactSha256) {
       throw new Error('A built immutable release artifact is not available');
@@ -438,13 +456,59 @@ export class ReleaseDeploymentsService implements OnModuleInit {
   }
 
   private async readVerifiedArtifact(fileId: string, expectedSha256: string): Promise<Buffer> {
-    const stream = this.bucket().openDownloadStream(this.objectId(fileId));
-    const chunks: Buffer[] = [];
-    for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    const buffer = Buffer.concat(chunks);
+    let buffer: Buffer;
+    if (fileId.startsWith('cluster:')) {
+      buffer = await this.clusterObjects.get(fileId.slice('cluster:'.length));
+    } else {
+      const id = this.objectId(fileId);
+      const file = await this.db().collection(`${this.bucketName}.files`).findOne(
+        { _id: id },
+        { projection: { 'metadata.clusterObjectKey': 1 } },
+      );
+      if (typeof file?.metadata?.clusterObjectKey === 'string') {
+        buffer = await this.clusterObjects.get(file.metadata.clusterObjectKey);
+      } else {
+        const stream = this.bucket().openDownloadStream(id);
+        const chunks: Buffer[] = [];
+        for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        buffer = Buffer.concat(chunks);
+      }
+    }
     const actualSha = createHash('sha256').update(buffer).digest('hex');
     if (actualSha !== expectedSha256) throw new Error('Stored release artifact failed SHA-256 verification');
     return buffer;
+  }
+
+  private artifactKey(partnerId: string, deploymentId: string, kind: 'source' | 'release'): string {
+    const owner = createHash('sha256').update(partnerId).digest('hex');
+    const deployment = createHash('sha256').update(deploymentId).digest('hex');
+    return `artifacts/${owner}/${deployment}/${kind}.tar.gz`;
+  }
+
+  private legacyArtifact(partnerId: string, deploymentId: string, kind: 'source' | 'release') {
+    return this.db().collection(`${this.bucketName}.files`).findOne({
+      'metadata.partnerId': partnerId,
+      'metadata.deploymentId': deploymentId,
+      'metadata.artifactKind': kind,
+      'metadata.immutable': true,
+    });
+  }
+
+  private async putImmutableArtifact(key: string, buffer: Buffer, checksum: string): Promise<string> {
+    let conflict: ObjectStoreError | undefined;
+    try {
+      await this.clusterObjects.put(key, buffer, checksum);
+    } catch (error) {
+      if (!(error instanceof ObjectStoreError) || ![409, 412].includes(error.status)) throw error;
+      conflict = error;
+    }
+    const stored = await this.clusterObjects.head(key);
+    if (!stored) throw conflict ?? new Error('Stored build artifact could not be confirmed.');
+    if (stored.checksum !== checksum || stored.size !== buffer.length) {
+      if (conflict) throw new ConflictException('A different immutable artifact already exists for this deployment');
+      throw new Error('Stored build artifact size or checksum metadata did not match.');
+    }
+    return `cluster:${key}`;
   }
 
   private async storeSourceArtifact(
@@ -453,37 +517,15 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     buffer: Buffer,
     sha256: string,
   ): Promise<string> {
-    const files = this.db().collection(`${this.bucketName}.files`);
-    const filter = {
-      'metadata.partnerId': partnerId,
-      'metadata.deploymentId': deploymentId,
-      'metadata.artifactKind': 'source',
-      'metadata.immutable': true,
-    };
-    const existing = await files.findOne(filter);
-    if (existing) {
-      if (existing.metadata?.sha256 !== sha256) {
+    const legacy = await this.legacyArtifact(partnerId, deploymentId, 'source');
+    if (legacy) {
+      if (legacy.metadata?.sha256 !== sha256) {
         throw new ConflictException('A different immutable source artifact already exists for this deployment');
       }
-      await this.readVerifiedArtifact(String(existing._id), sha256);
-      return String(existing._id);
+      await this.readVerifiedArtifact(String(legacy._id), sha256);
+      return String(legacy._id);
     }
-
-    const fileId = new ObjectId();
-    const upload = this.bucket().openUploadStreamWithId(fileId, `${deploymentId}.tar.gz`, {
-      metadata: { partnerId, deploymentId, sha256, artifactKind: 'source', immutable: true },
-    });
-    try {
-      Readable.from([buffer]).pipe(upload);
-      await finished(upload);
-      return fileId.toHexString();
-    } catch (error) {
-      // A concurrent idempotent request may win the unique metadata index.
-      const raced = await files.findOne(filter);
-      if (!raced || raced.metadata?.sha256 !== sha256) throw error;
-      await this.readVerifiedArtifact(String(raced._id), sha256);
-      return String(raced._id);
-    }
+    return this.putImmutableArtifact(this.artifactKey(partnerId, deploymentId, 'source'), buffer, sha256);
   }
 
   async findStoredBuiltArtifact(release: any, partnerId: string): Promise<{
@@ -491,24 +533,17 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     artifactSha256: string;
     artifactBytes: number;
   } | null> {
-    const existing = await this.db().collection(`${this.bucketName}.files`).findOne({
-      'metadata.partnerId': partnerId,
-      'metadata.deploymentId': release.deploymentId,
-      'metadata.artifactKind': 'release',
-      'metadata.immutable': true,
-    });
-    if (!existing) return null;
-    const artifactFileId = String(existing._id);
-    const artifactSha256 = String(existing.metadata?.sha256 ?? '');
+    const legacy = await this.legacyArtifact(partnerId, release.deploymentId, 'release');
+    const key = this.artifactKey(partnerId, release.deploymentId, 'release');
+    const stored = legacy ? undefined : await this.clusterObjects.head(key);
+    if (!legacy && !stored) return null;
+    const artifactFileId = legacy ? String(legacy._id) : `cluster:${key}`;
+    const artifactSha256 = String(legacy?.metadata?.sha256 ?? stored?.checksum ?? '');
     if (!/^[a-f0-9]{64}$/i.test(artifactSha256)) {
       throw new Error('Stored built artifact is missing its SHA-256 metadata');
     }
     const verified = await this.readVerifiedArtifact(artifactFileId, artifactSha256);
-    const artifact = {
-      artifactFileId,
-      artifactSha256,
-      artifactBytes: verified.length,
-    };
+    const artifact = { artifactFileId, artifactSha256, artifactBytes: verified.length };
     await this.update(String(release._id), partnerId, artifact);
     return artifact;
   }
@@ -522,40 +557,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       throw new Error('Built release artifact must be between 1 byte and 512 MiB');
     }
     const artifactSha256 = createHash('sha256').update(buffer).digest('hex');
-    const existing = await this.db().collection(`${this.bucketName}.files`).findOne({
-      'metadata.partnerId': partnerId,
-      'metadata.deploymentId': release.deploymentId,
-      'metadata.artifactKind': 'release',
-    });
-    if (existing) {
-      if (existing.metadata?.sha256 !== artifactSha256) {
-        throw new Error('A different immutable built artifact already exists for this deployment');
-      }
-      const artifact = {
-        artifactFileId: String(existing._id),
-        artifactSha256,
-        artifactBytes: buffer.length,
-      };
-      await this.update(String(release._id), partnerId, artifact);
-      return artifact;
+    const legacy = await this.legacyArtifact(partnerId, release.deploymentId, 'release');
+    if (legacy && legacy.metadata?.sha256 !== artifactSha256) {
+      throw new ConflictException('A different immutable built artifact already exists for this deployment');
     }
-    const fileId = new ObjectId();
-    const upload = this.bucket().openUploadStreamWithId(fileId, `${release.deploymentId}.release.tar.gz`, {
-      metadata: {
-        partnerId,
-        deploymentId: release.deploymentId,
-        sha256: artifactSha256,
-        artifactKind: 'release',
-        immutable: true,
-      },
-    });
-    Readable.from([buffer]).pipe(upload);
-    await finished(upload);
-    const artifact = {
-      artifactFileId: fileId.toHexString(),
-      artifactSha256,
-      artifactBytes: buffer.length,
-    };
+    const artifactFileId = legacy
+      ? String(legacy._id)
+      : await this.putImmutableArtifact(this.artifactKey(partnerId, release.deploymentId, 'release'), buffer, artifactSha256);
+    const artifact = { artifactFileId, artifactSha256, artifactBytes: buffer.length };
     await this.update(String(release._id), partnerId, artifact);
     return artifact;
   }

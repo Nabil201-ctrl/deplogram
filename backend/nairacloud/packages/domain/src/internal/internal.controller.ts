@@ -67,6 +67,8 @@ class MetricsPushDto {
   @IsNumber() networkMb!: number;
   @IsOptional() @IsNumber() networkInMb?: number;
   @IsOptional() @IsNumber() networkOutMb?: number;
+  @IsOptional() @IsNumber() networkOutBytes?: number;
+  @IsOptional() @IsString() networkCounterId?: string;
   @IsOptional() @IsNumber() diskIoMb?: number;
   @IsOptional() @IsNumber() pids?: number;
 }

@@ -173,26 +173,6 @@ export class StorageService {
     return this.db.deleteStorageItems(paths.map((path) => this.full(workspaceId, path)));
   }
 
-  // ── retention ──────────────────────────────────────────────────────────────
-
-  /** Delete build artifacts older than 30 days. Returns how many bytes were freed. */
-  async cleanupOldBuildArtifacts(userId: string): Promise<{ deleted: number; freed: number }> {
-    const workspaceId = await this.scope(userId);
-    const prefix = `${workspaceId}/`;
-    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-
-    const all = await this.db.searchStorage('');
-    const old = all
-      .filter((item) => item.path.startsWith(prefix) && item.kind === 'file' && item.path.includes('/build/'))
-      .filter((item) => new Date(item.createdAt).getTime() < cutoff);
-
-    const paths = old.map((item) => item.path);
-    if (paths.length === 0) return { deleted: 0, freed: 0 };
-
-    const result = await this.db.deleteStorageItems(paths);
-    return { deleted: result.deleted, freed: result.freed };
-  }
-
   async preview(userId: string, path: string) {
     const workspaceId = await this.scope(userId);
     const result = await this.db.previewStorage(this.full(workspaceId, path));

@@ -57,16 +57,18 @@ describe('workspace-scoped internal release operations', () => {
       submit: jest.fn().mockResolvedValue({ id: 'release_1' }),
       get: jest.fn().mockResolvedValue({ id: 'release_1' }),
       rollback: jest.fn().mockResolvedValue({ id: 'rollback_1' }),
+      storedArtifactBytesForOwner: jest.fn().mockResolvedValue(42),
     };
+    const usage = { workspaceEgress: jest.fn().mockResolvedValue({ bytes: 42, measuredInstances: 1 }) };
     const controller = new PlatformInternalController(
       { get: jest.fn().mockReturnValue(false) } as any,
       {} as any,
-      {} as any,
+      usage as any,
       releases as any,
       {} as any,
     );
     jest.spyOn(controller as any, 'context').mockResolvedValue(workspaceContext);
-    return { controller, releases };
+    return { controller, releases, usage };
   }
 
   it('submits a release under the resolved workspace principal', async () => {
@@ -105,6 +107,26 @@ describe('workspace-scoped internal release operations', () => {
       'dep_rollback_1',
       'workspace-principal-1',
     );
+  });
+
+  it('scopes artifact storage totals to the resolved workspace principal', async () => {
+    const { controller, releases } = controllerWithReleaseMocks();
+
+    await expect(controller.getArtifactStorage('workspace_1', 'org_1')).resolves.toEqual({ bytes: 42 });
+    expect(releases.storedArtifactBytesForOwner).toHaveBeenCalledWith(
+      'deplogram-platform',
+      'workspace-principal-1',
+    );
+  });
+
+  it('scopes network egress totals to the resolved workspace principal', async () => {
+    const { controller, usage } = controllerWithReleaseMocks();
+
+    await expect(controller.telemetryEgress('workspace_1', 'org_1')).resolves.toEqual({ bytes: 42, measuredInstances: 1 });
+    expect(usage.workspaceEgress).toHaveBeenCalledWith({
+      partnerId: 'deplogram-platform',
+      userId: 'workspace-principal-1',
+    });
   });
 });
 

@@ -78,7 +78,7 @@ func reportInstanceMetrics(client *http.Client, cfg config.Config, nodeID string
 			log.Printf("metrics %s: %v", instanceID, err)
 			continue
 		}
-		body, _ := json.Marshal(map[string]any{
+		sample := map[string]any{
 			"instanceId":   instanceID,
 			"cpuPct":       m.CPUPct,
 			"ramMb":        m.RAMMb,
@@ -88,7 +88,12 @@ func reportInstanceMetrics(client *http.Client, cfg config.Config, nodeID string
 			"networkOutMb": m.NetworkOutMb,
 			"diskIoMb":     m.DiskIoMb,
 			"pids":         m.PIDs,
-		})
+		}
+		if m.NetworkOutBytes != nil {
+			sample["networkOutBytes"] = *m.NetworkOutBytes
+			sample["networkCounterId"] = nodeID + ":" + m.NetworkCounterID
+		}
+		body, _ := json.Marshal(sample)
 		resp, err := signedWithRetry(client, cfg, http.MethodPost, "/internal/nodes/"+nodeID+"/metrics", body, 3)
 		if err != nil {
 			log.Printf("metrics push %s: %v", instanceID, err)

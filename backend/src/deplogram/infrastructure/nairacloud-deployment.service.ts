@@ -130,7 +130,7 @@ export class NairaCloudDeploymentService {
       return { releaseId: null, status: 'PROVISIONING' };
     }
     const resource = readiness;
-    const isCodepadRepo = project.repository.startsWith('codepad_') || project.repository.startsWith('pad_');
+    const isCodepadRepo = typeof project.repository === 'string' && (project.repository.startsWith('codepad_') || project.repository.startsWith('pad_'));
     let repository;
     if (!isCodepadRepo) {
       repository = (await db.getRepositories(userId)).find(

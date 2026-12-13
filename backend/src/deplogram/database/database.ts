@@ -538,10 +538,6 @@ export abstract class Database {
 
   abstract getStorageUsage(workspaceId: string): Promise<number>;
 
-  abstract getBuildArtifactStorageUsage(workspaceId: string): Promise<number>;
-
-  abstract getObjectStorageUsage(workspaceId: string): Promise<number>;
-
   // ── webhooks ─────────────────────────────────────────────────────────────────
 
   abstract findWebhookWorkspace(url: string): Promise<string | undefined>;

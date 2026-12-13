@@ -65,12 +65,11 @@ export const DEPLOYMENT_IN_PROGRESS: readonly DeploymentState[] = [
 
 // ── Accounts, workspace and plans ──────────────────────────────────────────────
 
-export type Plan = 'free' | 'starter' | 'basic';
+export const PLANS = ['free', 'starter', 'basic', 'standard', 'pro'] as const;
+export type Plan = (typeof PLANS)[number];
 
 export type UsageLimitId =
   'active_deployments' | 'build_minutes' | 'bandwidth' | 'build_artifact_storage' | 'object_storage';
-
-export const PLANS: readonly Plan[] = ['free', 'starter', 'basic'];
 
 export interface User {
   id: string;
@@ -482,6 +481,7 @@ export interface Usage {
   /** Builds per day, by outcome. */
   builds: { date: string; succeeded: number; failed: number }[];
   bandwidthByProject: { projectId: string; name: string; bytes: number }[];
+  bandwidthSource: 'workspace-egress' | 'partial-workspace-egress' | 'runtime-proxy';
   storageByKind: { kind: string; bytes: number }[];
   /** Requests by weekday (Mon first) and hour of day, UTC — 7 rows × 24 columns. */
   trafficByHour: number[][];

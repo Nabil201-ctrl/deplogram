@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { spawn } from 'child_process';
+import { createHash } from 'node:crypto';
 import { aes256GcmDecrypt, AppError, AUTO_BACKUP_PRICE_NGN } from '@nairacloud/common';
 import {
   InstanceModel,
@@ -19,6 +20,7 @@ import type { PricingLine, PlanQuote } from '../pricing/pricing.types';
 import { billableResources, peaksFromSamples } from './resources';
 import { paygRatesFromEnv } from './payg-rates';
 import { trafficGbFromCumulativeMb } from './traffic';
+import { monthlyWorkspaceEgress } from './workspace-egress';
 import { injectRedis } from '../redis/redis.module';
 import { Redis } from 'ioredis';
 
@@ -41,6 +43,19 @@ export class UsageService {
   /** Public platform PAYG rates (NGN) from .env for the dashboard. */
   paygRates() {
     return paygRatesFromEnv(this.config);
+  }
+
+  async workspaceEgress(scope: Record<string, unknown>) {
+    const now = new Date();
+    const month = now.toISOString().slice(0, 7);
+    const scopeKey = createHash('sha256').update(JSON.stringify(scope)).digest('hex');
+    const key = `usage:workspace-egress:${month}:${scopeKey}`;
+    const cached = await this.redis.get(key).catch(() => null);
+    if (cached) return JSON.parse(cached) as Awaited<ReturnType<typeof monthlyWorkspaceEgress>>;
+
+    const usage = await monthlyWorkspaceEgress(scope, now);
+    await this.redis.set(key, JSON.stringify(usage), 'EX', 120).catch(() => undefined);
+    return usage;
   }
 
   /** Fleet + nested service health for the usage dashboard panel. */
@@ -528,6 +543,8 @@ export class UsageService {
       networkMb: number;
       networkInMb?: number;
       networkOutMb?: number;
+      networkOutBytes?: number;
+      networkCounterId?: string;
       diskIoMb?: number;
       pids?: number;
     },

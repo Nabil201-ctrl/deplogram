@@ -158,3 +158,23 @@ These predate the `/v1` API and are handy while working on the platform itself:
 - `POST /utils/webhook/test`, `/utils/webhook/received`, `/utils/webhook/clear`
 - `POST /utils/image/transform`, `/utils/image/compress`, `/utils/image/convert`
 - `POST /utils/qr/generate` (a PNG buffer)
+
+## Cluster file storage
+
+Configure `CLUSTER_S3_ENDPOINT`, `CLUSTER_S3_REGION`, `CLUSTER_S3_ACCESS_KEY_ID`
+and `CLUSTER_S3_SECRET_ACCESS_KEY` for the private S3-compatible service on
+your cluster. Pre-create `CLUSTER_UPLOAD_BUCKET` for Deplogram and
+`CLUSTER_ARTIFACT_BUCKET` for NairaCloud. The Deplogram API needs upload
+bucket read, write and delete access. The NairaCloud API and workers need
+artifact bucket read and write access, plus permission to detect missing keys
+via a scoped bucket list permission. Both backends must be able to reach the
+object endpoint. Keep both buckets private.
+
+Run the migration previews against the intended database after configuring the
+buckets. On Deplogram, build the backend and run
+`node dist/deplogram/storage/migrate-uploads.js`. On NairaCloud, run
+`npx ts-node scripts/migrate-release-artifacts.ts` from the backend directory.
+After deploying the new readers to all API and worker instances and draining
+any in-flight legacy reads, append `--apply`. The scripts verify the stored
+bytes before removing MongoDB payloads. Release IDs and share links continue
+to refer to their existing metadata.

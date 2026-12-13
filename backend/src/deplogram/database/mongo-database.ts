@@ -1,5 +1,5 @@
 import { githubCallbackUrl } from '../git/github-oauth.js';
-import { randomBytes as secureRandomBytes } from 'node:crypto';
+import { createHash, randomBytes as secureRandomBytes } from 'node:crypto';
 /**
  * MongoDB implementation of the `Database` abstraction.
  *
@@ -12,13 +12,15 @@ import { spawn } from 'child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'path';
 
-import { Injectable, Logger, BadGatewayException, BadRequestException, NotFoundException } from '@nestjs/common';
-import { Binary, MongoClient, type Db } from 'mongodb';
+import { Injectable, Logger, BadGatewayException, BadRequestException, ConflictException, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
+import { Binary, MongoClient, MongoServerError, type ClientSession, type Db } from 'mongodb';
 import * as bcrypt from 'bcryptjs';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 
 import { Database, type AuthResult, type SessionInfo } from './database.js';
 import { MONGO_SCHEMA } from './mongo-schema.js';
+import { objectStorageLimitBytes } from '../plans/plans.service.js';
+import { ClusterObjectStore, ObjectStoreError } from '../storage/cluster-object-store.js';
 import type { CodePad, CodePadFile, CodePadMetrics, CodePadRunLogLine, CodePadSummary, DeployPadResult } from './database.js';
 import { detectGitHubRuntime, detectRuntime, emptyDetection, normalizeRootDirectory } from '../git/runtime-detection.js';
 import type { DetectableFile } from '../git/runtime-detection.js';
@@ -333,6 +335,7 @@ export class MongoDatabase implements Database {
   private db: Db | null = null;
   private connected = false;
   private readonly childProcesses = new Map<string, { stop: () => void }>();
+  private readonly clusterObjects = new ClusterObjectStore('CLUSTER_UPLOAD_BUCKET');
 
   private collection(name: string): any {
     if (!this.db) throw new Error('Mongo not connected');
@@ -2203,13 +2206,11 @@ export class MongoDatabase implements Database {
     const exists = path === '' || (await coll.findOne({ path, kind: 'folder' })) != null;
     if (!exists) return undefined;
     const prefix = path === '' ? '' : `${path}/`;
-    const docs = await coll.find({ path: { $regex: `^${escapeRegex(prefix)}` } }).toArray();
-    const items: StorageItem[] = [];
-    for (const doc of docs) {
-      const rel = doc.path.slice(prefix.length);
-      if (rel === '' || rel.includes('/')) continue;
-      items.push(this.storageDocToItem(doc));
-    }
+    const docs: Record<string, unknown>[] = await coll.find(
+      { path: { $regex: `^${escapeRegex(prefix)}[^/]+$` } },
+      { projection: { bytes: 0 } },
+    ).toArray();
+    const items = docs.map((doc) => this.storageDocToItem(doc));
     const publicFrom = await this.storagePublicFrom(path);
     return { path, items, public: publicFrom != null, publicFrom };
   }
@@ -2259,33 +2260,84 @@ export class MongoDatabase implements Database {
     bytes: ArrayBuffer,
     workspaceId: string,
   ): Promise<StorageItem | undefined> {
-    const link = await this.collection('storage_links').findOneAndDelete({
+    if (!this.client) throw new ServiceUnavailableException('Storage database is unavailable.');
+    const uploadFilter = () => ({
       token,
       kind: { $ne: 'share' },
       path: { $regex: `^${escapeRegex(workspaceId + '/')}` },
       size: bytes.byteLength,
       expiresAt: { $gt: isoNow() },
     });
-    if (!link) return undefined;
-    const { path, size, contentType } = link;
-    const now = isoNow();
-    const file = {
-      _id: newId('file'),
-      path,
-      kind: 'file' as const,
-      name: path.split('/').pop()!,
-      size,
-      contentType,
-      items: null,
-      createdAt: now,
-      updatedAt: now,
-      thumbnailUrl: null,
-      public: false,
-      publicUrl: null,
-      bytes: bytes ? Buffer.from(bytes) : null,
-    };
-    await this.collection('storage_items').insertOne(file);
-    return this.storageDocToItem(file);
+    const links = this.collection('storage_links');
+    if (!(await links.findOne(uploadFilter(), { projection: { _id: 1 } }))) return undefined;
+    await this.drainStorageObjectGarbage();
+    const fileId = newId('file');
+    const objectKey = `uploads/${workspaceId}/${fileId}`;
+    const garbage = this.collection('storage_object_gc');
+    // Keep an entry until the metadata transaction commits so interrupted uploads can be reclaimed.
+    await garbage.insertOne({ _id: objectKey, after: new Date(Date.now() + 10 * 60 * 1000) });
+    const payload = Buffer.from(bytes);
+    const checksum = createHash('sha256').update(payload).digest('hex');
+    await this.clusterObjects.put(objectKey, payload, checksum);
+    const stored = await this.clusterObjects.head(objectKey);
+    if (!stored || stored.size !== payload.length || stored.checksum !== checksum) {
+      throw new BadGatewayException('The cluster could not confirm the stored file.');
+    }
+
+    try {
+      return await this.client.withSession((session) => session.withTransaction(async () => {
+        const link = await links.findOne(uploadFilter(), { session });
+        if (!link) return undefined;
+
+        // Updating the same workspace document serializes competing uploads and plan changes.
+        const workspace = await this.collection('workspaces').findOneAndUpdate(
+          { id: workspaceId },
+          { $inc: { storageQuotaRevision: 1 } },
+          { session, projection: { plan: 1 } },
+        );
+        if (!workspace) return undefined;
+        const used = await this.getStorageUsage(workspaceId, session);
+        if (used + bytes.byteLength > objectStorageLimitBytes(workspace.plan)) {
+          throw new UnprocessableEntityException('Not enough space left on your plan for this file.');
+        }
+
+        const { path, contentType } = link;
+        const files = this.collection('storage_items');
+        const parentPath = path.slice(0, path.lastIndexOf('/'));
+        if (!(await files.findOne({ path: parentPath, kind: 'folder' }, { session, projection: { _id: 1 } }))) {
+          throw new NotFoundException('That folder no longer exists.');
+        }
+        const now = isoNow();
+        const file = {
+          _id: fileId,
+          path,
+          kind: 'file' as const,
+          name: path.split('/').pop()!,
+          size: stored.size,
+          contentType,
+          items: null,
+          createdAt: now,
+          updatedAt: now,
+          thumbnailUrl: null,
+          public: false,
+          publicUrl: null,
+          objectKey,
+        };
+        const reservation = await garbage.deleteOne({ _id: objectKey, deleting: { $ne: true } }, { session });
+        if (reservation.deletedCount !== 1) return undefined;
+        await files.insertOne(file, { session });
+        await links.deleteOne({ _id: link._id }, { session });
+        return this.storageDocToItem(file);
+      }));
+    } catch (error) {
+      if (error instanceof MongoServerError && error.code === 11000) {
+        throw new ConflictException("There's already something with that name here.");
+      }
+      if (error instanceof MongoServerError && error.code === 20 && error.message.includes('Transaction numbers are only allowed')) {
+        throw new ServiceUnavailableException('Storage uploads require a MongoDB replica set or sharded cluster.');
+      }
+      throw error;
+    }
   }
 
   async createStorageUpload(
@@ -2293,8 +2345,11 @@ export class MongoDatabase implements Database {
     size: number,
     contentType: string,
   ): Promise<{ uploadUrl: string } | undefined> {
-    const used = await this.getStorageUsage(path.split('/')[0]);
-    if (used + size > 256 * 1024 * 1024) return undefined;
+    const workspaceId = path.split('/')[0];
+    const workspace = await this.collection('workspaces').findOne({ id: workspaceId }, { projection: { plan: 1 } });
+    if (!workspace || await this.getStorageUsage(workspaceId) + size > objectStorageLimitBytes(workspace.plan)) {
+      return undefined;
+    }
     const token = `upt_${secureRandomBytes(24).toString('base64url')}`;
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     await this.collection('storage_links').insertOne({
@@ -2356,18 +2411,67 @@ export class MongoDatabase implements Database {
 
   async deleteStorageItems(paths: string[]): Promise<{ deleted: number; freed: number }> {
     const coll = this.collection('storage_items');
+    const garbage = this.collection('storage_object_gc');
     let deleted = 0;
     let freed = 0;
-    for (const p of paths) {
-      const prefix = `${p}/`;
-      const docs = await coll.find({ path: { $regex: `^${escapeRegex(p === '' ? '' : prefix)}` } }).toArray();
-      for (const doc of docs) {
-        if (doc.kind === 'file' && doc.bytes) freed += doc.bytes.length;
-        await coll.deleteOne({ _id: doc._id });
+    for (const path of paths) {
+      const filter = path === '' ? {} : {
+        $or: [{ path }, { path: { $regex: `^${escapeRegex(path)}/` } }],
+      };
+      const cursor = coll.find(filter, { projection: { _id: 1, path: 1, objectKey: 1 } });
+      for await (const doc of cursor) {
+        if (typeof doc.objectKey === 'string') {
+          await garbage.updateOne({ _id: doc.objectKey }, { $setOnInsert: { after: new Date() } }, { upsert: true });
+        }
+        const removed = await coll.findOneAndDelete(
+          { _id: doc._id, path: doc.path },
+          { projection: { kind: 1, size: 1 } },
+        );
+        if (!removed) continue;
+        if (removed.kind === 'file') freed += removed.size ?? 0;
         deleted += 1;
       }
     }
+    await this.drainStorageObjectGarbage();
     return { deleted, freed };
+  }
+
+  private async drainStorageObjectGarbage(): Promise<void> {
+    try {
+      const garbage = this.collection('storage_object_gc');
+      const entries = await garbage.find({ after: { $lte: new Date() } }).sort({ after: 1 }).limit(5).toArray();
+      await Promise.all(entries.map(async ({ _id: key }: { _id: string }) => {
+        const retryAfter = new Date(Date.now() + 5 * 60 * 1000);
+        const claim = await garbage.findOneAndUpdate(
+          { _id: key, after: { $lte: new Date() } },
+          { $set: { deleting: true, after: retryAfter } },
+        );
+        if (!claim) return;
+        try {
+          if (await this.collection('storage_items').findOne({ objectKey: key }, { projection: { _id: 1 } })) {
+            return;
+          }
+          await this.clusterObjects.delete(key);
+          await garbage.deleteOne({ _id: key });
+        } catch {
+          this.logger.warn('Cluster object cleanup will retry.');
+        }
+      }));
+    } catch {
+      this.logger.warn('Could not process cluster object cleanup.');
+    }
+  }
+
+  private async readStorageBytes(doc: { objectKey?: string; bytes?: Buffer | Binary }): Promise<Buffer | null> {
+    if (doc.objectKey) {
+      try {
+        return await this.clusterObjects.get(doc.objectKey);
+      } catch (error) {
+        if (error instanceof ObjectStoreError && error.status === 404) return null;
+        throw error;
+      }
+    }
+    return doc.bytes instanceof Binary ? Buffer.from(doc.bytes.value()) : doc.bytes ?? null;
   }
 
   async previewStorage(
@@ -2376,7 +2480,12 @@ export class MongoDatabase implements Database {
     const doc = await this.collection('storage_items').findOne({ path, kind: 'file' });
     if (!doc) return undefined;
     const contentType = doc.contentType ?? '';
-    const bytes = doc.bytes instanceof Binary ? Buffer.from(doc.bytes.value()) : doc.bytes;
+    const previewable = contentType.startsWith('text/') || contentType.includes('json') ||
+      /^(image\/(png|jpeg|gif|webp|avif)|audio\/(mpeg|ogg|wav)|video\/(mp4|webm))$/.test(contentType);
+    if (!previewable || (doc.objectKey && doc.size > 8 * 1024 * 1024)) {
+      return { url: null, text: null, truncated: false };
+    }
+    const bytes = await this.readStorageBytes(doc);
     if (contentType.startsWith('text/') || contentType.includes('json')) {
       const text = bytes?.toString('utf8') ?? '';
       return { url: null, text: text.slice(0, 10_000), truncated: text.length > 10_000 };
@@ -2393,7 +2502,7 @@ export class MongoDatabase implements Database {
   ): Promise<{ bytes: Buffer | null; contentType: string | null; name: string | null } | undefined> {
     const doc = await this.collection('storage_items').findOne({ path, kind: 'file' });
     if (!doc) return undefined;
-    const bytes = doc.bytes instanceof Binary ? Buffer.from(doc.bytes.value()) : doc.bytes;
+    const bytes = await this.readStorageBytes(doc);
     return { bytes: bytes ?? null, contentType: doc.contentType ?? null, name: doc.name ?? null };
   }
 
@@ -2456,44 +2565,12 @@ export class MongoDatabase implements Database {
     return null;
   }
 
-  private async storageUsedBytes(): Promise<number> {
-    const pipeline = [
-      { $match: { kind: 'file' } },
-      { $group: { _id: null, total: { $sum: { $ifNull: ['$size', 0] } } } },
-    ];
-    const result = await this.collection('storage_items').aggregate(pipeline).toArray();
-    return result[0]?.total ?? 0;
-  }
-
-  async getStorageUsage(workspaceId: string): Promise<number> {
-    const prefix = `${workspaceId}/`;
-    const result = await this.collection('storage').aggregate([
-      { $match: { path: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } } },
-      { $group: { _id: null, total: { $sum: '$size' } } },
-    ]).toArray();
-    return result.length > 0 ? result[0].total : 0;
-  }
-
-  async getBuildArtifactStorageUsage(workspaceId: string): Promise<number> {
-    const prefix = `${workspaceId}/`;
-    // User files are stored in storage_items. The old `storage` collection was
-    // never populated by the StorageService, which made both storage meters
-    // permanently report zero on Mongo-backed deployments.
-    const result = await this.collection('storage_items').aggregate([
-      { $match: { path: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } } },
-      { $match: { path: /\/build\// } },
-      { $group: { _id: null, total: { $sum: '$size' } } },
-    ]).toArray();
-    return result.length > 0 ? result[0].total : 0;
-  }
-
-  async getObjectStorageUsage(workspaceId: string): Promise<number> {
+  async getStorageUsage(workspaceId: string, session?: ClientSession): Promise<number> {
     const prefix = `${workspaceId}/`;
     const result = await this.collection('storage_items').aggregate([
-      { $match: { path: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } } },
-      { $match: { path: { $not: /\/build\// } } },
+      { $match: { kind: 'file', path: { $regex: `^${escapeRegex(prefix)}` } } },
       { $group: { _id: null, total: { $sum: '$size' } } },
-    ]).toArray();
+    ], { session }).toArray();
     return result.length > 0 ? result[0].total : 0;
   }
 

@@ -117,6 +117,7 @@ export class StorageController {
   @ApiResponse({ status: 201, description: 'The stored file', type: StorageItemDto })
   @ApiResponse({ status: 401, description: 'No signed-in user' })
   @ApiResponse({ status: 410, description: 'Upload token expired' })
+  @ApiResponse({ status: 422, description: 'Not enough storage space' })
   async completeUpload(@Req() req: ExpressRequest, @Param('token') token: string) {
     const userId = requireUser(req).id;
     return this.storage.completeUpload(userId, token, req);

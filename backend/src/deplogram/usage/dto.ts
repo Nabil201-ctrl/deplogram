@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import type { Usage } from '../types.js';
 
 export class MetricsPointDto {
   @ApiProperty({ example: '2026-10-20T03:00:00.000Z' })
@@ -132,6 +133,9 @@ export class UsageDto {
 
   @ApiProperty({ type: [Object] })
   bandwidthByProject: { projectId: string; name: string; bytes: number }[];
+
+  @ApiProperty({ enum: ['workspace-egress', 'partial-workspace-egress', 'runtime-proxy'] })
+  bandwidthSource: Usage['bandwidthSource'];
 
   @ApiProperty({ type: [Object] })
   storageByKind: { kind: string; bytes: number }[];

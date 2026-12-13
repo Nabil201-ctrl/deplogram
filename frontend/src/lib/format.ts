@@ -55,13 +55,21 @@ export function formatNumber(value: number): string {
   return numberFormatter.format(value)
 }
 
-/** Decimal units, as plan limits are written: 8_400_000_000 → "8.4 GB". */
+/** Decimal units for bandwidth and general file sizes. */
 export function formatBytes(bytes: number, fractionDigits = 1): string {
-  const units = ["B", "KB", "MB", "GB", "TB"]
+  return formatByteQuantity(bytes, fractionDigits, 1000, ["B", "KB", "MB", "GB", "TB"])
+}
+
+/** Storage allowances use binary units. */
+export function formatStorageBytes(bytes: number, fractionDigits = 1): string {
+  return formatByteQuantity(bytes, fractionDigits, 1024, ["B", "KiB", "MiB", "GiB", "TiB"])
+}
+
+function formatByteQuantity(bytes: number, fractionDigits: number, base: number, units: string[]): string {
   let value = bytes
   let unit = 0
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000
+  while (value >= base && unit < units.length - 1) {
+    value /= base
     unit++
   }
   return `${unit === 0 ? value : Number(value.toFixed(fractionDigits))} ${units[unit]}`
