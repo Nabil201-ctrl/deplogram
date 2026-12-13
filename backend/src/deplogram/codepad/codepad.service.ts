@@ -15,10 +15,13 @@ import type { Deployment, ProjectSummary } from '../types.js';
 import { INFRASTRUCTURE_EXECUTION_PORT } from '../infrastructure/infrastructure-execution.port.js';
 import type { InfrastructureExecutionPort } from '../infrastructure/infrastructure-execution.port.js';
 import { Inject } from '@nestjs/common';
-
-function shellQuote(value: string): string {
-  return "'" + value.replace(/'/g, "'\\''") + "'";
-}
+import {
+  cleanPadDirectoryCommand,
+  npmInstallCommand,
+  padDirectoryCommand,
+  shellQuote,
+  stopPreviousRunCommand,
+} from './pad-workdir.js';
 
 function safePadPath(value: string): string {
   const normalized = value.replace(/\\/g, '/');
@@ -127,7 +130,9 @@ export class CodePadService {
       const content = Buffer.from(file.content).toString('base64');
       return `mkdir -p -- "$(dirname -- ${path})" && printf %s ${shellQuote(content)} | base64 -d > ${path}`;
     });
-    let launch: string;
+    const installStep = npmInstallCommand(pad.files);
+
+    let start: string;
     if (pad.runtime === 'node') {
       const manifest = pad.files.find((file) => file.path === 'package.json');
       let pkg: { main?: string; scripts?: { start?: string } } = {};
@@ -141,32 +146,25 @@ export class CodePadService {
       const entry = [pad.entry, pkg.main, 'index.js', 'server.js', 'app.js', 'src/index.js', 'src/server.js']
         .find((path) => path && pad.files.some((file) => file.path === path));
       if (!entry && !pkg.scripts?.start) throw new BadRequestException('Add a Node.js entry file or npm start script.');
-      const start = pkg.scripts?.start ? 'npm start' : `node ${shellQuote(safePadPath(entry!))}`;
-      if (manifest) {
-        // Keep install output quiet: under a PTY npm redraws an ANSI progress
-        // bar ("idealTree buildDeps"), which floods the run log. Reuse a
-        // cluster-local cache so repeated runs do not re-download packages.
-        const install = pad.files.some((file) => file.path === 'package-lock.json')
-          ? 'npm ci'
-          : 'npm install';
-        launch = `echo "Installing dependencies…" && CI=1 npm_config_progress=false npm_config_update_notifier=false ${install} --no-audit --no-fund --no-progress --prefer-offline --loglevel=error --cache /tmp/deplogram-npm-cache && ${start}`;
-      } else {
-        launch = start;
-      }
+      start = pkg.scripts?.start ? 'npm start' : `node ${shellQuote(safePadPath(entry!))}`;
     } else if (pad.runtime === 'python') {
-      launch = `python3 ${shellQuote(safePadPath(pad.entry || 'main.py'))}`;
+      start = `python3 ${shellQuote(safePadPath(pad.entry || 'main.py'))}`;
     } else {
       throw new BadRequestException('This runtime is unavailable for CodePad runs.');
     }
 
     const command = [
-      'workdir=$(mktemp -d)',
-      `trap 'rm -rf -- "$workdir"' EXIT`,
-      'cd -- "$workdir"',
+      padDirectoryCommand(padId),
+      `(${stopPreviousRunCommand()})`,
+      `(${cleanPadDirectoryCommand()})`,
       'export PORT=3000',
       ...files,
-      launch,
-    ].join(' && ');
+      installStep,
+      // Record this run's process-group leader so the next run can stop the
+      // whole npm/node tree. The telemetry wrapper launches us via setsid.
+      'echo $$ > .run.pid',
+      start,
+    ].filter(Boolean).join(' && ');
     if (command.length > 200_000) throw new BadRequestException('This pad is too large to run.');
     return { id: await this.terminal.startRun(padId, userId, command), clusterReopened };
   }

@@ -9,6 +9,7 @@ import { FreeTierAllocationService } from '../infrastructure/free-tier-allocatio
 import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import type { RuntimeLogLevel, RuntimeLogSource } from '../types.js';
 import { readRunTelemetry, withRunTelemetry, type RunSample } from './run-telemetry.js';
+import { npmInstallCommand, padDirectoryCommand } from './pad-workdir.js';
 
 const METRICS_POLL_MS = 5_000;
 // Allow one extra minute to retrieve the final output after the remote execution timeout.
@@ -132,30 +133,18 @@ export class TerminalService implements OnModuleDestroy {
     if (command.length > 200_000) throw new BadRequestException('This pad is too large to run.');
     const { instanceId, workspaceId } = await this.resolveInstanceId(padId, userId);
     const pad = command === 'bash' ? await this.db.getPad(padId) : undefined;
-    const directory = `/opt/deplogram/codepad/${Buffer.from(padId).toString('hex')}`;
-    const packageFiles = pad?.files.filter(f => f.path === 'package.json') ?? [];
-    const packageHash = packageFiles.length > 0
-      ? Buffer.from(packageFiles[0].content).toString('hex').slice(0, 16)
-      : '';
-    const hashFile = `${directory}/.package-hash`;
-    const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
     const fileWrites = (pad?.files ?? []).map(file => {
       const path = file.path.replace(/\\/g, '/');
       if (!path || path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..') || path.includes('\0')) {
         throw new BadRequestException('The pad contains an invalid file path.');
       }
-      const q = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
-      return `mkdir -p -- "$(dirname -- ${q(path)})" && printf %s ${q(Buffer.from(file.content).toString('base64'))} | base64 -d > ${q(path)}`;
+      const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+      return `mkdir -p -- "$(dirname -- ${quote(path)})" && printf %s ${quote(Buffer.from(file.content).toString('base64'))} | base64 -d > ${quote(path)}`;
     });
-    // Kill any existing node process running from this pad's directory so the
-    // new server can bind to its port (prevents EADDRINUSE on rerun).
-    const killStep = pad ? `pkill -f "node.*${directory}/index.js" 2>/dev/null || true` : '';
-    // Smart install: only reinstall dependencies when node_modules is missing
-    // or package.json changed. Persistent directory keeps node_modules across runs.
-    const installStep = packageHash
-      ? `if [ ! -d node_modules ] || [ ! -f ${quote(hashFile)} ] || [ "$(cat ${quote(hashFile)} 2>/dev/null)" != "${packageHash}" ]; then npm install --no-audit --no-fund --prefer-offline && printf %s ${quote(packageHash)} > ${quote(hashFile)}; fi`
-      : '';
-    const bootstrap = [`mkdir -p -- '${directory}'`, `cd -- '${directory}'`, killStep, ...fileWrites, installStep].filter(Boolean).join(' && ') + '\n';
+    // Opening the terminal writes the pad's saved files into its persistent
+    // directory and installs dependencies only when the manifests changed.
+    const installStep = npmInstallCommand(pad?.files ?? []);
+    const bootstrap = [padDirectoryCommand(padId), ...fileWrites, installStep].filter(Boolean).join(' && ') + '\n';
     if (Buffer.byteLength(bootstrap) > 16000) throw new BadRequestException('This pad is too large to open in the terminal.');
     const { sessionId: remoteSessionId } = await this.execution.execInstanceStart(instanceId, command, workspaceId);
     if (pad) {
