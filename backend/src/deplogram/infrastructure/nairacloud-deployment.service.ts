@@ -121,7 +121,16 @@ export class NairaCloudDeploymentService {
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
 
-    const targetResourceId = project.target.resourceId;
+    let targetResourceId = project.target?.resourceId;
+    if (!targetResourceId) {
+      // Auto-allocate a free shared cluster for this workspace when no target
+      // is set on the project (e.g. projects created before auto-allocation).
+      const allocation = await this.freeTier.allocate(userId, project.name);
+      targetResourceId = allocation.resource.id;
+      await db.updateProject(project.id, {
+        target: { provider: 'nairacloud', resourceId: targetResourceId, label: allocation.resource.name },
+      });
+    }
     const readiness = await this.ensureInstanceReady(workspace.id, targetResourceId);
     if (readiness === 'provisioning') {
       // Free-tier instance is still being created. Keep the deployment queued;
