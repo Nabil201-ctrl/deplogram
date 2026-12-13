@@ -142,7 +142,17 @@ export class CodePadService {
         .find((path) => path && pad.files.some((file) => file.path === path));
       if (!entry && !pkg.scripts?.start) throw new BadRequestException('Add a Node.js entry file or npm start script.');
       const start = pkg.scripts?.start ? 'npm start' : `node ${shellQuote(safePadPath(entry!))}`;
-      launch = manifest ? `npm install --no-audit --no-fund && ${start}` : start;
+      if (manifest) {
+        // Keep install output quiet: under a PTY npm redraws an ANSI progress
+        // bar ("idealTree buildDeps"), which floods the run log. Reuse a
+        // cluster-local cache so repeated runs do not re-download packages.
+        const install = pad.files.some((file) => file.path === 'package-lock.json')
+          ? 'npm ci'
+          : 'npm install';
+        launch = `echo "Installing dependencies…" && CI=1 npm_config_progress=false npm_config_update_notifier=false ${install} --no-audit --no-fund --no-progress --prefer-offline --loglevel=error --cache /tmp/deplogram-npm-cache && ${start}`;
+      } else {
+        launch = start;
+      }
     } else if (pad.runtime === 'python') {
       launch = `python3 ${shellQuote(safePadPath(pad.entry || 'main.py'))}`;
     } else {

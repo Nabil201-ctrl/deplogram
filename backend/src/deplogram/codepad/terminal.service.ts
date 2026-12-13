@@ -14,6 +14,26 @@ const METRICS_POLL_MS = 5_000;
 // Allow one extra minute to retrieve the final output after the remote execution timeout.
 const RUN_TIMEOUT_MS = 31 * 60_000;
 
+/**
+ * Remove ANSI/VT control sequences from captured terminal output. Programs
+ * such as npm emit cursor-control codes and redraw progress lines when they
+ * run under a PTY; leaving them in the log makes CodePad output unreadable.
+ */
+function stripAnsi(text: string): string {
+  /* eslint-disable no-control-regex -- ANSI escape sequences are control characters */
+  return text
+    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '') // OSC sequences
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '') // CSI sequences
+    .replace(/\u001b[@-_]/g, '') // Remaining two-byte escapes
+    .replace(/\r/g, ''); // Carriage returns used for in-place redraws
+  /* eslint-enable no-control-regex */
+}
+
+/** Collapse npm/yarn progress-bar frames that survive ANSI stripping. */
+export function cleanLogLine(text: string): string {
+  return stripAnsi(text).replace(/^\[\s*[.#-]+\]\s*[\\|/-]?\s*/, '').trimEnd();
+}
+
 interface RunTelemetry {
   marker: string;
   pendingFrame: string;
@@ -194,7 +214,10 @@ export class TerminalService implements OnModuleDestroy {
         telemetry.pendingSamples.push(...decoded.samples.map((sample) => ({ ...sample, at: line.at })));
         telemetry.pendingFrame = decoded.pending;
         if (decoded.text) {
-          session.lines.push({ ...line, text: decoded.text, level: line.level as RuntimeLogLevel, source: line.source as RuntimeLogSource });
+          const text = cleanLogLine(decoded.text);
+          if (text) {
+            session.lines.push({ ...line, text, level: line.level as RuntimeLogLevel, source: line.source as RuntimeLogSource });
+          }
         }
         session.n = line.n;
       }
