@@ -2581,4 +2581,337 @@ export class MongoDatabase implements Database {
   ): Promise<{ status: number; durationMs: number; body: unknown }> {
     return { status: 200, durationMs: 0, body: { ok: true } };
   }
+
+  // ── billing / payments ──────────────────────────────────────────────────────
+
+  async createPayment(input: {
+    userId: string; workspaceId: string; reference: string; amountNgn: number;
+    planId?: string; status: 'PENDING' | 'SUCCESS' | 'FAILED';
+  }): Promise<{ id: string }> {
+    const id = newId('pay');
+    const now = isoNow();
+    await this.collection('payments').insertOne({
+      _id: id, id, userId: input.userId, workspaceId: input.workspaceId,
+      reference: input.reference, planId: input.planId ?? null,
+      amountNgn: input.amountNgn, status: input.status,
+      createdAt: now, updatedAt: now,
+    });
+    return { id };
+  }
+
+  async getPaymentByReference(reference: string): Promise<{
+    id: string; reference: string; userId: string; workspaceId: string;
+    planId?: string; amountNgn: number; status: 'PENDING' | 'SUCCESS' | 'FAILED';
+    createdAt: string; updatedAt: string;
+  } | null> {
+    const d = await this.collection('payments').findOne({ reference });
+    if (!d) return null;
+    return { id: d.id, reference: d.reference, userId: d.userId, workspaceId: d.workspaceId, planId: d.planId || undefined, amountNgn: d.amountNgn, status: d.status, createdAt: d.createdAt, updatedAt: d.updatedAt };
+  }
+
+  async getPaymentById(id: string): Promise<{
+    id: string; reference: string; userId: string; workspaceId: string;
+    planId?: string; amountNgn: number; status: 'PENDING' | 'SUCCESS' | 'FAILED';
+    createdAt: string; updatedAt: string;
+  } | null> {
+    const d = await this.collection('payments').findOne({ id });
+    if (!d) return null;
+    return { id: d.id, reference: d.reference, userId: d.userId, workspaceId: d.workspaceId, planId: d.planId || undefined, amountNgn: d.amountNgn, status: d.status, createdAt: d.createdAt, updatedAt: d.updatedAt };
+  }
+
+  async updatePaymentStatus(reference: string, status: 'PENDING' | 'SUCCESS' | 'FAILED'): Promise<void> {
+    await this.collection('payments').updateOne({ reference }, { $set: { status, updatedAt: isoNow() } });
+  }
+
+  async listPendingPayments(): Promise<Array<{ id: string; reference: string; userId: string; workspaceId: string; planId?: string; amountNgn: number; status: string }>> {
+    const docs = await this.collection('payments').find({ status: { $nin: ['SUCCESS', 'FAILED'] } }).toArray();
+    return docs.map((d: any) => ({ id: d.id, reference: d.reference, userId: d.userId, workspaceId: d.workspaceId, planId: d.planId || undefined, amountNgn: d.amountNgn, status: d.status }));
+  }
+
+  async listPayments(userId: string, page: number, limit: number): Promise<{
+    items: Array<{ id: string; reference: string; amountNgn: number; status: string; createdAt: string; updatedAt: string }>;
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }> {
+    const [total, docs] = await Promise.all([
+      this.collection('payments').countDocuments({ userId }),
+      this.collection('payments').find({ userId }).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
+    ]);
+    return {
+      items: docs.map((d: any) => ({ id: d.id, reference: d.reference, amountNgn: d.amountNgn, status: d.status, createdAt: d.createdAt, updatedAt: d.updatedAt })),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  async createSubscription(input: {
+    userId: string; workspaceId: string; planId: string;
+    status: 'ACTIVE' | 'GRACE' | 'PAST_DUE' | 'CANCELED' | 'SUSPENDED' | 'UNPAID';
+    nextBillingDate: string; graceEndsAt: string | null; instanceId?: string;
+  }): Promise<{ id: string }> {
+    const id = newId('sub');
+    const now = isoNow();
+    await this.collection('subscriptions').insertOne({
+      _id: id, id, userId: input.userId, workspaceId: input.workspaceId,
+      planId: input.planId, status: input.status,
+      nextBillingDate: input.nextBillingDate, graceEndsAt: input.graceEndsAt,
+      instanceId: input.instanceId ?? null,
+      createdAt: now, updatedAt: now,
+    });
+    return { id };
+  }
+
+  async getSubscriptionById(id: string): Promise<{
+    id: string; userId: string; workspaceId: string; planId: string;
+    status: 'ACTIVE' | 'GRACE' | 'PAST_DUE' | 'CANCELED' | 'SUSPENDED' | 'UNPAID';
+    nextBillingDate: string; graceEndsAt: string | null;
+    instanceId?: string; createdAt: string; updatedAt: string;
+  } | null> {
+    const d = await this.collection('subscriptions').findOne({ id });
+    if (!d) return null;
+    return { id: d.id, userId: d.userId, workspaceId: d.workspaceId, planId: d.planId, status: d.status, nextBillingDate: d.nextBillingDate, graceEndsAt: d.graceEndsAt, instanceId: d.instanceId || undefined, createdAt: d.createdAt, updatedAt: d.updatedAt };
+  }
+
+  async getSubscriptionByUserAndWorkspace(userId: string, workspaceId: string): Promise<{
+    id: string; planId: string; status: string; nextBillingDate: string;
+    graceEndsAt: string | null; instanceId?: string;
+  } | null> {
+    const d = await this.collection('subscriptions').findOne({ userId, workspaceId });
+    if (!d) return null;
+    return { id: d.id, planId: d.planId, status: d.status, nextBillingDate: d.nextBillingDate, graceEndsAt: d.graceEndsAt, instanceId: d.instanceId || undefined };
+  }
+
+  async listSubscriptions(userId: string, workspaceId: string): Promise<Array<{
+    id: string; planId: string; status: string; nextBillingDate: string;
+    graceEndsAt: string | null; instanceId?: string;
+    createdAt: string; updatedAt: string;
+  }>> {
+    const docs = await this.collection('subscriptions').find({ userId, workspaceId }).sort({ createdAt: -1 }).toArray();
+    return docs.map((d: any) => ({ id: d.id, planId: d.planId, status: d.status, nextBillingDate: d.nextBillingDate, graceEndsAt: d.graceEndsAt, instanceId: d.instanceId || undefined, createdAt: d.createdAt, updatedAt: d.updatedAt }));
+  }
+
+  async updateSubscription(id: string, update: { planId?: string }): Promise<void> {
+    const set: Record<string, unknown> = {};
+    if (update.planId !== undefined) set.planId = update.planId;
+    set.updatedAt = isoNow();
+    await this.collection('subscriptions').updateOne({ id }, { $set: set });
+  }
+
+  async updateSubscriptionStatus(id: string, status: 'ACTIVE' | 'GRACE' | 'PAST_DUE' | 'CANCELED' | 'SUSPENDED' | 'UNPAID'): Promise<void> {
+    await this.collection('subscriptions').updateOne({ id }, { $set: { status, updatedAt: isoNow() } });
+  }
+
+  async listSubscriptionsDueForRenewal(now: Date): Promise<Array<{ id: string; userId: string; workspaceId: string; planId: string; nextBillingDate: string }>> {
+    const docs = await this.collection('subscriptions').find({
+      status: 'ACTIVE',
+      nextBillingDate: { $lte: now.toISOString() },
+    }).toArray();
+    return docs.map((d: any) => ({ id: d.id, userId: d.userId, workspaceId: d.workspaceId, planId: d.planId, nextBillingDate: d.nextBillingDate }));
+  }
+
+  async listExpiredGraceSubscriptions(now: Date): Promise<Array<{ id: string; userId: string; workspaceId: string; planId: string }>> {
+    const docs = await this.collection('subscriptions').find({
+      status: 'GRACE',
+      graceEndsAt: { $lt: now.toISOString() },
+    }).toArray();
+    return docs.map((d: any) => ({ id: d.id, userId: d.userId, workspaceId: d.workspaceId, planId: d.planId }));
+  }
+
+  async listSubscriptionsExpiringBetween(start: Date, end: Date, cutoff: Date): Promise<Array<{ id: string; userId: string; workspaceId: string; planId: string; nextBillingDate: string }>> {
+    const docs = await this.collection('subscriptions').find({
+      status: 'ACTIVE',
+      nextBillingDate: { $gte: start.toISOString(), $lte: end.toISOString() },
+      $or: [
+        { expiryReminderSentAt: null },
+        { expiryReminderSentAt: { $lt: cutoff.toISOString() } },
+      ],
+    }).toArray();
+    return docs.map((d: any) => ({ id: d.id, userId: d.userId, workspaceId: d.workspaceId, planId: d.planId, nextBillingDate: d.nextBillingDate }));
+  }
+
+  async createInvoice(input: {
+    userId: string; workspaceId: string; subscriptionId?: string;
+    paymentId?: string; amountNgn: number; status: 'DUE' | 'PAID' | 'VOID' | 'OVERDUE';
+    dueDate: string; paidAt: string | null;
+    lineItems: Array<{ plan: string; count: number; unitPriceNgn: number; amountNgn: number }>;
+  }): Promise<{ id: string }> {
+    const id = newId('inv');
+    const now = isoNow();
+    const number = `NC-${String(await this.collection('invoices').countDocuments() + 1).padStart(6, '0')}`;
+    await this.collection('invoices').insertOne({
+      _id: id, id, number, userId: input.userId, workspaceId: input.workspaceId,
+      subscriptionId: input.subscriptionId ?? null, paymentId: input.paymentId ?? null,
+      amountNgn: input.amountNgn, status: input.status,
+      dueDate: input.dueDate, paidAt: input.paidAt,
+      lineItems: input.lineItems,
+      createdAt: now, updatedAt: now,
+    });
+    return { id };
+  }
+
+  async getInvoice(id: string, userId: string): Promise<{
+    id: string; number: string; amountNgn: number; status: 'DUE' | 'PAID' | 'VOID' | 'OVERDUE';
+    dueDate: string; paidAt: string | null;
+    lineItems: any[]; createdAt: string; updatedAt: string;
+  } | null> {
+    const d = await this.collection('invoices').findOne({ id, userId });
+    if (!d) return null;
+    return { id: d.id, number: d.number, amountNgn: d.amountNgn, status: d.status, dueDate: d.dueDate, paidAt: d.paidAt, lineItems: d.lineItems, createdAt: d.createdAt, updatedAt: d.updatedAt };
+  }
+
+  async listInvoices(userId: string, page: number, limit: number): Promise<{
+    items: Array<{ id: string; number: string; amountNgn: number; status: string; dueDate: string; paidAt: string | null; lineItems: any[]; createdAt: string }>;
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }> {
+    const [total, docs] = await Promise.all([
+      this.collection('invoices').countDocuments({ userId }),
+      this.collection('invoices').find({ userId }).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
+    ]);
+    return {
+      items: docs.map((d: any) => ({ id: d.id, number: d.number, amountNgn: d.amountNgn, status: d.status, dueDate: d.dueDate, paidAt: d.paidAt, lineItems: d.lineItems, createdAt: d.createdAt })),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  async createPaymentMethod(input: {
+    userId: string; authorizationCode?: string | null; last4?: string | null;
+    cardType?: string | null; bank?: string | null; expMonth?: number | null;
+    expYear?: number | null; isDefault: boolean;
+  }): Promise<{ id: string }> {
+    const id = newId('pm');
+    const now = isoNow();
+    if (input.isDefault) {
+      await this.collection('paymentMethods').updateMany({ userId: input.userId, isDefault: true }, { $set: { isDefault: false } });
+    }
+    await this.collection('paymentMethods').insertOne({
+      _id: id, id, userId: input.userId,
+      authorizationCode: input.authorizationCode ?? null,
+      last4: input.last4 ?? null, cardType: input.cardType ?? null,
+      bank: input.bank ?? null, expMonth: input.expMonth ?? null,
+      expYear: input.expYear ?? null, isDefault: input.isDefault,
+      createdAt: now,
+    });
+    return { id };
+  }
+
+  async getDefaultPaymentMethod(userId: string): Promise<{
+    id: string; authorizationCode?: string | null; last4?: string | null;
+    cardType: string | null; bank: string | null;
+    expMonth: number | null; expYear: number | null; isDefault: boolean;
+  } | null> {
+    const d = await this.collection('paymentMethods').findOne({ userId, isDefault: true });
+    if (!d) return null;
+    return { id: d.id, authorizationCode: d.authorizationCode || undefined, last4: d.last4 || undefined, cardType: d.cardType || null, bank: d.bank || null, expMonth: d.expMonth || null, expYear: d.expYear || null, isDefault: d.isDefault };
+  }
+
+  async listPaymentMethods(userId: string): Promise<Array<{
+    id: string; last4: string | null; cardType: string | null;
+    bank: string | null; expMonth: number | null; expYear: number | null;
+    isDefault: boolean; createdAt: string;
+  }>> {
+    const docs = await this.collection('paymentMethods').find({ userId }).sort({ createdAt: -1 }).toArray();
+    return docs.map((d: any) => ({ id: d.id, last4: d.last4 || null, cardType: d.cardType || null, bank: d.bank || null, expMonth: d.expMonth || null, expYear: d.expYear || null, isDefault: d.isDefault, createdAt: d.createdAt }));
+  }
+
+  async deletePaymentMethod(id: string, userId: string): Promise<boolean> {
+    const res = await this.collection('paymentMethods').deleteOne({ id, userId });
+    return res.deletedCount > 0;
+  }
+
+  async getPlanById(planId: string): Promise<{ id: string; name: string; slug: string; priceNgn: number } | null> {
+    // Deplogram plans are in-memory from PlansService; look up by slug or id
+    try {
+      const plansMod = await import('../plans/plans.service.js');
+      const svc = new plansMod.PlansService();
+      const all = svc.listPublic();
+      const p = all.find((pl: any) => pl.id === planId || pl.slug === planId);
+      if (!p) return null;
+      return { id: p.id, name: p.name, slug: p.slug, priceNgn: p.priceNgn };
+    } catch {
+      return null;
+    }
+  }
+
+  async listAllPlans?(): Promise<Array<{ id: string; name: string; slug: string; priceNgn: number }>> {
+    try {
+      const plansMod = await import('../plans/plans.service.js');
+      const svc = new plansMod.PlansService();
+      return svc.listPublic().map((p: any) => ({ id: p.id, name: p.name, slug: p.slug, priceNgn: p.priceNgn }));
+    } catch {
+      return [];
+    }
+  }
+
+  async getCurrentWorkspaceId(userId: string): Promise<string> {
+    const ws = await this.currentWorkspace(userId);
+    return ws.id;
+  }
+
+  async withTransaction?(fn: (tx: any) => Promise<void>): Promise<void> {
+    const session = this.client?.startSession();
+    if (!session) return fn({});
+    try {
+      await session.withTransaction(async () => {
+        await fn(session);
+      });
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  async updatePaymentStatusInTx?(tx: any, id: string, status: 'PENDING' | 'SUCCESS' | 'FAILED'): Promise<void> {
+    await this.collection('payments').updateOne({ id }, { $set: { status, updatedAt: isoNow() } }, { session: tx });
+  }
+
+  async upsertPaymentMethodInTx?(tx: any, input: {
+    userId: string; authorizationCode?: string | null; last4?: string | null;
+    cardType?: string | null; bank?: string | null; expMonth?: number | null;
+    expYear?: number | null; isDefault: boolean;
+  }): Promise<void> {
+    if (input.isDefault) {
+      await this.collection('paymentMethods').updateMany({ userId: input.userId, isDefault: true }, { $set: { isDefault: false } }, { session: tx });
+    }
+    const id = newId('pm');
+    const now = isoNow();
+    await this.collection('paymentMethods').insertOne({
+      _id: id, id, userId: input.userId,
+      authorizationCode: input.authorizationCode ?? null,
+      last4: input.last4 ?? null, cardType: input.cardType ?? null,
+      bank: input.bank ?? null, expMonth: input.expMonth ?? null,
+      expYear: input.expYear ?? null, isDefault: input.isDefault,
+      createdAt: now,
+    }, { session: tx });
+  }
+
+  async createSubscriptionInTx?(tx: any, input: {
+    userId: string; workspaceId: string; planId: string;
+    status: 'ACTIVE' | 'GRACE' | 'PAST_DUE' | 'CANCELED' | 'SUSPENDED' | 'UNPAID';
+    nextBillingDate: string; graceEndsAt: string | null;
+  }): Promise<void> {
+    const id = newId('sub');
+    const now = isoNow();
+    await this.collection('subscriptions').insertOne({
+      _id: id, id, userId: input.userId, workspaceId: input.workspaceId,
+      planId: input.planId, status: input.status,
+      nextBillingDate: input.nextBillingDate, graceEndsAt: input.graceEndsAt,
+      instanceId: null, createdAt: now, updatedAt: now,
+    }, { session: tx });
+  }
+
+  async createInvoiceInTx?(tx: any, input: {
+    userId: string; workspaceId: string; subscriptionId?: string;
+    paymentId?: string; amountNgn: number; status: 'DUE' | 'PAID' | 'VOID' | 'OVERDUE';
+    dueDate: string; paidAt: string | null;
+    lineItems: Array<{ plan: string; count: number; unitPriceNgn: number; amountNgn: number }>;
+  }): Promise<void> {
+    const id = newId('inv');
+    const now = isoNow();
+    const number = `NC-${String(await this.collection('invoices').countDocuments() + 1).padStart(6, '0')}`;
+    await this.collection('invoices').insertOne({
+      _id: id, id, number, userId: input.userId, workspaceId: input.workspaceId,
+      subscriptionId: input.subscriptionId ?? null, paymentId: input.paymentId ?? null,
+      amountNgn: input.amountNgn, status: input.status,
+      dueDate: input.dueDate, paidAt: input.paidAt,
+      lineItems: input.lineItems, createdAt: now, updatedAt: now,
+    }, { session: tx });
+  }
 }
+

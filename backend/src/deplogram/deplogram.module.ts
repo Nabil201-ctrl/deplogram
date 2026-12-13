@@ -52,6 +52,8 @@ import { DocsController } from './docs/docs.controller.js';
 import { MigrationsController } from './migrations/migrations.controller.js';
 import { MigrationsService } from './migrations/migrations.service.js';
 import { PlansModule } from './plans/plans.module.js';
+import { BillingModule } from './billing/billing.module.js';
+import { BillingController } from './billing/billing.controller.js';
 
 /**
  * Everything the web frontend needs under `/v1/*` — the product's API.
@@ -63,7 +65,7 @@ import { PlansModule } from './plans/plans.module.js';
  */
 @Global()
 @Module({
-  imports: [ActivityModule, GitModule, DeploymentTargetsModule, RuntimeModule, PlansModule],
+  imports: [ActivityModule, GitModule, DeploymentTargetsModule, RuntimeModule, PlansModule, BillingModule],
   controllers: [
     AuthController,
     AccountController,
@@ -88,6 +90,7 @@ import { PlansModule } from './plans/plans.module.js';
     InfrastructureControlPlaneController,
     DocsController,
     MigrationsController,
+    BillingController,
   ],
   providers: [
     AuthService,

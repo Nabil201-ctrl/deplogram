@@ -684,3 +684,73 @@ export interface TryResult {
   durationMs: number;
   body: unknown;
 }
+
+// ── Payments / Billing ──────────────────────────────────────────────────────────
+
+export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
+export type InvoiceStatus = 'DUE' | 'PAID' | 'VOID' | 'OVERDUE';
+export type SubscriptionStatus = 'ACTIVE' | 'GRACE' | 'PAST_DUE' | 'CANCELED' | 'SUSPENDED' | 'UNPAID';
+export type BillingAction = 'cancel' | 'upgrade' | 'downgrade';
+
+export interface Payment {
+  id: string;
+  reference: string;
+  amountNgn: number;
+  status: PaymentStatus;
+  channel?: string | null;
+  authorizationCode?: string | null;
+  last4?: string | null;
+  cardType?: string | null;
+  bank?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Subscription {
+  id: string;
+  planId: string;
+  plan?: any;
+  status: SubscriptionStatus;
+  nextBillingDate: string;
+  graceEndsAt: string | null;
+  instanceId?: string | null;
+  instance?: { id: string; hostname: string; status: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Invoice {
+  id: string;
+  number: string;
+  amountNgn: number;
+  status: InvoiceStatus;
+  dueDate: string;
+  paidAt: string | null;
+  lineItems: Array<{ plan: string; count: number; unitPriceNgn: number; amountNgn: number }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentMethod {
+  id: string;
+  last4: string | null;
+  cardType: string | null;
+  bank: string | null;
+  expMonth: number | null;
+  expYear: number | null;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+export interface CheckoutResult {
+  authorizationUrl: string;
+  accessCode: string;
+  reference: string;
+  publicKey: string;
+}
+
+export interface PaymentStatusResult {
+  verified: boolean;
+  status: string;
+  provisioned: boolean;
+}
