@@ -145,7 +145,10 @@ describe('GitHub hosting flow', () => {
     const leases = { findOneAndUpdate: vi.fn().mockResolvedValue({ id: deployment.id }), updateOne: vi.fn().mockResolvedValue({ modifiedCount: 1 }) };
     const hosting = new NairaCloudDeploymentService({ engine: db, getCollection: () => leases } as never, {
       isInternalConfigured: () => true, getInstance: vi.fn().mockResolvedValue({ status: 'RUNNING' }),
-    } as never, {} as never, execution as never, {} as never);
+    } as never, {} as never, execution as never, {
+      allocate: vi.fn(),
+      runtimeWarmupPending: vi.fn().mockReturnValue(false),
+    } as never);
     await hosting.deploy(viewer.id, { ...project, target: { provider: 'nairacloud', resourceId: 'infra_1' } } as never, deployment as never);
     expect(db.getRepositoryArchive).toHaveBeenCalledWith(viewer.id, 'repo_10', sha);
     expect(execution.submitRelease).toHaveBeenCalledWith(expect.objectContaining({

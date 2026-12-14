@@ -63,6 +63,8 @@ switching. GitHub OAuth needs your own OAuth App credentials — see
 Frontend-only docs: [`frontend/README.md`](frontend/README.md) and
 [`frontend/docs/project-guide-for-ai.md`](frontend/docs/project-guide-for-ai.md).
 Backend architecture/API contract: [`backend/README.md`](backend/README.md).
+Runtime pre-installation on account creation:
+[`docs/RUNTIME_PROVISIONING.md`](docs/RUNTIME_PROVISIONING.md).
 
 ## Production verification
 

@@ -60,6 +60,7 @@ next to the frontend, keep `PORT=3001` and set
 | `SIGN_IN_ENABLED` | Whether `/v1/auth/sign-in` accepts credentials (default `true`). |
 | `CORS_ORIGIN` | Comma-separated frontend origins allowed to send the session cookie. Defaults to reflecting the request origin. |
 | `NAIRACLOUD_API_URL` | Optional HTTPS origin for the read-only NairaCloud `/health` check. HTTP localhost is accepted outside production. No provisioning is performed by this integration check. |
+| `DEPLOGRAM_RUNTIME_BOOTSTRAP` | Default `true`. On account creation, pre-install Node.js 22, Python, Go and PHP in the workspace cluster so deployments do not install a runtime. Set to `false` to skip. See [`docs/RUNTIME_PROVISIONING.md`](../docs/RUNTIME_PROVISIONING.md). |
 
 ## The `/v1/*` API
 

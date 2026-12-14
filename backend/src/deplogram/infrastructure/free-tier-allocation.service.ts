@@ -4,6 +4,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureResource, InfrastructureResourceStatus } from '../database/database.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
+import {
+  RUNTIME_BOOTSTRAP_TIMEOUT_MS,
+  RUNTIME_LOG_POLL_MS,
+  RUNTIME_STATUS_POLL_MS,
+  runtimeBootstrapCommand,
+  runtimeBootstrapEnabled,
+} from './runtime-bootstrap.js';
 
 const FREE_IMAGE = 'ubuntu-24.04';
 
@@ -45,6 +52,9 @@ function normalizeStatus(status: string | undefined): InfrastructureResourceStat
 @Injectable()
 export class FreeTierAllocationService {
   private readonly logger = new Logger(FreeTierAllocationService.name);
+  /** One warm-up per cluster; repeated allocations await the same promise. */
+  private readonly runtimeWarmups = new Map<string, Promise<boolean>>();
+  private readonly runtimeReady = new Set<string>();
 
   constructor(
     private readonly database: DatabaseService,
@@ -71,7 +81,7 @@ export class FreeTierAllocationService {
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
     const existing = await this.existingCluster(workspace.id);
-    if (existing) return this.allocation(existing);
+    if (existing) return this.withRuntimeWarmup(workspace.id, this.allocation(existing));
 
     if (!freeTierEnabled()) throw new ServiceUnavailableException('Automatic compute provisioning is disabled.');
     const leases = this.database.getCollection('computeProvisioningLeases');
@@ -90,8 +100,8 @@ export class FreeTierAllocationService {
 
     try {
       const concurrent = await this.existingCluster(workspace.id);
-      if (concurrent) return this.allocation(concurrent);
-      return await this.provision(workspace.id, projectName);
+      if (concurrent) return this.withRuntimeWarmup(workspace.id, this.allocation(concurrent));
+      return this.withRuntimeWarmup(workspace.id, await this.provision(workspace.id, projectName));
     } finally {
       await leases.deleteOne({ _id: workspace.id, token }).catch(() => undefined);
     }
@@ -122,6 +132,175 @@ export class FreeTierAllocationService {
       tier: 'free' as const,
       message: resourceMessage(resource.status) ?? 'This workspace uses its existing shared compute cluster.',
     };
+  }
+
+  /**
+   * Start the runtime bootstrap without blocking allocation. Account creation
+   * already runs allocation in the background, so the toolchain installs while
+   * the user creates their first project instead of on the first deploy.
+   */
+  private withRuntimeWarmup<T extends { resource: InfrastructureResource }>(
+    workspaceId: string,
+    allocation: T,
+  ): T {
+    const instanceId = allocation.resource.legacyResourceId;
+    if (instanceId) {
+      void this.ensureRuntimes(workspaceId, instanceId).then((ready) => {
+        if (ready) {
+          this.logger.log(
+            `Runtime toolchain ready for workspace ${workspaceId} cluster ${instanceId}.`,
+          );
+        }
+      });
+    }
+    return allocation;
+  }
+
+  /**
+   * Idempotently install Node.js, Python, Go and PHP in a workspace cluster.
+   * Concurrent callers share one run, and a guest-side version marker makes
+   * later allocations a no-op. Failures are logged but never block allocation:
+   * the deployment path still has its on-demand install as a fallback.
+   */
+  async ensureRuntimes(
+    workspaceId: string,
+    instanceId: string,
+    options: {
+      timeoutMs?: number;
+      statusPollMs?: number;
+      logPollMs?: number;
+    } = {},
+  ): Promise<boolean> {
+    if (!runtimeBootstrapEnabled() || !instanceId) return false;
+    const key = `${workspaceId}:${instanceId}`;
+    if (this.runtimeReady.has(key)) return true;
+    const pending = this.runtimeWarmups.get(key);
+    if (pending) return pending;
+
+    const run = this.runRuntimeBootstrap(workspaceId, instanceId, options)
+      .then((ready) => {
+        if (ready) this.runtimeReady.add(key);
+        return ready;
+      })
+      .catch((error) => {
+        this.logger.warn(
+          `Runtime bootstrap for workspace ${workspaceId} cluster ${instanceId} failed: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+        return false;
+      })
+      .finally(() => {
+        this.runtimeWarmups.delete(key);
+      });
+    this.runtimeWarmups.set(key, run);
+    return run;
+  }
+
+  /**
+   * Wait for an in-flight warm-up so a first deployment does not race a
+   * package install. Returns false when no warm-up is running (for example
+   * after an API restart) or when the wait times out.
+   */
+  async waitForRuntimes(
+    workspaceId: string,
+    instanceId: string,
+    timeoutMs = 3 * 60_000,
+  ): Promise<boolean> {
+    if (this.runtimeReady.has(`${workspaceId}:${instanceId}`)) return true;
+    const pending = this.runtimeWarmups.get(`${workspaceId}:${instanceId}`);
+    if (!pending) return false;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        pending,
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /** True while a cluster is still installing its runtime toolchain. */
+  runtimeWarmupPending(workspaceId: string, instanceId: string): boolean {
+    return this.runtimeWarmups.has(`${workspaceId}:${instanceId}`);
+  }
+
+  private async runRuntimeBootstrap(
+    workspaceId: string,
+    instanceId: string,
+    options: {
+      timeoutMs?: number;
+      statusPollMs?: number;
+      logPollMs?: number;
+    },
+  ): Promise<boolean> {
+    const timeoutMs = options.timeoutMs ?? RUNTIME_BOOTSTRAP_TIMEOUT_MS;
+    const statusPollMs = options.statusPollMs ?? RUNTIME_STATUS_POLL_MS;
+    const logPollMs = options.logPollMs ?? RUNTIME_LOG_POLL_MS;
+    const deadline = Date.now() + timeoutMs;
+
+    await this.waitForInstanceRunning(workspaceId, instanceId, deadline, statusPollMs);
+    const { sessionId } = await this.controlPlane.execInstanceStart(
+      instanceId,
+      runtimeBootstrapCommand(),
+      workspaceId,
+    );
+
+    let cursor = 0;
+    const tail: string[] = [];
+    for (;;) {
+      const logs = await this.controlPlane.execInstanceLogs(sessionId, cursor, workspaceId);
+      for (const line of logs.lines ?? []) {
+        cursor = Math.max(cursor, line.n);
+        tail.push(line.text);
+        if (tail.length > 40) tail.shift();
+      }
+      if (logs.done) {
+        if ((logs.exitCode ?? 1) !== 0) {
+          throw new Error(
+            `runtime bootstrap exited with code ${logs.exitCode ?? 'unknown'}: ${tail.slice(-8).join(' ').slice(0, 600)}`,
+          );
+        }
+        return true;
+      }
+      if (Date.now() >= deadline) {
+        await this.controlPlane.execInstanceKill(sessionId, workspaceId).catch(() => undefined);
+        throw new Error('runtime bootstrap timed out');
+      }
+      await sleep(logPollMs);
+    }
+  }
+
+  private async waitForInstanceRunning(
+    workspaceId: string,
+    instanceId: string,
+    deadline: number,
+    pollMs: number,
+  ): Promise<void> {
+    for (;;) {
+      let instance;
+      try {
+        instance = await this.controlPlane.getInstance(instanceId, workspaceId);
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+        await sleep(pollMs);
+        continue;
+      }
+      const status = normalizeStatus(instance?.status);
+      if (status === 'running') return;
+      if (status === 'failed' || status === 'deleting') {
+        throw new Error(`cluster is ${status}`);
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`cluster did not start in time (last status: ${status})`);
+      }
+      await sleep(pollMs);
+    }
   }
 
   private async provision(workspaceId: string, projectName: string) {
@@ -181,6 +360,10 @@ export class FreeTierAllocationService {
     }
     return plan;
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function resourceMessage(status: InfrastructureResourceStatus): string | null {

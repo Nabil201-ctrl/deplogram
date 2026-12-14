@@ -101,7 +101,7 @@ describe('NairaCloudDeploymentService submission recovery', () => {
     const allocate = vi.fn().mockResolvedValue({ resource: { id: 'resource_1', name: 'Cluster' } });
     const service = new NairaCloudDeploymentService(
       { engine, getCollection: () => deployments } as never, controlPlane as never, {} as never,
-      {} as never, { allocate } as never,
+      {} as never, { allocate, runtimeWarmupPending: vi.fn().mockReturnValue(false) } as never,
     );
     return { deployment, project, deployments, engine, controlPlane, allocate, service };
   }

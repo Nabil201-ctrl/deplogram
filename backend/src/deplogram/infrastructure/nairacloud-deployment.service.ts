@@ -196,6 +196,12 @@ export class NairaCloudDeploymentService {
       return { releaseId: null, status: 'PROVISIONING' };
     }
     const resource = readiness;
+    // Account creation pre-installs the runtime toolchain. If that is still
+    // running, defer submission instead of racing apt/dpkg with a deploy-time
+    // Node install. The queue retries automatically once warm-up settles.
+    if (resource.legacyResourceId && this.freeTier.runtimeWarmupPending(workspace.id, resource.legacyResourceId)) {
+      return { releaseId: null, status: 'PROVISIONING' };
+    }
     const isCodepadRepo = typeof project.repository === 'string' && (project.repository.startsWith('codepad_') || project.repository.startsWith('pad_'));
     let repository;
     if (!isCodepadRepo) {
