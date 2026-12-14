@@ -81,7 +81,8 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     const canonical = ['deplogram-platform', timestamp, nonce, 'POST', path, bodyHash].join('\n');
     const expected = createHmac('sha256', 'integration-test-secret').update(canonical).digest('hex');
 
-    expect(path).toMatch(/^\/internal\/v1\/platform\/workspaces\/workspace-alpha\/organizations\/dplg_[a-f0-9]{40}\/releases$/);
+    const owner = createHash('sha256').update('workspace-alpha').digest('hex').slice(0, 40);
+    expect(path).toBe(`/internal/v1/platform/workspaces/workspace-alpha/organizations/dplg_${owner}/releases`);
     expect(headers.get('x-nairacloud-signature')).toBe(expected);
     expect(headers.get('authorization')).toBeNull();
     expect(JSON.parse(body)).toMatchObject({ deploymentId: 'dep_1', projectId: 'project_1' });

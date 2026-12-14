@@ -1,6 +1,6 @@
 import { ownsDomain } from '../projects/custom-domain-dns.js';
-import { Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
-import { createHash } from 'node:crypto';
+import { BadGatewayException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -64,11 +64,37 @@ export class NairaCloudDeploymentService {
     project: Project,
     deployment: Deployment,
   ): Promise<{ releaseId: string | null; status: string }> {
+    const deployments = this.database.getCollection('deployments');
+    const token = randomUUID();
+    const now = new Date();
+    const claimed = await deployments.findOneAndUpdate(
+      {
+        id: deployment.id,
+        state: { $in: ['QUEUED', 'BUILDING', 'BUILT', 'DEPLOYING'] },
+        providerReleaseId: null,
+        $or: [{ submissionLease: null }, { 'submissionLease.expiresAt': { $lte: now } }],
+      },
+      { $set: { submissionLease: { token, expiresAt: new Date(now.getTime() + 5 * 60_000) } } },
+      { projection: { id: 1 }, returnDocument: 'after' },
+    );
+    if (!claimed) return { releaseId: null, status: 'RECONCILING' };
     try {
       return await this.deployInternal(userId, project, deployment);
     } catch (error) {
-      this.logger.error(`Deploy failed for ${deployment.id}: ${error instanceof Error ? error.message : String(error)}`);
+      const permanent = error instanceof UnprocessableEntityException;
+      const accessDenied = error instanceof BadGatewayException && (error.cause === 401 || error.cause === 403);
+      const reason = permanent ? error.message : accessDenied
+        ? 'NairaCloud denied access to the workspace cluster. Deployment submission will retry.'
+        : 'Deployment submission is waiting for the infrastructure service. It will retry automatically.';
+      await this.recordSubmissionIssue(deployment.id, reason);
+      if (permanent) await this.database.engine.finishDeployment(deployment.id, 'DEPLOY_FAILED');
+      this.logger.warn(`Deployment submission for ${deployment.id}: ${error instanceof Error ? error.message : 'unknown error'}`);
       throw error;
+    } finally {
+      await deployments.updateOne(
+        { id: deployment.id, 'submissionLease.token': token },
+        { $unset: { submissionLease: '' } },
+      ).catch(() => undefined);
     }
   }
 
@@ -77,7 +103,7 @@ export class NairaCloudDeploymentService {
     project: Project,
     deployment: Deployment,
   ): Promise<{ releaseId: string | null; status: string }> {
-    if (project.target?.provider !== 'nairacloud') {
+    if (project.target && project.target.provider !== 'nairacloud') {
       throw new UnprocessableEntityException('This project is not connected to a NairaCloud instance.');
     }
     if (!this.controlPlane.isInternalConfigured()) {
@@ -120,6 +146,9 @@ export class NairaCloudDeploymentService {
 
     const db = this.database.engine;
     const workspace = await db.currentWorkspace(userId);
+    if (project.workspaceId && project.workspaceId !== workspace.id) {
+      throw new UnprocessableEntityException('The project does not belong to this workspace.');
+    }
 
     let targetResourceId = project.target?.resourceId;
     if (!targetResourceId) {
@@ -133,9 +162,6 @@ export class NairaCloudDeploymentService {
     }
     const readiness = await this.ensureInstanceReady(workspace.id, targetResourceId);
     if (readiness === 'provisioning') {
-      // Free-tier instance is still being created. Keep the deployment queued;
-      // the next dashboard poll calls sync() and submits the release once ready.
-      await db.finishDeployment(deployment.id, 'QUEUED');
       return { releaseId: null, status: 'PROVISIONING' };
     }
     const resource = readiness;
@@ -259,10 +285,10 @@ export class NairaCloudDeploymentService {
         if (updated) resource = updated;
       }
     } catch (error) {
-      this.logger.warn(
-        `Could not refresh instance ${resource.id} status: ${error instanceof Error ? error.message : 'unknown error'}`,
-      );
-      return 'provisioning';
+      if (error instanceof BadGatewayException && error.cause === 404) {
+        throw new UnprocessableEntityException('The selected cluster is no longer available. Choose a running cluster and redeploy.');
+      }
+      throw error;
     }
 
     if (resource.status === 'running') return resource;
@@ -353,45 +379,18 @@ export class NairaCloudDeploymentService {
       return deployment;
     }
 
-    // A free-tier instance is provisioned asynchronously. On every dashboard
-    // poll, check whether it is RUNNING yet and submit the release as soon as
-    // it is, so the user never has to pick or provision an instance manually.
     if (!deployment.providerReleaseId) {
-      if (!userId || !['QUEUED', 'DEPLOYING'].includes(deployment.state)) return deployment;
+      if (!userId || deployment.trigger === 'rollback' ||
+          !['QUEUED', 'BUILDING', 'BUILT', 'DEPLOYING'].includes(deployment.state)) return deployment;
       const db = this.database.engine;
-      let project = await db.getProject(deployment.projectId);
+      const project = await db.getProject(deployment.projectId);
       if (!project) return deployment;
-
-      if (!project.target) {
-        try {
-          const allocation = await this.freeTier.allocate(userId, project.name);
-          const updated = await this.database.updateProjectTarget(project.id, {
-            provider: 'nairacloud',
-            resourceId: allocation.resource.id,
-            label: allocation.resource.name,
-          });
-          if (!updated) return deployment;
-          project = updated;
-        } catch (error) {
-          this.logger.warn(
-            `Compute allocation deferred for deployment ${deployment.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
-          );
-          return (await db.getDeployment(deployment.id)) ?? deployment;
-        }
-      }
 
       try {
         const result = await this.deploy(userId, project, deployment);
         if (!result.releaseId) return (await db.getDeployment(deployment.id)) ?? deployment;
         deployment = (await db.getDeployment(deployment.id)) ?? deployment;
-      } catch (error) {
-        if (error instanceof UnprocessableEntityException) {
-          await db.finishDeployment(deployment.id, 'DEPLOY_FAILED');
-        } else {
-          this.logger.warn(
-            `Deployment ${deployment.id} will retry once free compute is ready: ${error instanceof Error ? error.message : 'unknown error'}`,
-          );
-        }
+      } catch {
         return (await db.getDeployment(deployment.id)) ?? deployment;
       }
     }
@@ -434,6 +433,20 @@ export class NairaCloudDeploymentService {
         `Could not reconcile NairaCloud release for deployment ${deployment.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
       );
       return deployment;
+    }
+  }
+
+  private async recordSubmissionIssue(deploymentId: string, reason: string): Promise<void> {
+    try {
+      const updated = await this.database.getCollection('deployments').updateOne(
+        { id: deploymentId, providerReleaseId: null, submissionIssue: { $ne: reason } },
+        { $set: { submissionIssue: reason } },
+      );
+      if (updated.modifiedCount === 1) {
+        await this.database.engine.appendBuildLog(deploymentId, [['deploy', 'stderr', reason]]);
+      }
+    } catch {
+      this.logger.warn(`Could not save submission diagnostics for deployment ${deploymentId}.`);
     }
   }
 

@@ -13,7 +13,7 @@ async function bootstrap() {
   const logger = new Logger('DeploymentReconciliation');
   const reconcile = async () => {
     try {
-      await deployments.reconcileNext();
+      await deployments.reconcileBatch();
     } catch (error) {
       logger.warn(error instanceof Error ? error.message : 'Deployment reconciliation failed.');
     } finally {

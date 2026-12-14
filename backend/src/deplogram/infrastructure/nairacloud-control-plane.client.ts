@@ -75,6 +75,7 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
   }
 
   private organizationIdForWorkspace(workspaceId: string): string {
+    // This is the organization ID validated by the NairaCloud platform API.
     return `dplg_${createHash('sha256').update(workspaceId).digest('hex').slice(0, 40)}`;
   }
 

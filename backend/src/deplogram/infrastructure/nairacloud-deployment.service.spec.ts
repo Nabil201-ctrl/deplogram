@@ -1,3 +1,4 @@
+import { BadGatewayException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
 import { NairaCloudDeploymentService } from './nairacloud-deployment.service.js';
@@ -70,5 +71,80 @@ describe('NairaCloudDeploymentService release reconciliation', () => {
     await service.sync(deployment as never, 'user_1');
 
     expect(unmarkLive).not.toHaveBeenCalled();
+  });
+});
+
+describe('NairaCloudDeploymentService submission recovery', () => {
+  function fixture() {
+    const deployment = { id: 'deploy_1', projectId: 'project_1', state: 'QUEUED', config: {}, providerReleaseId: null };
+    const project = {
+      id: 'project_1', name: 'Site', workspaceId: 'workspace_1', runtime: 'static',
+      target: { provider: 'nairacloud', resourceId: 'resource_1' },
+    };
+    const deployments = {
+      findOneAndUpdate: vi.fn().mockResolvedValue({ id: deployment.id }),
+      updateOne: vi.fn().mockResolvedValue({ modifiedCount: 1 }),
+    };
+    const engine = {
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_1' }),
+      getProject: vi.fn().mockResolvedValue(project),
+      getDeployment: vi.fn().mockResolvedValue(deployment),
+      getInfrastructureResource: vi.fn().mockResolvedValue({
+        id: 'resource_1', kind: 'instance', provider: 'nairacloud', legacyResourceId: 'guest_1', status: 'running',
+      }),
+      updateProject: vi.fn().mockResolvedValue(undefined),
+      finishDeployment: vi.fn().mockResolvedValue(undefined),
+      appendBuildLog: vi.fn().mockResolvedValue(undefined),
+    };
+    const controlPlane = { isInternalConfigured: () => true, getInstance: vi.fn() };
+    const allocate = vi.fn().mockResolvedValue({ resource: { id: 'resource_1', name: 'Cluster' } });
+    const service = new NairaCloudDeploymentService(
+      { engine, getCollection: () => deployments } as never, controlPlane as never, {} as never,
+      {} as never, { allocate } as never,
+    );
+    return { deployment, project, deployments, engine, controlPlane, allocate, service };
+  }
+
+  it('lets the active submission finish without a competing dashboard request', async () => {
+    const { service, deployments, controlPlane, deployment, project } = fixture();
+    deployments.findOneAndUpdate.mockResolvedValue(null);
+
+    await expect(service.deploy('owner', project as never, deployment as never)).resolves.toEqual({
+      releaseId: null, status: 'RECONCILING',
+    });
+    expect(controlPlane.getInstance).not.toHaveBeenCalled();
+  });
+
+  it('keeps an authorization failure queued for recovery and records a visible diagnosis', async () => {
+    const { service, deployments, controlPlane, deployment, engine } = fixture();
+    controlPlane.getInstance.mockRejectedValue(new BadGatewayException('Provider returned HTTP 403', { cause: 403 }));
+
+    await expect(service.sync(deployment as never, 'owner')).resolves.toEqual(deployment);
+
+    expect(engine.finishDeployment).not.toHaveBeenCalled();
+    expect(engine.appendBuildLog).toHaveBeenCalledWith(deployment.id, [
+      ['deploy', 'stderr', 'NairaCloud denied access to the workspace cluster. Deployment submission will retry.'],
+    ]);
+    expect(deployments.updateOne).toHaveBeenCalledWith(
+      { id: deployment.id, 'submissionLease.token': expect.any(String) },
+      { $unset: { submissionLease: '' } },
+    );
+  });
+
+  it('lets a queue worker allocate a cluster for a project that has no target yet', async () => {
+    const { service, project, controlPlane, deployment, allocate, engine } = fixture();
+    engine.getProject.mockResolvedValue({ ...project, target: undefined });
+    controlPlane.getInstance.mockResolvedValue({ status: 'CREATING' });
+    engine.getInfrastructureResource.mockResolvedValue({
+      id: 'resource_1', kind: 'instance', provider: 'nairacloud', legacyResourceId: 'guest_1', status: 'provisioning',
+    });
+
+    await expect(service.sync(deployment as never, 'owner')).resolves.toEqual(deployment);
+
+    expect(allocate).toHaveBeenCalledWith('owner', 'Site');
+    expect(engine.updateProject).toHaveBeenCalledWith('project_1', {
+      target: { provider: 'nairacloud', resourceId: 'resource_1', label: 'Cluster' },
+    });
+    expect(engine.finishDeployment).not.toHaveBeenCalled();
   });
 });

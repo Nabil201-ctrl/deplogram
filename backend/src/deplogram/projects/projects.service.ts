@@ -3,7 +3,6 @@ import { Inject, Injectable, Logger, NotFoundException, UnprocessableEntityExcep
 import { DatabaseService } from '../database/database.service.js';
 import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import { NairaCloudDeploymentService } from '../infrastructure/nairacloud-deployment.service.js';
-import { FreeTierAllocationService } from '../infrastructure/free-tier-allocation.service.js';
 import {
   Deployment,
   DeploymentState,
@@ -40,7 +39,6 @@ export class ProjectsService {
     private readonly db: DatabaseService,
     private readonly nairacloudDeployments: NairaCloudDeploymentService,
     private readonly controlPlane: NairaCloudControlPlaneClient,
-    private readonly freeTier: FreeTierAllocationService,
   ) {}
 
   // ── projects ─────────────────────────────────────────────────────────────────
@@ -101,11 +99,6 @@ export class ProjectsService {
         throw new UnprocessableEntityException('Select a managed compute instance in this workspace.');
       }
       target = { provider: 'nairacloud', resourceId: resource.id, label: resource.name };
-    } else {
-      // Auto-allocate a free shared cluster for this workspace when no target
-      // is specified (resourceId === 'auto' or no target given at all).
-      const allocation = await this.freeTier.allocate(userId, input.name);
-      target = { provider: 'nairacloud', resourceId: allocation.resource.id, label: allocation.resource.name };
     }
 
     const project = await this.db.createProject(userId, { ...input, target });

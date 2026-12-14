@@ -142,6 +142,7 @@ export class DeploymentService {
     const claimed = await this.db.getCollection('deployments').findOneAndUpdate(
       {
         state: { $in: IN_PROGRESS_STATES },
+        $nor: [{ trigger: 'rollback', providerReleaseId: null }],
         $or: [{ reconcileAfter: { $exists: false } }, { reconcileAfter: { $lte: now } }],
       },
       { $set: { reconcileAfter: new Date(now.getTime() + 30_000) } },
@@ -149,13 +150,21 @@ export class DeploymentService {
     );
     if (!claimed) return { deploymentId: null };
     const deployment = await this.db.getDeployment(claimed.id);
-    if (!deployment || !IN_PROGRESS_STATES.includes(deployment.state)) return { deploymentId: null };
-    const project = await this.db.getProject(deployment.projectId);
-    if (!project?.workspaceId) return { deploymentId: null };
-    const workspace = await this.db.getWorkspace(project.workspaceId);
-    if (!workspace) return { deploymentId: null };
-    await this.nairaCloudDeployments.sync(deployment, workspace.ownerId);
-    return { deploymentId: deployment.id };
+    if (deployment && IN_PROGRESS_STATES.includes(deployment.state)) {
+      const project = await this.db.getProject(deployment.projectId);
+      const workspace = project?.workspaceId ? await this.db.getWorkspace(project.workspaceId) : undefined;
+      if (workspace) await this.nairaCloudDeployments.sync(deployment, workspace.ownerId);
+    }
+    return { deploymentId: claimed.id };
+  }
+
+  async reconcileBatch(): Promise<void> {
+    const attempts = await Promise.allSettled(Array.from({ length: 4 }, () => this.reconcileNext()));
+    for (const attempt of attempts) {
+      if (attempt.status === 'rejected') {
+        this.logger.warn(`Deployment reconciliation failed: ${attempt.reason instanceof Error ? attempt.reason.message : 'unknown error'}`);
+      }
+    }
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────
@@ -262,20 +271,7 @@ export class DeploymentService {
       commitMessage: deployment.commit.message,
       author: deployment.commit.author,
     });
-    const project = await this.db.getProject(deployment.projectId);
-    if (!project) throw new NotFoundException('Project not found.');
-    try {
-      await this.nairaCloudDeployments.deploy(userId, project, fresh);
-    } catch (error) {
-      if (error instanceof UnprocessableEntityException) {
-        await this.db.finishDeployment(fresh.id, 'DEPLOY_FAILED');
-      } else {
-        this.logger.warn(
-          `Redeploy ${fresh.id} deferred: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
-    return (await this.db.getDeployment(fresh.id)) ?? fresh;
+    return this.nairaCloudDeployments.sync(fresh, userId);
   }
 
   /**
