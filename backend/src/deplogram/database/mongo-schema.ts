@@ -25,6 +25,9 @@ export const MONGO_SCHEMA: Record<string, MongoIndexDefinition[]> = {
     { keys: { workspaceId: 1, updatedAt: -1 }, options: { name: 'projects_workspace_updated' } },
   ],
   deployments: [
+    { keys: { id: 1 }, options: { name: 'deployments_id_lookup' } },
+    { keys: { projectId: 1, trigger: 1, 'commit.sha': 1 }, options: { name: 'deployments_git_commit_lookup' } },
+    { keys: { projectId: 1, durationSeconds: 1, id: 1 }, options: { name: 'deployments_project_duration' } },
     { keys: { projectId: 1, createdAt: -1 }, options: { name: 'deployments_project_created' } },
     { keys: { projectId: 1, live: 1 }, options: { name: 'deployments_project_live' } },
     { keys: { state: 1, reconcileAfter: 1, createdAt: 1 }, options: { name: 'deployments_pending_reconciliation' } },

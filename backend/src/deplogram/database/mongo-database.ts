@@ -16,6 +16,7 @@ import jwt, { type JwtPayload } from 'jsonwebtoken';
 
 import { Database, type AuthResult, type SessionInfo } from './database.js';
 import { MONGO_SCHEMA } from './mongo-schema.js';
+import { deploymentPageFilter, deploymentPageSort, type DeploymentPageOptions } from './deployment-query.js';
 import { objectStorageLimitBytes } from '../plans/plans.service.js';
 import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import type { CodePad, CodePadFile, CodePadMetrics, CodePadRunLogLine, CodePadSummary, DeployPadResult } from './database.js';
@@ -1061,6 +1062,23 @@ export class MongoDatabase implements Database {
     return docs.map((d: any) => this.docToDeployment(d));
   }
 
+  async pageDeployments(workspaceId: string, options: DeploymentPageOptions): Promise<{ items: Deployment[]; total: number }> {
+    const projects = await this.collection('projects').find({ workspaceId }, { projection: { id: 1 } }).toArray();
+    const filter = deploymentPageFilter(projects.map((project: { id: string }) => project.id), options);
+    const collection = this.collection('deployments');
+    const [docs, total] = await Promise.all([
+      collection.find(filter).sort(deploymentPageSort(options.sort)).skip((options.page - 1) * options.pageSize).limit(options.pageSize).toArray(),
+      collection.countDocuments(filter),
+    ]);
+    return { items: docs.map((doc: DeploymentDoc) => this.docToDeployment(doc)), total };
+  }
+
+  async findGitDeployment(workspaceId: string, projectId: string, sha: string): Promise<Deployment | undefined> {
+    if (!await this.collection('projects').findOne({ workspaceId, id: projectId }, { projection: { _id: 1 } })) return undefined;
+    const doc = await this.collection('deployments').findOne({ projectId, trigger: 'git', 'commit.sha': sha });
+    return doc ? this.docToDeployment(doc) : undefined;
+  }
+
   async latestDeployment(projectId: string): Promise<Deployment | undefined> {
     const doc = await this.collection('deployments').findOne({ projectId }, { sort: { createdAt: -1 } });
     if (!doc) return undefined;
@@ -1068,7 +1086,7 @@ export class MongoDatabase implements Database {
   }
 
   async markLive(projectId: string, deploymentId: string): Promise<void> {
-    await this.collection('deployments').updateMany({ projectId }, { $set: { live: false } });
+    await this.collection('deployments').updateMany({ projectId, live: true, id: { $ne: deploymentId } }, { $set: { live: false } });
     await this.collection('deployments').updateOne({ id: deploymentId }, { $set: { live: true } });
     await this.collection('projects').updateOne({ id: projectId }, { $set: { liveDeploymentId: deploymentId } });
     return;

@@ -1,3 +1,4 @@
+import { buildWorkerConcurrency } from './worker-capacity';
 import { projectNpmCache, stripArchiveTopLevel } from './release-performance';
 import { guestSshEndpoint } from '../guest-cluster-storage';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
@@ -21,7 +22,7 @@ const BUILD_TIMEOUT_MS = 300_000;
 const INSTANCE_READY_TIMEOUT_MS = 300_000;
 const INSTANCE_READY_POLL_MS = 2_000;
 
-@Processor(QUEUES.BUILDS, { concurrency: 10 })
+@Processor(QUEUES.BUILDS, { concurrency: buildWorkerConcurrency(process.env.BUILD_WORKER_CONCURRENCY) })
 export class BuildQueueProcessor extends WorkerHost {
   private readonly logger = new Logger(BuildQueueProcessor.name);
 
