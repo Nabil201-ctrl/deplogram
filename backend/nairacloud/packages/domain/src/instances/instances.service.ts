@@ -48,6 +48,7 @@ import { PlatformDnsService } from '../platform-dns/platform-dns.service';
 import { ResourceGovernorService } from '../security/resource-governor.service';
 
 import { ReferralService } from '../referrals/referrals.service';
+import { resolveRateCardPrice, wholesalePlanPrice } from '../partners/rate-card';
 import { PaystackClient } from '../billing/paystack.client';
 import { addMonth } from '../billing/billing-dates';
 import { promises as dns } from 'dns';
@@ -424,8 +425,8 @@ export class InstancesService {
     // partner invoices. The instance is linked to the partner via partnerId.
     if (partnerProgram) {
       const pp = partnerProgram as any;
-      const rateCardPrice = pp.rateCard?.get(plan.slug);
-      const effectivePrice = rateCardPrice ?? plan.priceNgn * (1 - pp.wholesaleDiscount);
+      const rateCardPrice = resolveRateCardPrice(pp.rateCard, plan.slug);
+      const effectivePrice = rateCardPrice ?? wholesalePlanPrice(plan.priceNgn, pp.wholesaleDiscount);
       const instance = await InstanceModel.create({
         userId,
         organizationId: platformScope?.organizationId ?? orgId,

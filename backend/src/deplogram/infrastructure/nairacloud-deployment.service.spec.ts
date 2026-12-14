@@ -2,6 +2,7 @@ import { BadGatewayException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
 import { NairaCloudDeploymentService } from './nairacloud-deployment.service.js';
+import { MAX_SUBMISSION_ATTEMPTS } from './submission-backoff.js';
 
 describe('NairaCloudDeploymentService release reconciliation', () => {
   it('clears a stale live flag when NairaCloud reports that a release was superseded', async () => {
@@ -128,6 +129,44 @@ describe('NairaCloudDeploymentService submission recovery', () => {
     expect(deployments.updateOne).toHaveBeenCalledWith(
       { id: deployment.id, 'submissionLease.token': expect.any(String) },
       { $unset: { submissionLease: '' } },
+    );
+  });
+
+  it('backs off after a transient failure instead of retrying on every poll', async () => {
+    const { service, deployments, controlPlane, deployment } = fixture();
+    deployments.findOneAndUpdate
+      .mockResolvedValueOnce({ id: deployment.id })
+      .mockResolvedValueOnce({ submissionAttempts: 2 });
+    controlPlane.getInstance.mockRejectedValue(new BadGatewayException('Provider returned HTTP 500', { cause: 500 }));
+
+    await service.sync(deployment as never, 'owner');
+
+    const claim = deployments.findOneAndUpdate.mock.calls[0][0];
+    expect(claim.$and).toEqual([
+      { $or: [{ submissionLease: null }, { 'submissionLease.expiresAt': { $lte: expect.any(Date) } }] },
+      { $or: [{ nextSubmissionAt: null }, { nextSubmissionAt: { $lte: expect.any(Date) } }] },
+    ]);
+    expect(deployments.updateOne).toHaveBeenCalledWith(
+      { id: deployment.id, providerReleaseId: null },
+      { $set: { nextSubmissionAt: expect.any(Date) } },
+    );
+  });
+
+  it('stops retrying and fails visibly once the attempt limit is reached', async () => {
+    const { service, deployments, controlPlane, deployment, engine } = fixture();
+    deployments.findOneAndUpdate
+      .mockResolvedValueOnce({ id: deployment.id })
+      .mockResolvedValueOnce({ submissionAttempts: MAX_SUBMISSION_ATTEMPTS });
+    controlPlane.getInstance.mockRejectedValue(new BadGatewayException('Provider returned HTTP 500', { cause: 500 }));
+
+    await service.sync(deployment as never, 'owner');
+
+    expect(engine.finishDeployment).toHaveBeenCalledWith(deployment.id, 'DEPLOY_FAILED');
+    const stopReason = `Deployment submission stopped after ${MAX_SUBMISSION_ATTEMPTS} attempts. Redeploy once the infrastructure service recovers.`;
+    expect(engine.appendBuildLog).toHaveBeenCalledWith(deployment.id, [['deploy', 'stderr', stopReason]]);
+    expect(deployments.updateOne).not.toHaveBeenCalledWith(
+      { id: deployment.id, providerReleaseId: null },
+      { $set: { nextSubmissionAt: expect.any(Date) } },
     );
   });
 

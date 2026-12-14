@@ -8,6 +8,10 @@ import type { InfrastructureResource, InfrastructureResourceStatus } from '../da
 import { FreeTierAllocationService } from './free-tier-allocation.service.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
 import { PlatformDnsService } from './platform-dns.service.js';
+import {
+  submissionAttemptsExhausted,
+  submissionBackoffMs,
+} from './submission-backoff.js';
 import { INFRASTRUCTURE_EXECUTION_PORT } from './infrastructure-execution.port.js';
 import type { InfrastructureExecutionPort } from './infrastructure-execution.port.js';
 import type { Deployment, BuildLogLine, Project } from '../types.js';
@@ -72,23 +76,50 @@ export class NairaCloudDeploymentService {
         id: deployment.id,
         state: { $in: ['QUEUED', 'BUILDING', 'BUILT', 'DEPLOYING'] },
         providerReleaseId: null,
-        $or: [{ submissionLease: null }, { 'submissionLease.expiresAt': { $lte: now } }],
+        $and: [
+          // One submission at a time, even when several dashboard polls race.
+          { $or: [{ submissionLease: null }, { 'submissionLease.expiresAt': { $lte: now } }] },
+          // Respect the backoff written after the previous failed attempt.
+          { $or: [{ nextSubmissionAt: null }, { nextSubmissionAt: { $lte: now } }] },
+        ],
       },
       { $set: { submissionLease: { token, expiresAt: new Date(now.getTime() + 5 * 60_000) } } },
       { projection: { id: 1 }, returnDocument: 'after' },
     );
     if (!claimed) return { releaseId: null, status: 'RECONCILING' };
     try {
-      return await this.deployInternal(userId, project, deployment);
+      const result = await this.deployInternal(userId, project, deployment);
+      // A successful submission (or a cluster still provisioning) clears the
+      // failure counters so the next outage starts with a fresh backoff.
+      await deployments.updateOne(
+        { id: deployment.id },
+        { $unset: { submissionAttempts: '', nextSubmissionAt: '', submissionIssue: '' } },
+      ).catch(() => undefined);
+      return result;
     } catch (error) {
       const permanent = error instanceof UnprocessableEntityException;
       const accessDenied = error instanceof BadGatewayException && (error.cause === 401 || error.cause === 403);
       const reason = permanent ? error.message : accessDenied
         ? 'NairaCloud denied access to the workspace cluster. Deployment submission will retry.'
         : 'Deployment submission is waiting for the infrastructure service. It will retry automatically.';
-      await this.recordSubmissionIssue(deployment.id, reason);
-      if (permanent) await this.database.engine.finishDeployment(deployment.id, 'DEPLOY_FAILED');
-      this.logger.warn(`Deployment submission for ${deployment.id}: ${error instanceof Error ? error.message : 'unknown error'}`);
+      const attempts = await this.recordSubmissionFailure(deployment.id, reason);
+      if (permanent || submissionAttemptsExhausted(attempts)) {
+        await this.database.engine.finishDeployment(deployment.id, 'DEPLOY_FAILED');
+        if (!permanent) {
+          await this.recordSubmissionIssue(
+            deployment.id,
+            `Deployment submission stopped after ${attempts} attempts. Redeploy once the infrastructure service recovers.`,
+          );
+        }
+      } else {
+        await deployments.updateOne(
+          { id: deployment.id, providerReleaseId: null },
+          { $set: { nextSubmissionAt: new Date(Date.now() + submissionBackoffMs(attempts)) } },
+        ).catch(() => undefined);
+      }
+      this.logger.warn(
+        `Deployment submission for ${deployment.id} (attempt ${attempts}): ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
       throw error;
     } finally {
       await deployments.updateOne(
@@ -434,6 +465,22 @@ export class NairaCloudDeploymentService {
       );
       return deployment;
     }
+  }
+
+  private async recordSubmissionFailure(deploymentId: string, reason: string): Promise<number> {
+    let attempts = 1;
+    try {
+      const updated = await this.database.getCollection('deployments').findOneAndUpdate(
+        { id: deploymentId, providerReleaseId: null },
+        { $inc: { submissionAttempts: 1 }, $set: { lastSubmissionAt: new Date() } },
+        { returnDocument: 'after', projection: { submissionAttempts: 1 } },
+      );
+      if (updated?.submissionAttempts) attempts = Number(updated.submissionAttempts);
+    } catch {
+      this.logger.warn(`Could not record submission attempt for deployment ${deploymentId}.`);
+    }
+    await this.recordSubmissionIssue(deploymentId, reason);
+    return attempts;
   }
 
   private async recordSubmissionIssue(deploymentId: string, reason: string): Promise<void> {
