@@ -1,3 +1,4 @@
+import { projectNpmCache, stripArchiveTopLevel } from './release-performance';
 import { guestSshEndpoint } from '../guest-cluster-storage';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
@@ -327,10 +328,7 @@ export class BuildQueueProcessor extends WorkerHost {
         const hasBuiltArtifact = Boolean(release.artifactFileId && release.artifactSha256);
         activeStep = 'build';
         await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'running', message: hasBuiltArtifact ? 'Restoring previously built immutable artifact' : 'Preparing source artifact for build' });
-        const artifact = hasBuiltArtifact
-          ? await this.releases.getArtifact(release)
-          : await this.releases.getSourceArtifact(release);
-        await ssh.writeFile(archivePath, artifact);
+        await this.releases.restoreReleaseArtifactOnGuest(release, hasBuiltArtifact, archivePath, ssh);
 
         const entryCount = await ssh.exec(
           `set -o pipefail; tar -tzf ${this.shellQuote(archivePath)} | wc -l`,
@@ -359,7 +357,7 @@ export class BuildQueueProcessor extends WorkerHost {
           throw new Error('Artifact contains an unsafe path');
         }
         await ssh.mustExec(
-          `tar --no-same-owner --no-same-permissions ${release.stripTopLevel ? '--strip-components=1' : ''} -xzf ${this.shellQuote(archivePath)} -C ${this.shellQuote(releaseDir)} && rm -f ${this.shellQuote(archivePath)}`,
+          `tar --no-same-owner --no-same-permissions ${stripArchiveTopLevel(release.stripTopLevel === true, hasBuiltArtifact) ? '--strip-components=1' : ''} -xzf ${this.shellQuote(archivePath)} -C ${this.shellQuote(releaseDir)} && rm -f ${this.shellQuote(archivePath)}`,
           120_000,
         );
         if (hasBuiltArtifact) {
@@ -371,8 +369,9 @@ export class BuildQueueProcessor extends WorkerHost {
           const installDirectory = release.rootDirectory
             ? `${releaseDir}/${release.rootDirectory}`
             : releaseDir;
+          const npmCache = projectNpmCache(partnerId, release.projectId);
           const install = await ssh.exec(
-            `cd ${this.shellQuote(installDirectory)} && set -a && . ${this.shellQuote(envFilePath)} && set +a && ${release.installCommand}`,
+            `cd ${this.shellQuote(installDirectory)} && set -a && . ${this.shellQuote(envFilePath)} && set +a && mkdir -p ${this.shellQuote(npmCache)} && chmod 700 ${this.shellQuote(npmCache)} && export npm_config_cache=${this.shellQuote(npmCache)} npm_config_prefer_offline=true && ${release.installCommand}`,
             BUILD_TIMEOUT_MS,
             { enableGroqObserver: false },
           );
@@ -422,8 +421,9 @@ export class BuildQueueProcessor extends WorkerHost {
               `tar -czf ${this.shellQuote(builtArchivePath)} --exclude='./.git' -C ${this.shellQuote(releaseDir)} .`,
               120_000,
             );
-            const builtArchive = await ssh.readFile(builtArchivePath);
-            const stored = await this.releases.storeBuiltArtifact(release, partnerId, builtArchive);
+            const artifactStartedAt = Date.now();
+            const stored = await this.releases.storeBuiltArtifactOnGuest(release, partnerId, builtArchivePath, ssh);
+            this.logger.log(`release artifact persisted: release=${releaseKey} bytes=${stored.artifactBytes} elapsedMs=${Date.now() - artifactStartedAt}`);
             Object.assign(release, stored);
             await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'succeeded', message: 'Immutable build artifact stored and checksum verified' });
           } finally {
@@ -447,7 +447,8 @@ export class BuildQueueProcessor extends WorkerHost {
 
       const healthUrl = `http://127.0.0.1:${candidatePort}${release.healthPath || '/'}`;
       let healthy = false;
-      for (let attempt = 0; attempt < 30; attempt += 1) {
+      const healthDeadline = Date.now() + 60_000;
+      while (Date.now() < healthDeadline) {
         const probe = await ssh.exec(
           `curl -fsS --max-time 2 ${this.shellQuote(healthUrl)} >/dev/null`,
           5_000,
@@ -457,7 +458,7 @@ export class BuildQueueProcessor extends WorkerHost {
           healthy = true;
           break;
         }
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        await new Promise((resolve) => setTimeout(resolve, 500));
       }
       if (!healthy) {
         throw new Error('Candidate release failed its health check; application output was withheld to protect environment secrets');

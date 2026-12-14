@@ -1,3 +1,5 @@
+import { guestArtifactCommitCommand, guestArtifactRestoreCommand, parseGuestArtifactCommit } from './release-performance';
+import type { SshSession } from '../nodes/onboarding/ssh-executor';
 import { ConflictException, Inject, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { GridFSBucket, ObjectId } from 'mongodb';
 import { type ClusterObjectStore, ObjectStoreError } from '../cluster-object-store';
@@ -558,6 +560,43 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     }
     const verified = await this.readVerifiedArtifact(artifactFileId, artifactSha256, release.instanceId, partnerId);
     const artifact = { artifactFileId, artifactSha256, artifactBytes: verified.length };
+    await this.update(String(release._id), partnerId, artifact);
+    return artifact;
+  }
+
+  /** Copy a verified stored archive into the guest's staging path. Legacy GridFS
+   * snapshots still use the existing verified buffer path. */
+  async restoreReleaseArtifactOnGuest(release: any, built: boolean, archivePath: string, ssh: SshSession) {
+    const fileId = built ? release.artifactFileId : release.sourceArtifactFileId;
+    const checksum = built ? release.artifactSha256 : release.sourceArtifactSha256;
+    if (typeof fileId === 'string' && fileId.startsWith('cluster:')) {
+      const key = fileId.slice('cluster:'.length);
+      const owner = createHash('sha256').update(String(release.partnerId)).digest('hex');
+      if (!/^artifacts\/[a-f0-9]{64}\/[a-f0-9]{64}\/(source|release)\.tar\.gz$/.test(key) ||
+          !key.startsWith(`artifacts/${owner}/`) || !key.endsWith(built ? '/release.tar.gz' : '/source.tar.gz')) {
+        throw new Error('Invalid stored release artifact key');
+      }
+      const sourcePath = `/opt/nairacloud/storage/CLUSTER_ARTIFACT_BUCKET/${key}`;
+      const command = guestArtifactRestoreCommand(sourcePath, archivePath, checksum, built ? 512 * 1024 * 1024 : MAX_ARTIFACT_BYTES);
+      const result = await ssh.exec(command, 120_000, { enableGroqObserver: false });
+      if (result.code !== 0) throw new Error('Stored release artifact failed guest checksum or size verification');
+      return;
+    }
+    const artifact = built ? await this.getArtifact(release) : await this.getSourceArtifact(release);
+    await ssh.writeFile(archivePath, artifact);
+  }
+
+  /** Store the immutable archive on its own guest, eliminating the SSH round trip. */
+  async storeBuiltArtifactOnGuest(release: any, partnerId: string, archivePath: string, ssh: SshSession) {
+    // Keep compatibility with releases originally persisted in legacy GridFS.
+    if (await this.legacyArtifact(partnerId, release.deploymentId, 'release')) {
+      return this.storeBuiltArtifact(release, partnerId, await ssh.readFile(archivePath));
+    }
+    const key = this.artifactKey(partnerId, release.deploymentId, 'release');
+    const destination = `/opt/nairacloud/storage/CLUSTER_ARTIFACT_BUCKET/${key}`;
+    const committed = await ssh.exec(guestArtifactCommitCommand(archivePath, destination), 120_000, { enableGroqObserver: false });
+    if (committed.code !== 0) throw new Error('Could not commit immutable built artifact on the guest');
+    const artifact = { artifactFileId: `cluster:${key}`, ...parseGuestArtifactCommit(committed.out) };
     await this.update(String(release._id), partnerId, artifact);
     return artifact;
   }
