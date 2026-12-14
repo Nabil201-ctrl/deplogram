@@ -139,23 +139,42 @@ export class DeploymentService {
   /** Claim one pending deployment so standalone and scheduled workers can share the queue. */
   async reconcileNext(): Promise<{ deploymentId: string | null }> {
     const now = new Date();
-    const claimed = await this.db.getCollection('deployments').findOneAndUpdate(
+    // Keep a crash-recovery lease, but do not force healthy jobs to wait for
+    // its expiry after reconciliation has finished.
+    const claimUntil = new Date(now.getTime() + 30_000);
+    const collection = this.db.getCollection('deployments');
+    const claimed = await collection.findOneAndUpdate(
       {
         state: { $in: IN_PROGRESS_STATES },
         $nor: [{ trigger: 'rollback', providerReleaseId: null }],
         $or: [{ reconcileAfter: { $exists: false } }, { reconcileAfter: { $lte: now } }],
       },
-      { $set: { reconcileAfter: new Date(now.getTime() + 30_000) } },
+      { $set: { reconcileAfter: claimUntil } },
       { sort: { reconcileAfter: 1, createdAt: 1 }, projection: { id: 1 }, returnDocument: 'after' },
     );
     if (!claimed) return { deploymentId: null };
-    const deployment = await this.db.getDeployment(claimed.id);
-    if (deployment && IN_PROGRESS_STATES.includes(deployment.state)) {
-      const project = await this.db.getProject(deployment.projectId);
-      const workspace = project?.workspaceId ? await this.db.getWorkspace(project.workspaceId) : undefined;
-      if (workspace) await this.nairaCloudDeployments.sync(deployment, workspace.ownerId);
+    let retryMs = 5_000;
+    try {
+      const deployment = await this.db.getDeployment(claimed.id);
+      if (deployment && IN_PROGRESS_STATES.includes(deployment.state)) {
+        const project = await this.db.getProject(deployment.projectId);
+        const workspace = project?.workspaceId ? await this.db.getWorkspace(project.workspaceId) : undefined;
+        if (workspace) await this.nairaCloudDeployments.sync(deployment, workspace.ownerId);
+      }
+      return { deploymentId: claimed.id };
+    } catch (error) {
+      retryMs = 15_000;
+      throw error;
+    } finally {
+      // Compare the lease we claimed so an expired, slow worker cannot
+      // shorten another worker's newer claim.
+      await collection.updateOne(
+        { id: claimed.id, reconcileAfter: claimUntil },
+        { $set: { reconcileAfter: new Date(Date.now() + retryMs) } },
+      ).catch((error: unknown) => {
+        this.logger.warn(`Could not reschedule deployment ${claimed.id}: ${error instanceof Error ? error.message : 'unknown error'}`);
+      });
     }
-    return { deploymentId: claimed.id };
   }
 
   async reconcileBatch(): Promise<void> {

@@ -59,6 +59,23 @@ describe('cluster release artifacts', () => {
     await expect(service.getArtifact({ ...release, ...artifact })).rejects.toThrow('failed SHA-256 verification');
   });
 
+  it('commits same-guest artifacts without transferring the archive and only writes verified metadata', async () => {
+    const { service, bytes, checksum, clusterObjects, update } = fixture();
+    const release = { _id: 'release_1', deploymentId: 'deployment_1', instanceId: 'guest_1', partnerId: 'partner_1' };
+    const ssh = { exec: jest.fn().mockResolvedValue({ code: 0, out: `${bytes.length} ${checksum}\n` }), readFile: jest.fn(), writeFile: jest.fn() };
+    const artifact = await service.storeBuiltArtifactOnGuest(release, 'partner_1', '/tmp/build.tar.gz', ssh as never);
+    expect(artifact).toEqual({ artifactFileId: expect.stringMatching(/^cluster:artifacts\//), artifactSha256: checksum, artifactBytes: bytes.length });
+    expect(update).toHaveBeenCalledWith(release._id, 'partner_1', artifact);
+    expect(ssh.readFile).not.toHaveBeenCalled();
+    expect(clusterObjects.put).not.toHaveBeenCalled();
+    await service.restoreReleaseArtifactOnGuest({ ...release, ...artifact }, true, '/tmp/restore.tar.gz', ssh as never);
+    expect(ssh.writeFile).not.toHaveBeenCalled();
+    expect(clusterObjects.get).not.toHaveBeenCalled();
+    ssh.exec.mockResolvedValueOnce({ code: 1, out: '' });
+    await expect(service.storeBuiltArtifactOnGuest(release, 'partner_1', '/tmp/build.tar.gz', ssh as never)).rejects.toThrow('Could not commit');
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
   it('does not publish usage metadata when the object store reports a different byte count', async () => {
     const { service, bytes, checksum, clusterObjects, update } = fixture();
     clusterObjects.head.mockResolvedValue({ checksum, size: bytes.length - 1 });

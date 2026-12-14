@@ -94,8 +94,9 @@ describe('GitHub hosting flow', () => {
 
   it('resumes pending provisioning on behalf of the deployment workspace', async () => {
     const claim = vi.fn().mockResolvedValueOnce({ id: deployment.id }).mockResolvedValue(null);
+    const reschedule = vi.fn().mockResolvedValue({ matchedCount: 1 });
     const db = {
-      getCollection: () => ({ findOneAndUpdate: claim }),
+      getCollection: () => ({ findOneAndUpdate: claim, updateOne: reschedule }),
       getDeployment: vi.fn().mockResolvedValue(deployment),
       getProject: vi.fn().mockResolvedValue({ ...project, workspaceId: 'workspace_1' }),
       getWorkspace: vi.fn().mockResolvedValue({ ownerId: viewer.id }),
@@ -105,6 +106,13 @@ describe('GitHub hosting flow', () => {
     await expect(service.reconcileNext()).resolves.toEqual({ deploymentId: deployment.id });
     await expect(service.reconcileNext()).resolves.toEqual({ deploymentId: null });
     expect(hosting.sync).toHaveBeenCalledExactlyOnceWith(deployment, viewer.id);
+    const lease = claim.mock.calls[0] as unknown as [unknown, { $set: { reconcileAfter: Date } }];
+    expect(reschedule).toHaveBeenCalledExactlyOnceWith(
+      { id: deployment.id, reconcileAfter: lease[1].$set.reconcileAfter },
+      { $set: { reconcileAfter: expect.any(Date) } },
+    );
+    const [filter, update] = reschedule.mock.calls[0] as unknown as [{ reconcileAfter: Date }, { $set: { reconcileAfter: Date } }];
+    expect(filter.reconcileAfter.getTime() - update.$set.reconcileAfter.getTime()).toBeGreaterThan(20_000);
   });
 
   it('publishes the live release using its own provider route and node addresses', async () => {
