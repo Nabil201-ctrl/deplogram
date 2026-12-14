@@ -1,7 +1,9 @@
-import { BullModule } from '@nestjs/bullmq';
-import { Global, Module } from '@nestjs/common';
+import { BullModule, InjectQueue } from '@nestjs/bullmq';
+import { Global, Module, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { QUEUES } from '@nairacloud/common';
+import type { Queue } from 'bullmq';
+import { globalBuildConcurrency } from '../builds/worker-capacity';
 
 export const ALL_QUEUES = [
   QUEUES.PROVISIONING,
@@ -44,4 +46,11 @@ export const ALL_QUEUES = [
   ],
   exports: [BullModule],
 })
-export class QueueModule {}
+export class QueueModule implements OnModuleInit {
+  constructor(@InjectQueue(QUEUES.BUILDS) private readonly builds: Queue, private readonly config: ConfigService) {}
+
+  async onModuleInit(): Promise<void> {
+    const cap = globalBuildConcurrency(this.config.get<string>('BUILD_GLOBAL_CONCURRENCY'));
+    if (cap !== undefined) await this.builds.setGlobalConcurrency(cap);
+  }
+}

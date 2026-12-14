@@ -17,7 +17,7 @@ async function bootstrap() {
     } catch (error) {
       logger.warn(error instanceof Error ? error.message : 'Deployment reconciliation failed.');
     } finally {
-      setTimeout(() => void reconcile(), 15_000).unref();
+      setTimeout(() => void reconcile(), 2_000).unref();
     }
   };
   void reconcile();

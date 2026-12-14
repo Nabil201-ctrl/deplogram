@@ -1,0 +1,12 @@
+# Platform capacity rollout
+
+This is a staged capacity change, not a measured production guarantee.
+
+- Deployment history is filtered, sorted and paginated in MongoDB (100 records maximum). The new indexes support ID lookups, Git push deduplication and duration sorting. Verify index presence and explain plans on staging before increasing traffic.
+- Reconciliation for dashboard lists skips completed inactive releases, limits list fan-out to four at a time, and coalesces identical in-process status requests. A serverless installation still needs dashboard reconciliation or an external scheduled worker.
+- Set `DEPLOYMENT_LIST_RECONCILE=false` only when an always-on reconciliation process is confirmed working, and monitor stale deployment states. `DEPLOYMENT_RECONCILE_CONCURRENCY` (default 4, max 32) is per process. Keep the aggregate below the provider's measured capacity.
+- NairaCloud build-worker replicas share the same Redis/MongoDB, queue namespace, and compute pool. Set `BUILD_WORKER_CONCURRENCY` (default 10) and optionally `BUILD_GLOBAL_CONCURRENCY` consistently on replicas. The latter persists in BullMQ until changed/removed by an operator; removing the environment variable does not clear it. Start conservatively. Never increase the global cap beyond measured compute and SSH capacity.
+- Run the read-only test using staging credentials, not production cookies: `LOAD_CONFIRM=staging LOAD_BASE_URL=https://staging.example LOAD_CONCURRENCY=20 LOAD_SECONDS=60 node backend/scripts/load-deployments.mjs`. Set LOAD_COOKIES_JSON in a secure local environment using distinct test workspaces. Repeat at 50, 100 and 250 concurrent clients; stop if error rate exceeds 1%, p95 exceeds 500ms or shared services saturate.
+- Independently exercise actual deployment submissions with distinct test workspaces at 10, 25 and 50 concurrent deploys; measure queue wait, release activation time and success rate. Proposed warm deployment target: p95 <=60s. Do not infer build throughput from dashboard traffic.
+- Monitor queue depth/oldest job, Redis memory and latency, Mongo connection pool and query latency, worker CPU/RAM, guest CPU/RAM/disk, health checks and deployment failures. Increase replicas only when resources have headroom.
+- Remaining work: distributed tenant admission/fairness, autoscaling and warm guest pools, regional failover, per-node capacity reservation, durable artifact replication, bounded runtime-log collection across worker replicas, and a production-like load report.

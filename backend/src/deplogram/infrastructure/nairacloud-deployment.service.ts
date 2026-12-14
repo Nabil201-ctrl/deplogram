@@ -53,6 +53,7 @@ function normalizeInstanceStatus(status: string | undefined): InfrastructureReso
 @Injectable()
 export class NairaCloudDeploymentService {
   private readonly logger = new Logger(NairaCloudDeploymentService.name);
+  private readonly pendingSyncs = new Map<string, Promise<Deployment>>();
 
   constructor(
     private readonly database: DatabaseService,
@@ -412,6 +413,21 @@ export class NairaCloudDeploymentService {
 
   /** Reconcile the dashboard state with the authoritative NairaCloud release. */
   async sync(deployment: Deployment, userId?: string): Promise<Deployment> {
+    // Coalesce overlapping polls for the same authenticated user and release.
+    // Do not share a result across users or cache failures.
+    const key = JSON.stringify([userId, deployment.id]);
+    const pending = this.pendingSyncs.get(key);
+    if (pending) return pending;
+    const request = this.syncOnce(deployment, userId);
+    this.pendingSyncs.set(key, request);
+    try {
+      return await request;
+    } finally {
+      if (this.pendingSyncs.get(key) === request) this.pendingSyncs.delete(key);
+    }
+  }
+
+  private async syncOnce(deployment: Deployment, userId?: string): Promise<Deployment> {
     if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED', 'DELETED'].includes(deployment.state)) {
       return deployment;
     }

@@ -244,6 +244,12 @@ export class DatabaseService implements OnModuleInit {
   deploymentsOfProject(projectId: string): Promise<import('../types.js').Deployment[]> {
     return this.db.deploymentsOfProject(projectId);
   }
+  pageDeployments(workspaceId: string, options: import('./deployment-query.js').DeploymentPageOptions) {
+    return this.db.pageDeployments(workspaceId, options);
+  }
+  findGitDeployment(workspaceId: string, projectId: string, sha: string) {
+    return this.db.findGitDeployment(workspaceId, projectId, sha);
+  }
   allDeployments(workspaceId: string): Promise<import('../types.js').Deployment[]> {
     return this.db.allDeployments(workspaceId);
   }
