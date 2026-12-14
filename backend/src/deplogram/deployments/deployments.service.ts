@@ -45,42 +45,30 @@ export class DeploymentService {
     pageSize: number;
   }): Promise<{ items: Deployment[]; total: number; page: number; pageSize: number }> {
     const workspace = await this.db.currentWorkspace(userId);
-    const deployments = await this.db.allDeployments(workspace.id);
-    const statusGroups = params.status ?? [];
-    const sorted = this.sort(deployments, params.sort ?? '-created');
-
-    const filtered = sorted.filter((deployment) => {
-      if (statusGroups.length) {
-        const matched = statusGroups.some((group) => {
-          const states = STATUS_GROUPS[group];
-          return Boolean(states && states.includes(deployment.state));
-        });
-        if (!matched) return false;
+    const page = boundedInteger(params.page, 1, 100_000);
+    const pageSize = boundedInteger(params.pageSize, 20, 100);
+    const states = params.status?.length
+      ? [...new Set(params.status.flatMap((group) => STATUS_GROUPS[group] ?? []))]
+      : undefined;
+    const { items, total } = await this.db.pageDeployments(workspace.id, {
+      ...params, states, page, pageSize,
+    });
+    // Serverless installations still rely on dashboard reconciliation. Never
+    // contact the provider for historical releases; limit concurrent status
+    // work and allow dedicated-worker installations to serve DB-only lists.
+    if (process.env.DEPLOYMENT_LIST_RECONCILE !== 'false') {
+      const candidates = items.filter((item) => item.live || IN_PROGRESS_STATES.includes(item.state));
+      for (let start = 0; start < candidates.length; start += 4) {
+        const batch = candidates.slice(start, start + 4);
+        const results = await Promise.allSettled(batch.map((item) => this.nairaCloudDeployments.sync(item, userId)));
+        for (const [i, result] of results.entries()) {
+          if (result.status === 'fulfilled') {
+            items[items.findIndex((item) => item.id === batch[i].id)] = result.value;
+          }
+        }
       }
-      if (params.project?.length && !params.project.includes(deployment.projectId)) return false;
-      if (params.branch?.length && !params.branch.includes(deployment.commit.branch)) return false;
-      if (params.trigger?.length && !params.trigger.includes(deployment.trigger)) return false;
-      if (params.q && !this.matchesQuery(deployment, params.q)) return false;
-      return true;
-    });
-
-    const page = Math.max(1, params.page);
-    const pageSize = Math.max(1, params.pageSize);
-    const start = (page - 1) * pageSize;
-    const items = filtered.slice(start, start + pageSize);
-    const reconciled = await Promise.allSettled(items.map((deployment) => this.nairaCloudDeployments.sync(deployment, userId)));
-    const latest = items.map((deployment, i) => {
-      const result = reconciled[i];
-      if (result.status === 'fulfilled') return result.value;
-      this.logger.warn(`Deployment sync failed for ${deployment.id}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
-      return deployment;
-    });
-    return {
-      items: latest,
-      total: filtered.length,
-      page,
-      pageSize,
-    };
+    }
+    return { items, total, page, pageSize };
   }
 
   // ── detail ───────────────────────────────────────────────────────────────────
@@ -111,9 +99,7 @@ export class DeploymentService {
     commit: { sha: string; message: string; author: { name: string; avatarUrl: string | null } },
   ): Promise<{ deployment: Deployment; duplicate: boolean }> {
     const workspace = await this.db.currentWorkspace(userId);
-    const existing = (await this.db.allDeployments(workspace.id)).find(
-      (deployment) => deployment.projectId === project.id && deployment.commit.sha === commit.sha && deployment.trigger === 'git',
-    );
+    const existing = await this.db.findGitDeployment(workspace.id, project.id, commit.sha);
     if (existing) return { deployment: existing, duplicate: true };
 
     const id = `deploy_git_${createHash('sha256').update(JSON.stringify([project.id, commit.sha])).digest('hex')}`;
@@ -178,7 +164,7 @@ export class DeploymentService {
   }
 
   async reconcileBatch(): Promise<void> {
-    const attempts = await Promise.allSettled(Array.from({ length: 4 }, () => this.reconcileNext()));
+    const attempts = await Promise.allSettled(Array.from({ length: boundedInteger(Number(process.env.DEPLOYMENT_RECONCILE_CONCURRENCY ?? 4), 4, 32) }, () => this.reconcileNext()));
     for (const attempt of attempts) {
       if (attempt.status === 'rejected') {
         this.logger.warn(`Deployment reconciliation failed: ${attempt.reason instanceof Error ? attempt.reason.message : 'unknown error'}`);
@@ -344,49 +330,8 @@ export class DeploymentService {
     return { id: deployment.id, state: 'DELETED', projectId: deployment.projectId };
   }
 
-  private sort(
-    deployments: Deployment[],
-    sort: string | undefined,
-  ): Deployment[] {
-    const copy = [...deployments];
-    switch (sort) {
-      case 'created':
-      case '-created':
-        return copy.sort((a, b) => compareCreated(a, b, sort === '-created'));
-      case 'duration':
-      case '-duration':
-        return copy.sort((a, b) => compareDuration(a, b, sort === '-duration'));
-      default:
-        return copy.sort((a, b) => compareCreated(a, b, false));
-    }
-  }
-
-  private matchesQuery(deployment: Deployment, query: string): boolean {
-    const needle = query.toLowerCase();
-    return (
-      deployment.projectName.toLowerCase().includes(needle) ||
-      deployment.commit.message.toLowerCase().includes(needle) ||
-      deployment.commit.sha.includes(needle)
-    );
-  }
 }
 
-function compareCreated(
-  a: Deployment,
-  b: Deployment,
-  oldestFirst: boolean,
-): number {
-  const result = a.createdAt < b.createdAt ? 1 : -1;
-  return oldestFirst ? -result : result;
-}
-
-function compareDuration(
-  a: Deployment,
-  b: Deployment,
-  shortestFirst: boolean,
-): number {
-  const aDuration = a.durationSeconds ?? Number.MAX_SAFE_INTEGER;
-  const bDuration = b.durationSeconds ?? Number.MAX_SAFE_INTEGER;
-  const result = aDuration - bDuration;
-  return shortestFirst ? result : -result;
+function boundedInteger(value: number, fallback: number, maximum: number): number {
+  return Number.isFinite(value) ? Math.min(maximum, Math.max(1, Math.trunc(value))) : fallback;
 }
