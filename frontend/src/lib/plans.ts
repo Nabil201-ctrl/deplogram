@@ -49,8 +49,12 @@ const plansResponseSchema = z.object({ plans: z.array(planSchema) });
 /** Live plan catalog from the Deplogram API (naira prices + NGN 1,000 setup uplift). */
 export async function getPlans(): Promise<Plan[] | null> {
   try {
-    const body = await apiFetch<PlansResponse>("/v1/plans", { schema: plansResponseSchema });
-    return body.plans;
+    const body = await apiFetch<PlansResponse>("/v1/plans", {
+      schema: plansResponseSchema,
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    return body.plans.length ? body.plans : null;
   } catch {
     return null;
   }

@@ -27,7 +27,9 @@ type ApiFetchOptions<T> = Omit<RequestInit, "body"> & {
  * TanStack Query `queryFn` / `mutationFn`.
  */
 export async function apiFetch<T>(path: string, { schema, json, headers, ...init }: ApiFetchOptions<T>): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, {
+  // Server-side fetch needs an absolute URL even when browsers use Next's same-origin rewrite.
+  const base = API_URL || (typeof window === "undefined" ? process.env.API_PROXY_TARGET?.replace(/\/+$/, "") : "")
+  const response = await fetch(`${base ?? ""}${path}`, {
     // The backend's session lives in a cookie — send it, also cross-origin.
     credentials: "include",
     ...init,
