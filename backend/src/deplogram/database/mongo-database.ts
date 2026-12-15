@@ -1725,7 +1725,6 @@ export class MongoDatabase implements Database {
           const path = String(file.path);
           if (root && !path.startsWith(`${root}/`)) return null;
           const relativePath = root ? path.slice(root.length + 1) : path;
-          if (relativePath.includes('/')) return null;
           return { path: relativePath, content: String(file.content ?? '') };
         })
         .filter((file: DetectableFile | null): file is DetectableFile => file !== null);
