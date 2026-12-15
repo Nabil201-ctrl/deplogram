@@ -1391,7 +1391,6 @@ export class InMemoryDatabase implements Database {
         .map((file) => {
           if (root && !file.path.startsWith(`${root}/`)) return null;
           const relativePath = root ? file.path.slice(root.length + 1) : file.path;
-          if (relativePath.includes('/')) return null;
           return { path: relativePath, content: file.content };
         })
         .filter((file): file is { path: string; content: string } => file !== null);

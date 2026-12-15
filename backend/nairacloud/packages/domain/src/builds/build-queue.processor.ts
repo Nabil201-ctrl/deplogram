@@ -1,3 +1,4 @@
+import { deferContendedRelease, ReleaseContentionError, ReleaseLockBusyError, WorkspaceAdmissionBusyError } from './release-contention';
 import { buildWorkerConcurrency } from './worker-capacity';
 import { projectNpmCache, stripArchiveTopLevel } from './release-performance';
 import { guestSshEndpoint } from '../guest-cluster-storage';
@@ -37,7 +38,7 @@ export class BuildQueueProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job<{ buildId?: string; instanceId?: string } & Partial<ReleaseJobPayload>>): Promise<void> {
+  async process(job: Job<{ buildId?: string; instanceId?: string } & Partial<ReleaseJobPayload>>, token?: string): Promise<void> {
     if (job.name === JOBS.RECOVER_PENDING_RELEASES) {
       const result = await this.releases.recoverPendingReleases();
       this.logger.log(`release recovery sweep: scanned=${result.scanned} dispatched=${result.dispatched}`);
@@ -61,6 +62,9 @@ export class BuildQueueProcessor extends WorkerHost {
         const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
         await this.runReleaseDeployment(job.data.releaseId, job.data.partnerId, isFinalAttempt);
       } catch (err) {
+        if (err instanceof ReleaseContentionError) {
+          await deferContendedRelease(job, token, err);
+        }
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`release deployment failed: release=${job.data.releaseId ?? 'unknown'} error=${message}`);
         throw err;
@@ -148,6 +152,24 @@ export class BuildQueueProcessor extends WorkerHost {
     }).lean() as any;
     if (!instance) throw new Error('Target shared cluster is not running or is not owned by this partner');
 
+    const admission = await this.releases.acquireWorkspaceAdmission(
+      instance, partnerId, (message) => this.logger.warn(message),
+    );
+    if (!admission) throw new WorkspaceAdmissionBusyError();
+    try {
+      await this.activateRelease(release, instance, partnerId, isFinalAttempt);
+    } finally {
+      await admission.release();
+    }
+  }
+
+  private async activateRelease(
+    release: Awaited<ReturnType<ReleaseDeploymentsService['findForWorker']>>,
+    instance: any,
+    partnerId: string,
+    isFinalAttempt: boolean,
+  ): Promise<void> {
+
     // Each project has its own route and active-release pointer while the
     // cluster remains shared. The instance-level pending field below is only
     // a short-lived lock that serializes route-table mutations.
@@ -185,6 +207,7 @@ export class BuildQueueProcessor extends WorkerHost {
       {
         _id: instance._id,
         partnerId,
+        deletedAt: null,
         status: InstanceStatus.RUNNING,
         $or: [
           { deplogramPendingReleaseId: null },
@@ -194,7 +217,15 @@ export class BuildQueueProcessor extends WorkerHost {
       { $set: { deplogramPendingReleaseId: releaseKey, updatedAt: new Date() } },
       { new: true },
     ).lean();
-    if (!locked) throw new Error('Another deployment is already activating on this instance');
+    if (!locked) {
+      const current = await InstanceModel.findOne({
+        _id: instance._id, partnerId, deletedAt: null, status: InstanceStatus.RUNNING,
+      }).select({ _id: 1 }).lean();
+      if (!current) throw new Error('Target shared cluster is no longer running or owned by this partner');
+      // Move the job out of the active queue until the holder finishes. Never
+      // clear an instance lock here: recovery may require operator review.
+      throw new ReleaseLockBusyError();
+    }
 
     // Use the document returned by the lock operation, not the earlier read:
     // a release may have completed between the initial read and lock acquisition.

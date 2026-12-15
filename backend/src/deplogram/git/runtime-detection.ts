@@ -1,3 +1,6 @@
+import { DetectorFilesystem, detectFrameworks } from '@vercel/fs-detectors';
+import { frameworkList } from '@vercel/frameworks';
+import { posix } from 'node:path';
 import type { GitDetection } from '../types.js';
 
 /**
@@ -11,7 +14,7 @@ export interface DetectableFile {
   content: string | null;
 }
 
-/** Files worth reading when detecting a runtime at the repository root. */
+/** Legacy markers plus the environment templates remain supported. */
 const PROBE_FILES = [
   'Dockerfile',
   'package.json',
@@ -45,6 +48,71 @@ const CONTENT_FILES = new Set<string>([
   '.env.template',
 ]);
 
+// Vercel only sees this virtual repository snapshot, never the host filesystem.
+const MAX_PROBE_BYTES = 256 * 1024;
+type ReadContent = (path: string) => Promise<string | null>;
+
+class RepositoryFilesystem extends DetectorFilesystem {
+  constructor(
+    private readonly files: ReadonlyMap<string, DetectableFile>,
+    private readonly readContent?: ReadContent,
+    private readonly root = '',
+    private readonly directories = new Set([...files.keys()].flatMap((file) => {
+      const parts = file.split('/');
+      return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/'));
+    })),
+  ) { super(); }
+
+  private resolve(name: string): string {
+    return posix.join(this.root, name === '/' ? '' : name);
+  }
+
+  protected async _hasPath(name: string): Promise<boolean> {
+    const path = this.resolve(name);
+    return this.files.has(path) || this.directories.has(path);
+  }
+
+  protected async _isFile(name: string): Promise<boolean> {
+    return this.files.has(this.resolve(name));
+  }
+
+  protected async _readFile(name: string): Promise<Buffer> {
+    const path = this.resolve(name);
+    const file = this.files.get(path);
+    if (!file) return Buffer.alloc(0);
+    return Buffer.from(file.content ?? await this.readContent?.(path) ?? '');
+  }
+
+  protected async _readdir(name: string): Promise<Array<{ name: string; path: string; type: 'file' | 'dir' }>> {
+    const path = this.resolve(name);
+    const prefix = path && path !== '.' ? path + '/' : '';
+    const entries = new Map<string, { name: string; path: string; type: 'file' | 'dir' }>();
+    for (const file of this.files.keys()) {
+      if (!file.startsWith(prefix)) continue;
+      const relative = file.slice(prefix.length);
+      const child = relative.split('/')[0];
+      if (!child) continue;
+      entries.set(child, { name: child, path: posix.join(name === '/' ? '' : name, child), type: relative.includes('/') ? 'dir' : 'file' });
+    }
+    return [...entries.values()];
+  }
+
+  protected _chdir(name: string): DetectorFilesystem {
+    return new RepositoryFilesystem(this.files, this.readContent, this.resolve(name), this.directories);
+  }
+}
+
+// Map only to runtime identifiers that Deplogram already deploys. Vercel's
+// function/service builders and commands are not our guest runtime contract.
+const NODE_FRAMEWORKS = new Set([
+  'express', 'fastify', 'koa', 'hono', 'h3', 'elysia', 'nestjs', 'nitro',
+  'nuxtjs', 'remix', 'react-router', 'sveltekit', 'sveltekit-1',
+  'solidstart', 'solidstart-1', 'tanstack-start', 'tanstack-start-lovable',
+  'hydrogen', 'blitzjs', 'redwoodjs',
+]);
+const PYTHON_FRAMEWORKS = new Set(['fastapi', 'flask', 'django', 'fasthtml', 'python']);
+const FRAMEWORKS = frameworkList.filter((framework) => framework.detectors);
+
 export function emptyDetection(): GitDetection {
   return {
     runtime: null,
@@ -75,7 +143,7 @@ function parseJson(content: string | null): Record<string, any> | null {
 }
 
 function dependenciesOf(pkg: Record<string, any>): Record<string, string> {
-  const merged: Record<string, string> = {};
+  const merged: Record<string, string> = Object.create(null);
   for (const key of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
     const value = pkg[key];
     if (value && typeof value === 'object') Object.assign(merged, value);
@@ -111,8 +179,13 @@ function parseEnvExample(content: string | null): string[] {
  * network/database access so both GitHub-hosted and CodePad repositories use
  * exactly the same rules.
  */
-export function detectRuntime(files: DetectableFile[]): GitDetection {
-  const byPath = new Map(files.map((file) => [file.path, file]));
+export async function detectRuntime(files: DetectableFile[], readContent?: ReadContent): Promise<GitDetection> {
+  const byPath = new Map(files.map((file) => [
+    file.path,
+    file.content !== null && Buffer.byteLength(file.content, 'utf8') > MAX_PROBE_BYTES
+      ? { ...file, content: null }
+      : file,
+  ]));
   const has = (name: string) => byPath.has(name);
   const contentOf = (name: string) => byPath.get(name)?.content ?? null;
 
@@ -134,14 +207,28 @@ export function detectRuntime(files: DetectableFile[]): GitDetection {
     });
   }
 
-  if (has('package.json')) {
+  // Detection is asynchronous but does not install dependencies or run code.
+  // A malformed/unavailable manifest still allows our existing marker fallback.
+  const frameworks = await detectFrameworks({
+    fs: new RepositoryFilesystem(byPath, readContent),
+    frameworkList: FRAMEWORKS,
+    useExperimentalFrameworks: false,
+  }).catch(() => []);
+  // A server that includes Vite as a frontend tool is not a static site.
+  // Keep Vercel's ordering for all other matches.
+  const framework = frameworks[0]?.slug === 'vite'
+    ? frameworks.find((item) => item.slug && (NODE_FRAMEWORKS.has(item.slug) || PYTHON_FRAMEWORKS.has(item.slug))) ?? frameworks[0]
+    : frameworks[0];
+  const slug = framework?.slug ?? '';
+
+  if (has('package.json') && !PYTHON_FRAMEWORKS.has(slug) && slug !== 'go') {
     const pkg = parseJson(contentOf('package.json')) ?? {};
     const deps = dependenciesOf(pkg);
     const dependency = (...names: string[]) => names.find((name) => name in deps);
     const buildCommand = hasScript(pkg, 'build') ? 'npm run build' : null;
     const startCommand = hasScript(pkg, 'start') ? 'npm start' : null;
 
-    if (dependency('next')) {
+    if (slug === 'nextjs' || dependency('next')) {
       return result({
         runtime: 'nextjs',
         evidence: 'package.json (next)',
@@ -151,7 +238,7 @@ export function detectRuntime(files: DetectableFile[]): GitDetection {
       });
     }
 
-    if (dependency('@nestjs/core', '@nestjs/common')) {
+    if (slug === 'nestjs' || dependency('@nestjs/core', '@nestjs/common')) {
       return result({
         runtime: 'node',
         evidence: 'package.json (@nestjs/core)',
@@ -163,7 +250,21 @@ export function detectRuntime(files: DetectableFile[]): GitDetection {
       });
     }
 
-    if (dependency('vite', '@vitejs/plugin-react')) {
+    if (slug && NODE_FRAMEWORKS.has(slug)) {
+      const server = ['express', 'fastify', 'hono', 'koa', 'h3', 'elysia'].includes(slug);
+      const entry = ['index.js', 'server.js', 'app.js', 'src/index.js', 'src/server.js', 'src/app.js',
+        'index.mjs', 'server.mjs', 'app.mjs', 'src/index.mjs', 'src/server.mjs', 'src/app.mjs',
+        'index.cjs', 'server.cjs', 'app.cjs', 'src/index.cjs', 'src/server.cjs', 'src/app.cjs'].find(has);
+      return result({
+        runtime: 'node',
+        evidence: `@vercel/fs-detectors (${slug})`,
+        buildCommand,
+        startCommand: startCommand ?? (server && entry ? `node ${entry}` : null),
+        port: server ? 8080 : 3000,
+      });
+    }
+
+    if (slug === 'vite' || dependency('vite', '@vitejs/plugin-react')) {
       return result({
         runtime: 'vite',
         evidence: 'package.json (vite)',
@@ -173,7 +274,7 @@ export function detectRuntime(files: DetectableFile[]): GitDetection {
       });
     }
 
-    if (dependency('react-scripts')) {
+    if (slug === 'create-react-app' || dependency('react-scripts')) {
       return result({
         runtime: 'static',
         evidence: 'package.json (react-scripts)',
@@ -244,14 +345,17 @@ export function detectRuntime(files: DetectableFile[]): GitDetection {
     let startCommand = 'uvicorn main:app --host 0.0.0.0 --port 8000';
     if (has('manage.py')) {
       startCommand = 'python manage.py runserver 0.0.0.0:8000';
-    } else if (/FastAPI\s*\(/.test(appContent) && has('app.py')) {
+    } else if (slug === 'flask' && (has('app.py') || has('main.py'))) {
+      const module = has('app.py') ? 'app' : 'main';
+      startCommand = `python -m flask --app ${module} run --host=0.0.0.0 --port=8000`;
+    } else if ((slug === 'fastapi' || /FastAPI\s*\(/.test(appContent)) && has('app.py')) {
       startCommand = 'uvicorn app:app --host 0.0.0.0 --port 8000';
-    } else if (!/FastAPI\s*\(/.test(appContent) && has('main.py')) {
+    } else if (slug !== 'fastapi' && !/FastAPI\s*\(/.test(appContent) && has('main.py')) {
       startCommand = 'python main.py';
     }
     return result({
       runtime: 'python',
-      evidence: `Python project (${pythonMarker})`,
+      evidence: slug && slug !== 'python' && PYTHON_FRAMEWORKS.has(slug) ? `@vercel/fs-detectors (${slug})` : `Python project (${pythonMarker})`,
       buildCommand,
       startCommand,
       port: 8000,
@@ -306,7 +410,7 @@ function contentsUrl(owner: string, name: string, path: string): string {
   return `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents${segments ? `/${segments}` : ''}`;
 }
 
-async function githubJson(url: string, accessToken: string): Promise<any | null> {
+async function githubJson(url: string, accessToken: string, signal: AbortSignal): Promise<any> {
   try {
     const response = await fetch(url, {
       headers: {
@@ -314,11 +418,11 @@ async function githubJson(url: string, accessToken: string): Promise<any | null>
         'User-Agent': 'deplogram-backend',
         Accept: 'application/vnd.github+json',
       },
-      signal: AbortSignal.timeout(15_000),
+      signal,
       redirect: 'follow',
     });
     if (!response.ok) return null;
-    return response.json();
+    return await response.json();
   } catch {
     return null;
   }
@@ -336,35 +440,80 @@ export async function detectGitHubRuntime(input: {
   rootDirectory?: string;
   accessToken: string;
 }): Promise<GitDetection> {
+  if ((input.rootDirectory ?? '').split('/').includes('..')) return emptyDetection();
   const root = normalizeRootDirectory(input.rootDirectory);
   const query = new URLSearchParams();
   if (input.branch) query.set('ref', input.branch);
   const suffix = query.toString() ? `?${query.toString()}` : '';
 
-  const listing = await githubJson(`${contentsUrl(input.owner, input.name, root)}${suffix}`, input.accessToken);
-  if (!Array.isArray(listing)) return emptyDetection();
+  // Never let an imported root escape the repository contents endpoint.
+  if (root.split('/').some((part) => part === '..' || part === '.' || part.includes('\\'))) return emptyDetection();
 
-  const present = new Set<string>(
-    listing
-      .filter((entry: any) => entry && entry.type === 'file' && typeof entry.name === 'string')
-      .map((entry: any) => entry.name as string),
-  );
-
-  const files: DetectableFile[] = [];
-  for (const name of PROBE_FILES) {
-    if (!present.has(name)) continue;
-    if (!CONTENT_FILES.has(name)) {
-      files.push({ path: name, content: null });
-      continue;
+  // Shared deadline, request budget, and concurrency cap for the entire scan.
+  // Filesystem rules can match many paths, but never require a full clone.
+  const signal = AbortSignal.timeout(15_000);
+  let requests = 0;
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  async function request(path: string): Promise<any> {
+    if (requests >= 32 || signal.aborted) return null;
+    requests++;
+    if (active >= 6) await new Promise<void>((resolve) => waiting.push(resolve));
+    else active++;
+    try {
+      if (signal.aborted) return null;
+      return await githubJson(`${contentsUrl(input.owner, input.name, path)}${suffix}`, input.accessToken, signal);
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
     }
-    const path = root ? `${root}/${name}` : name;
-    const json = await githubJson(`${contentsUrl(input.owner, input.name, path)}${suffix}`, input.accessToken);
-    const content =
-      json && json.type === 'file' && typeof json.content === 'string'
-        ? Buffer.from(json.content, json.encoding === 'base64' || !json.encoding ? 'base64' : 'utf8').toString('utf8')
-        : null;
-    files.push({ path: name, content });
   }
 
-  return detectRuntime(files);
+  const files = new Map<string, DetectableFile>();
+  const sizes = new Map<string, number>();
+  const dirs = new Set<string>();
+  async function list(relative: string): Promise<boolean> {
+    const path = [root, relative].filter(Boolean).join('/');
+    const listing = await request(path);
+    if (!Array.isArray(listing)) return false;
+    for (const entry of listing) {
+      if (!entry || typeof entry.name !== 'string' || !entry.name || /[\\/]/.test(entry.name) || entry.name === '.' || entry.name === '..') continue;
+      const name = [relative, entry.name].filter(Boolean).join('/');
+      if (entry.type === 'dir') dirs.add(name);
+      if (entry.type === 'file') {
+        files.set(name, { path: name, content: null });
+        if (typeof entry.size === 'number') sizes.set(name, entry.size);
+      }
+    }
+    return true;
+  }
+  if (!await list('')) return emptyDetection();
+  const reads = new Map<string, Promise<string | null>>();
+  const read: ReadContent = (name) => {
+    if (!files.has(name) || (sizes.get(name) ?? 0) > MAX_PROBE_BYTES) return Promise.resolve(null);
+    let pending = reads.get(name);
+    if (!pending) {
+      pending = (async () => {
+        const json = await request([root, name].filter(Boolean).join('/'));
+        if (!json || json.type !== 'file' || typeof json.content !== 'string' || json.content.length > 512 * 1024) return null;
+        if (json.encoding && json.encoding !== 'base64') return null;
+        const bytes = Buffer.from(json.content, 'base64');
+        return bytes.length <= MAX_PROBE_BYTES ? bytes.toString('utf8') : null;
+      })();
+      reads.set(name, pending);
+    }
+    return pending;
+  };
+
+  // Legacy manifest and environment-template reads run concurrently. For Vercel
+  // rules, include the known entrypoint directories without walking the repo.
+  await Promise.all([
+    ...PROBE_FILES.filter((name) => files.has(name) && CONTENT_FILES.has(name)).map(async (name) => {
+      files.set(name, { path: name, content: await read(name) });
+    }),
+    ...(dirs.has('src') ? [list('src')] : []),
+    ...(dirs.has('cmd') ? [list('cmd').then(() => Promise.all(['cmd/api', 'cmd/server'].filter((path) => dirs.has(path)).map(list)))] : []),
+  ]);
+  return detectRuntime([...files.values()], read);
 }
