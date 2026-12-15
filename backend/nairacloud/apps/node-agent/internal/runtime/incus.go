@@ -146,21 +146,30 @@ func (r *IncusRuntime) SetNodeID(id string) {
 	}
 }
 
+// An explicit Incus image may be a local prepared image or a remote image.
+// Only operator configuration supplies it; customer requests remain restricted
+// to the logical Ubuntu image allowlist.
 func (r *IncusRuntime) mapImage(logical string) (string, error) {
 	switch logical {
 	case "ubuntu-24.04":
-		if r.cfg.ImageUbuntu2404 != "" && strings.Contains(r.cfg.ImageUbuntu2404, "ubuntu") {
-			return r.cfg.ImageUbuntu2404, nil
-		}
-		return "images:ubuntu/24.04", nil
+		return incusImageRef(r.cfg.IncusImageUbuntu2404, r.cfg.ImageUbuntu2404, "24.04"), nil
 	case "ubuntu-22.04", "":
-		if r.cfg.ImageUbuntu2204 != "" && strings.Contains(r.cfg.ImageUbuntu2204, "ubuntu") {
-			return r.cfg.ImageUbuntu2204, nil
-		}
-		return "images:ubuntu/22.04", nil
+		return incusImageRef(r.cfg.IncusImageUbuntu2204, r.cfg.ImageUbuntu2204, "22.04"), nil
 	default:
 		return "", fmt.Errorf("incus runtime only supports ubuntu-22.04 and ubuntu-24.04 (got %q)", logical)
 	}
+}
+
+func incusImageRef(explicit, legacy, version string) string {
+	if image := strings.TrimSpace(explicit); image != "" {
+		return image
+	}
+	// Retain existing node-specific Incus overrides, but never use the Docker
+	// bootstrap default as an Incus image reference.
+	if image := strings.TrimSpace(legacy); strings.Contains(image, "ubuntu") && !strings.HasPrefix(image, "nairacloud/bootstrap:") {
+		return image
+	}
+	return "images:ubuntu/" + version
 }
 
 type incusMeta struct {
@@ -356,13 +365,27 @@ func (r *IncusRuntime) create(spec Spec) (Ref, error) {
 	}, nil
 }
 
+// Prepared images avoid guest package mirror access on the deployment path.
+// A missing or partially installed package retains the original install path.
+const incusBootstrapPackages = `packages_ready() {
+  for pkg in openssh-server ca-certificates curl; do
+    [ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" = 'install ok installed' ] || return 1
+  done
+}
+if ! packages_ready; then
+  apt-get update -qq
+  apt-get install -y --no-install-recommends openssh-server ca-certificates curl
+fi
+`
+
 func (r *IncusRuntime) bootstrapGuest(name string, spec Spec) error {
 	script := `set -e
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y --no-install-recommends openssh-server ca-certificates curl
-mkdir -p /root/.ssh /etc/ssh/sshd_config.d /run/nairacloud
+` + incusBootstrapPackages + `mkdir -p /root/.ssh /etc/ssh/sshd_config.d /run/nairacloud
 chmod 700 /root/.ssh
+# Every new guest needs its own identity, even when cloned from a clean image.
+rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys
+ssh-keygen -A
 if [ -n "$SSH_PUBLIC_KEY" ]; then
   printf '%s\n' "$SSH_PUBLIC_KEY" > /root/.ssh/authorized_keys
   chmod 600 /root/.ssh/authorized_keys
@@ -372,7 +395,8 @@ PermitRootLogin prohibit-password
 PasswordAuthentication no
 PubkeyAuthentication yes
 EOF
-systemctl enable --now ssh || service ssh start || true
+systemctl enable ssh || true
+systemctl restart ssh || service ssh restart
 `
 	cmd := exec.Command("incus", "exec", name, "--", "env",
 		"SSH_PUBLIC_KEY="+spec.SSHPublicKey,
