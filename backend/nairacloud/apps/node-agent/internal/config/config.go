@@ -28,6 +28,9 @@ type Config struct {
 	ReservedStorageGb int
 	ImageUbuntu2204   string
 	ImageUbuntu2404   string
+	// Dedicated operator-controlled Incus image references, distinct from Docker tags.
+	IncusImageUbuntu2204 string
+	IncusImageUbuntu2404 string
 	ImageDebian12     string
 	ImageAlma9        string
 	SSHPortStart      int
@@ -85,6 +88,8 @@ func Load() Config {
 		ReservedStorageGb:   envInt("RESERVED_STORAGE_GB", 50),
 		ImageUbuntu2204:     env("IMAGE_UBUNTU_2204", "nairacloud/bootstrap:ubuntu-22.04"),
 		ImageUbuntu2404:     env("IMAGE_UBUNTU_2404", "nairacloud/bootstrap:ubuntu-24.04"),
+		IncusImageUbuntu2204: env("INCUS_IMAGE_UBUNTU_2204", ""),
+		IncusImageUbuntu2404: env("INCUS_IMAGE_UBUNTU_2404", ""),
 		ImageDebian12:       env("IMAGE_DEBIAN_12", "nairacloud/bootstrap:debian-12"),
 		ImageAlma9:          env("IMAGE_ALMALINUX_9", "nairacloud/bootstrap:almalinux-9"),
 		SSHPortStart:        envInt("SSH_PORT_START", 22000),
