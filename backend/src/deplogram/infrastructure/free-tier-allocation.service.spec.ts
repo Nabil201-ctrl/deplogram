@@ -30,12 +30,19 @@ describe('FreeTierAllocationService runtime warm-up', () => {
         .fn()
         .mockResolvedValueOnce({ id: 'guest_1', status: 'CREATING' })
         .mockResolvedValue({ id: 'guest_1', status: 'RUNNING' }),
-      execInstanceStart: vi.fn().mockResolvedValue({ sessionId: 'exec_1' }),
+      execInstanceStart: vi.fn()
+        .mockResolvedValueOnce({ sessionId: 'exec_1' })
+        .mockResolvedValueOnce({ sessionId: 'exec_2' }),
       execInstanceLogs: vi
         .fn()
         .mockResolvedValueOnce({ lines: [], done: false, exitCode: null })
         .mockResolvedValueOnce({
           lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'ready' }],
+          done: true,
+          exitCode: 0,
+        })
+        .mockResolvedValueOnce({
+          lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'RUNTIMES_VERIFIED' }],
           done: true,
           exitCode: 0,
         }),
@@ -61,7 +68,7 @@ describe('FreeTierAllocationService runtime warm-up', () => {
       execInstanceStart: vi.fn().mockResolvedValue({ sessionId: 'exec_1' }),
       execInstanceLogs: vi.fn().mockImplementation(async () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
-        return { lines: [], done: true, exitCode: 0 };
+        return { lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'RUNTIMES_VERIFIED' }], done: true, exitCode: 0 };
       }),
     };
     const service = serviceWith(controlPlane);
@@ -73,7 +80,7 @@ describe('FreeTierAllocationService runtime warm-up', () => {
 
     expect(first).toBe(true);
     expect(second).toBe(true);
-    expect(controlPlane.execInstanceStart).toHaveBeenCalledTimes(1);
+    expect(controlPlane.execInstanceStart).toHaveBeenCalledTimes(2);
   });
 
   it('returns false when the install fails so deployment can use its fallback', async () => {

@@ -297,7 +297,36 @@ export class FreeTierAllocationService {
             `runtime bootstrap exited with code ${logs.exitCode ?? 'unknown'}: ${tail.slice(-8).join(' ').slice(0, 600)}`,
           );
         }
-        return true;
+        // Verify every expected runtime binary is actually available after install.
+        const check = await this.controlPlane.execInstanceStart(
+          instanceId,
+          `command -v node && command -v npm && command -v python3 && command -v pip3 && command -v go && command -v php && command -v composer && echo "RUNTIMES_VERIFIED"`,
+          workspaceId,
+        );
+        let cursor = 0;
+        let verified = false;
+        for (;;) {
+          const logs = await this.controlPlane.execInstanceLogs(check.sessionId, cursor, workspaceId);
+          for (const line of logs.lines ?? []) {
+            cursor = Math.max(cursor, line.n);
+            if (line.text === 'RUNTIMES_VERIFIED') {
+              verified = true;
+            }
+          }
+          if (logs.done) {
+            if (!verified) {
+              this.logger.warn(
+                `Runtime bootstrap completed but not all runtimes verified for workspace ${workspaceId} cluster ${instanceId}.`,
+              );
+            }
+            return verified;
+          }
+          if (Date.now() >= deadline) {
+            await this.controlPlane.execInstanceKill(check.sessionId, workspaceId).catch(() => undefined);
+            throw new Error('runtime verification timed out');
+          }
+          await sleep(logPollMs);
+        }
       }
       if (Date.now() >= deadline) {
         await this.controlPlane.execInstanceKill(sessionId, workspaceId).catch(() => undefined);
