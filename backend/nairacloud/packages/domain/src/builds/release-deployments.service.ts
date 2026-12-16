@@ -230,15 +230,6 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       status: 'RUNNING',
     }).lean() as any;
     if (!instance) throw new NotFoundException('A running instance belonging to this partner was not found');
-    // Multiple projects share this cluster. Their process, route and active
-    // release metadata are keyed by projectId, not stored as one instance-wide
-    // project binding.
-    const projectRoute = await this.ensureProjectRoute(
-      partnerId,
-      input.projectId,
-      input.instanceId,
-      input.customDomains ?? [],
-    );
 
     const buffer = Buffer.from(input.artifactBase64, 'base64');
     if (!buffer.length || buffer.length > MAX_ARTIFACT_BYTES) {
@@ -248,6 +239,16 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     if (actualSha !== input.sha256.toLowerCase()) {
       throw new ConflictException('Artifact SHA-256 does not match the uploaded bytes');
     }
+
+    // Multiple projects share this cluster. Their process, route and active
+    // release metadata are keyed by projectId, not stored as one instance-wide
+    // project binding.
+    const projectRoute = await this.ensureProjectRoute(
+      partnerId,
+      input.projectId,
+      input.instanceId,
+      input.customDomains ?? [],
+    );
 
     const releases = this.db().collection('deplogramReleases');
     const existing = await releases.findOne({ partnerId, deploymentId: input.deploymentId });
@@ -821,10 +822,12 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     if (!input.instanceId || input.instanceId.length > 128) throw new ConflictException('Invalid instance ID');
     if (!input.projectId || input.projectId.length > 128) throw new ConflictException('Invalid Deplogram project ID');
     if (!SHA256_RE.test(input.sha256)) throw new ConflictException('SHA-256 must be a 64-character hex digest');
+    const { artifactBase64 } = input;
     if (
-      !input.artifactBase64 ||
-      input.artifactBase64.length > 35_000_000 ||
-      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.artifactBase64)
+      typeof artifactBase64 !== 'string' ||
+      artifactBase64.length > Math.ceil(MAX_ARTIFACT_BYTES / 3) * 4 ||
+      artifactBase64.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(artifactBase64)
     ) {
       throw new ConflictException('Artifact must be valid base64 and must not exceed 25 MiB');
     }

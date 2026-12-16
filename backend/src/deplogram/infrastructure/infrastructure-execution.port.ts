@@ -64,7 +64,7 @@ export const INFRASTRUCTURE_EXECUTION_PORT = Symbol('INFRASTRUCTURE_EXECUTION_PO
 export interface InfrastructureExecutionPort {
   submitRelease(input: SubmitInfrastructureRelease, workspaceId: string): Promise<InfrastructureReleaseResult>;
   rollbackRelease(releaseId: string, deploymentId: string, workspaceId: string): Promise<InfrastructureReleaseResult>;
-  getRelease(releaseId: string, workspaceId: string): Promise<InfrastructureReleaseSnapshot>;
+  getRelease(releaseId: string, workspaceId: string, options?: { includeLogs?: boolean }): Promise<InfrastructureReleaseSnapshot>;
 
   /** Start a command session on a remote instance. Returns a session id. */
   execInstanceStart(instanceId: string, command: string, workspaceId?: string): Promise<{ sessionId: string }>;

@@ -90,21 +90,54 @@ describe('NairaCloudDeploymentService submission recovery', () => {
       currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_1' }),
       getProject: vi.fn().mockResolvedValue(project),
       getDeployment: vi.fn().mockResolvedValue(deployment),
-      getInfrastructureResource: vi.fn().mockResolvedValue({
-        id: 'resource_1', kind: 'instance', provider: 'nairacloud', legacyResourceId: 'guest_1', status: 'running',
-      }),
+      getInfrastructureResource: vi.fn(async (_workspaceId: string, id: string) => ({
+        id, kind: 'instance', provider: 'nairacloud',
+        legacyResourceId: id === 'resource_2' ? 'guest_2' : 'guest_1', status: 'running',
+      })),
+      updateInfrastructureResourceStatus: vi.fn(async (_workspaceId, id, status) => ({
+        id, status, kind: 'instance', provider: 'nairacloud', legacyResourceId: 'guest_1',
+      })),
       updateProject: vi.fn().mockResolvedValue(undefined),
       finishDeployment: vi.fn().mockResolvedValue(undefined),
       appendBuildLog: vi.fn().mockResolvedValue(undefined),
     };
-    const controlPlane = { isInternalConfigured: () => true, getInstance: vi.fn() };
+    const controlPlane = { isInternalConfigured: () => true, getInstance: vi.fn(), actionInstance: vi.fn() };
     const allocate = vi.fn().mockResolvedValue({ resource: { id: 'resource_1', name: 'Cluster' } });
+    const replaceUnhealthy = vi.fn().mockResolvedValue({ resource: { id: 'resource_2', name: 'Cluster 2' } });
     const service = new NairaCloudDeploymentService(
       { engine, getCollection: () => deployments } as never, controlPlane as never, {} as never,
-      {} as never, { allocate, runtimeWarmupPending: vi.fn().mockReturnValue(false) } as never,
+      {} as never, { allocate, replaceUnhealthy, runtimeWarmupPending: vi.fn().mockReturnValue(false) } as never,
     );
-    return { deployment, project, deployments, engine, controlPlane, allocate, service };
+    return { deployment, project, deployments, engine, controlPlane, allocate, replaceUnhealthy, service };
   }
+
+  it.each(['STOPPING', 'WAITLISTED', 'BOOTING', 'REBUILDING', 'RESTARTING'])(
+    'waits for a cluster in %s without issuing a start',
+    async (status) => {
+      const { service, deployment, project, engine, controlPlane } = fixture();
+      controlPlane.getInstance.mockResolvedValue({ status });
+
+      await expect(service.deploy('owner', project as never, deployment as never)).resolves.toEqual({
+        releaseId: null, status: 'PROVISIONING',
+      });
+      expect(engine.updateInfrastructureResourceStatus).toHaveBeenCalledWith(
+        'workspace_1', 'resource_1', 'provisioning',
+      );
+      expect(controlPlane.actionInstance).not.toHaveBeenCalled();
+    },
+  );
+
+  it('shares an in-flight cluster readiness check across deployments in one workspace', async () => {
+    const { service, deployment, project, controlPlane } = fixture();
+    controlPlane.getInstance.mockResolvedValue({ status: 'CREATING' });
+
+    await Promise.all([
+      service.deploy('owner', project as never, deployment as never),
+      service.deploy('owner', project as never, { ...deployment, id: 'deploy_2' } as never),
+    ]);
+
+    expect(controlPlane.getInstance).toHaveBeenCalledExactlyOnceWith('guest_1', 'workspace_1');
+  });
 
   it('lets the active submission finish without a competing dashboard request', async () => {
     const { service, deployments, controlPlane, deployment, project } = fixture();
@@ -185,5 +218,37 @@ describe('NairaCloudDeploymentService submission recovery', () => {
       target: { provider: 'nairacloud', resourceId: 'resource_1', label: 'Cluster' },
     });
     expect(engine.finishDeployment).not.toHaveBeenCalled();
+  });
+
+  it('moves a project off a cluster whose host node is offline', async () => {
+    const { service, deployment, project, controlPlane, replaceUnhealthy, engine } = fixture();
+    controlPlane.getInstance
+      .mockResolvedValueOnce({ status: 'RUNNING', nodeStatus: 'OFFLINE' })
+      .mockResolvedValueOnce({ status: 'CREATING', nodeStatus: 'ONLINE' });
+
+    await expect(service.deploy('owner', project as never, deployment as never)).resolves.toEqual({
+      releaseId: null, status: 'PROVISIONING',
+    });
+
+    expect(replaceUnhealthy).toHaveBeenCalledWith('owner', 'Site', 'resource_1');
+    expect(engine.updateProject).toHaveBeenCalledWith('project_1', {
+      target: { provider: 'nairacloud', resourceId: 'resource_2', label: 'Cluster 2' },
+    });
+  });
+
+  it('replaces a cluster whose provisioning previously failed', async () => {
+    const { service, deployment, project, controlPlane, replaceUnhealthy, engine } = fixture();
+    controlPlane.getInstance
+      .mockResolvedValueOnce({ status: 'ERROR', nodeStatus: 'ONLINE' })
+      .mockResolvedValueOnce({ status: 'CREATING', nodeStatus: 'ONLINE' });
+
+    await expect(service.deploy('owner', project as never, deployment as never)).resolves.toEqual({
+      releaseId: null, status: 'PROVISIONING',
+    });
+
+    expect(replaceUnhealthy).toHaveBeenCalledWith('owner', 'Site', 'resource_1');
+    expect(engine.updateProject).toHaveBeenCalledWith('project_1', {
+      target: { provider: 'nairacloud', resourceId: 'resource_2', label: 'Cluster 2' },
+    });
   });
 });

@@ -163,13 +163,25 @@ export class DeploymentService {
     }
   }
 
-  async reconcileBatch(): Promise<void> {
-    const attempts = await Promise.allSettled(Array.from({ length: boundedInteger(Number(process.env.DEPLOYMENT_RECONCILE_CONCURRENCY ?? 4), 4, 32) }, () => this.reconcileNext()));
-    for (const attempt of attempts) {
-      if (attempt.status === 'rejected') {
-        this.logger.warn(`Deployment reconciliation failed: ${attempt.reason instanceof Error ? attempt.reason.message : 'unknown error'}`);
+  startReconciliation(): () => void {
+    let stopped = false;
+    const poll = async () => {
+      if (stopped) return;
+      let delay = 2_000;
+      try {
+        const { deploymentId } = await this.reconcileNext();
+        if (deploymentId) delay = 0;
+      } catch (error) {
+        this.logger.warn(`Deployment reconciliation failed: ${error instanceof Error ? error.message : 'unknown error'}`);
       }
+      if (!stopped) setTimeout(() => void poll(), delay).unref();
+    };
+
+    const concurrency = boundedInteger(Number(process.env.DEPLOYMENT_RECONCILE_CONCURRENCY ?? 4), 4, 32);
+    for (let worker = 0; worker < concurrency; worker += 1) {
+      void poll();
     }
+    return () => { stopped = true; };
   }
 
   // ── logs ─────────────────────────────────────────────────────────────────────
@@ -275,6 +287,7 @@ export class DeploymentService {
       commitSha: deployment.commit.sha,
       commitMessage: deployment.commit.message,
       author: deployment.commit.author,
+      branch: deployment.commit.branch,
     });
     return this.nairaCloudDeployments.sync(fresh, userId);
   }

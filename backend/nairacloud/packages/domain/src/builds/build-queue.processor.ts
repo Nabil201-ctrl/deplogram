@@ -1,6 +1,7 @@
+import { isIP } from 'node:net';
 import { deferContendedRelease, ReleaseContentionError, ReleaseLockBusyError, WorkspaceAdmissionBusyError } from './release-contention';
 import { buildWorkerConcurrency } from './worker-capacity';
-import { projectNpmCache, stripArchiveTopLevel } from './release-performance';
+import { GUEST_ARCHIVE_VALIDATED, guestArchiveValidationCommand, guestArtifactArchiveCommand, guestBuiltArchiveValidationCommand, projectNpmCache, stripArchiveTopLevel } from './release-performance';
 import { guestSshEndpoint } from '../guest-cluster-storage';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
@@ -199,6 +200,9 @@ export class BuildQueueProcessor extends WorkerHost {
       : null;
     if (!node?.agentUrl || !node?.agentHmacSecret) throw new Error('Target instance node has no configured agent connection');
     const { host: sshHost, port: sshPort } = guestSshEndpoint(instance, node);
+    const guestIp = String(instance.ip ?? '');
+    const addressFamily = isIP(guestIp);
+    const healthHost = addressFamily === 6 ? `[${guestIp}]` : addressFamily === 4 ? guestIp : '127.0.0.1';
 
     const releaseKey = String(release._id);
 
@@ -321,7 +325,7 @@ export class BuildQueueProcessor extends WorkerHost {
       let candidateAlreadyHealthy = false;
       if (initialPid.code === 0) {
         const probe = await ssh.exec(
-          `curl -fsS --max-time 2 ${this.shellQuote(`http://127.0.0.1:${candidatePort}${release.healthPath || '/'}`)} >/dev/null`,
+          `curl -fsS --max-time 2 ${this.shellQuote(`http://${healthHost}:${candidatePort}${release.healthPath || '/'}`)} >/dev/null`,
           5_000,
           { enableGroqObserver: false },
         );
@@ -362,31 +366,14 @@ export class BuildQueueProcessor extends WorkerHost {
         await this.releases.recordEvent(releaseKey, partnerId, { step: 'build', state: 'running', message: hasBuiltArtifact ? 'Restoring previously built immutable artifact' : 'Preparing source artifact for build' });
         await this.releases.restoreReleaseArtifactOnGuest(release, hasBuiltArtifact, archivePath, ssh);
 
-        const entryCount = await ssh.exec(
-          `set -o pipefail; tar -tzf ${this.shellQuote(archivePath)} | wc -l`,
-          60_000,
-          { enableGroqObserver: false },
-        );
-        const parsedEntryCount = Number(entryCount.out.trim());
-        if (entryCount.code !== 0 || !Number.isSafeInteger(parsedEntryCount) || parsedEntryCount < 1 || parsedEntryCount > 20_000) {
-          throw new Error('Artifact must contain between 1 and 20,000 filesystem entries');
-        }
-        const listing = await ssh.exec(`tar -tvzf ${this.shellQuote(archivePath)}`, 60_000, { enableGroqObserver: false });
-        if (listing.code !== 0) throw new Error(`Artifact is not a readable gzip tar archive: ${listing.out.slice(-500)}`);
-        const entries = listing.out.split('\n').filter(Boolean);
-        if (entries.some((line) => !['-', 'd'].includes(line[0]))) {
-          throw new Error('Artifact contains a symbolic link, hard link, or special file; only regular files and directories are accepted');
-        }
-        const sizeCheck = await ssh.exec(
-          `tar -tvzf ${this.shellQuote(archivePath)} | awk '{ total += $3; if (total > 536870912) exit 1 } END { if (total > 536870912) exit 1 }'`,
-          60_000,
-          { enableGroqObserver: false },
-        );
-        if (sizeCheck.code !== 0) throw new Error('Expanded artifact exceeds the 512 MiB deployment limit');
-        const names = await ssh.exec(`tar -tzf ${this.shellQuote(archivePath)}`, 60_000, { enableGroqObserver: false });
-        if (names.code !== 0) throw new Error('Could not inspect artifact paths');
-        if (names.out.split('\n').some((name) => name.startsWith('/') || name.split(/[\\/]/).includes('..') || name.includes('\\'))) {
-          throw new Error('Artifact contains an unsafe path');
+        const validationCommand = hasBuiltArtifact
+          ? guestBuiltArchiveValidationCommand(archivePath)
+          : guestArchiveValidationCommand(archivePath);
+        const validation = await ssh.exec(validationCommand, hasBuiltArtifact ? BUILD_TIMEOUT_MS : 60_000, {
+          enableGroqObserver: false,
+        });
+        if (validation.code !== 0 || !validation.out.trimEnd().endsWith(GUEST_ARCHIVE_VALIDATED)) {
+          throw new Error(`Artifact validation failed: ${validation.out.slice(-500)}`);
         }
         await ssh.mustExec(
           `tar --no-same-owner --no-same-permissions ${stripArchiveTopLevel(release.stripTopLevel === true, hasBuiltArtifact) ? '--strip-components=1' : ''} -xzf ${this.shellQuote(archivePath)} -C ${this.shellQuote(releaseDir)} && rm -f ${this.shellQuote(archivePath)}`,
@@ -450,9 +437,15 @@ export class BuildQueueProcessor extends WorkerHost {
           const builtArchivePath = `/tmp/deplogram-${releaseKey}.release.tar.gz`;
           try {
             await ssh.mustExec(
-              `tar -czf ${this.shellQuote(builtArchivePath)} --exclude='./.git' -C ${this.shellQuote(releaseDir)} .`,
+              guestArtifactArchiveCommand(releaseDir, builtArchivePath),
               120_000,
             );
+            const artifactValidation = await ssh.exec(guestBuiltArchiveValidationCommand(builtArchivePath), BUILD_TIMEOUT_MS, {
+              enableGroqObserver: false,
+            });
+            if (artifactValidation.code !== 0 || !artifactValidation.out.trimEnd().endsWith(GUEST_ARCHIVE_VALIDATED)) {
+              throw new Error(`Artifact validation failed: ${artifactValidation.out.slice(-500)}`);
+            }
             const artifactStartedAt = Date.now();
             const stored = await this.releases.storeBuiltArtifactOnGuest(release, partnerId, builtArchivePath, ssh);
             this.logger.log(`release artifact persisted: release=${releaseKey} bytes=${stored.artifactBytes} elapsedMs=${Date.now() - artifactStartedAt}`);
@@ -477,7 +470,7 @@ export class BuildQueueProcessor extends WorkerHost {
         );
       }
 
-      const healthUrl = `http://127.0.0.1:${candidatePort}${release.healthPath || '/'}`;
+      const healthUrl = `http://${healthHost}:${candidatePort}${release.healthPath || '/'}`;
       let healthy = false;
       const healthDeadline = Date.now() + 60_000;
       while (Date.now() < healthDeadline) {

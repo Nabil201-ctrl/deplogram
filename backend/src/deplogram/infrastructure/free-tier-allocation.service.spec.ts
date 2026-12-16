@@ -7,6 +7,23 @@ function serviceWith(controlPlane: Record<string, unknown>) {
 }
 
 describe('FreeTierAllocationService runtime warm-up', () => {
+  it('reuses the only workspace cluster without fetching the project inventory', async () => {
+    const resource = { id: 'room', provider: 'nairacloud', legacyResourceId: 'guest', status: 'running' };
+    const listProjects = vi.fn().mockResolvedValue([]);
+    const database = {
+      engine: { currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace' }) },
+      listInfrastructureResources: vi.fn().mockResolvedValue([resource]),
+      listProjects,
+    };
+    const service = new FreeTierAllocationService(
+      database as never, { isInternalConfigured: () => true } as never,
+    );
+    vi.spyOn(service, 'ensureRuntimes').mockResolvedValue(false);
+
+    await expect(service.allocate('owner', 'app')).resolves.toMatchObject({ resource });
+    expect(listProjects).not.toHaveBeenCalled();
+  });
+
   it('installs the toolchain once the cluster is running', async () => {
     const controlPlane = {
       getInstance: vi

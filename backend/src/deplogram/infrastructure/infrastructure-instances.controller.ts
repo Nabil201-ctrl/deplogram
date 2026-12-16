@@ -14,6 +14,7 @@ import {
 import { requireUser } from '../auth/require-auth.js';
 import { DatabaseService } from '../database/database.service.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
+import { normalizeInstanceStatus } from './nairacloud-instance-status.js';
 import type { InfrastructureResource } from '../database/database.js';
 
 class InstanceListQuery {
@@ -158,7 +159,7 @@ export class InfrastructureInstancesController {
       workspaceId: workspace.id,
       kind: 'instance',
       name: instance?.hostname || body.hostname || upstreamId,
-      status: normalizeStatus(instance?.status),
+      status: normalizeInstanceStatus(instance?.status),
       provider: 'nairacloud',
       region: instance?.region ?? body.region ?? null,
       legacyResourceId: upstreamId,
@@ -210,20 +211,5 @@ export class InfrastructureInstancesController {
     if (!resource || resource.kind !== 'instance' || resource.provider !== 'nairacloud' || !resource.legacyResourceId) {
       throw new NotFoundException('Managed instance not found.');
     }
-  }
-}
-
-function normalizeStatus(status?: string): 'provisioning' | 'running' | 'stopped' | 'failed' | 'deleting' | 'unknown' {
-  switch ((status ?? '').toLowerCase()) {
-    case 'running': return 'running';
-    case 'stopped': return 'stopped';
-    case 'failed':
-    case 'error': return 'failed';
-    case 'deleting':
-    case 'deleted': return 'deleting';
-    case 'creating':
-    case 'provisioning':
-    case 'booting': return 'provisioning';
-    default: return 'unknown';
   }
 }

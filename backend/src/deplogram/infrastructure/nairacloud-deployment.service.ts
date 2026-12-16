@@ -4,9 +4,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 
 import { DatabaseService } from '../database/database.service.js';
-import type { InfrastructureResource, InfrastructureResourceStatus } from '../database/database.js';
+import type { InfrastructureResource } from '../database/database.js';
 import { FreeTierAllocationService } from './free-tier-allocation.service.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
+import { isInstanceNodeUnavailable, normalizeInstanceStatus } from './nairacloud-instance-status.js';
 import { PlatformDnsService } from './platform-dns.service.js';
 import {
   submissionAttemptsExhausted,
@@ -20,29 +21,9 @@ function shellQuote(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
-function normalizeInstanceStatus(status: string | undefined): InfrastructureResourceStatus {
-  switch ((status ?? '').toLowerCase()) {
-    case 'running':
-    case 'active':
-      return 'running';
-    case 'creating':
-    case 'provisioning':
-    case 'starting':
-    case 'installing':
-      return 'provisioning';
-    case 'stopped':
-    case 'stopping':
-      return 'stopped';
-    case 'failed':
-    case 'error':
-    case 'deleted':
-      return 'failed';
-    case 'deleting':
-      return 'deleting';
-    default:
-      return 'unknown';
-  }
-}
+type InstanceReadiness =
+  | { resource: InfrastructureResource; nodeStatus: string | null; unhealthy?: boolean }
+  | 'provisioning';
 
 /**
  * Coordinates Deplogram releases with its private NairaCloud infrastructure worker.
@@ -54,6 +35,7 @@ function normalizeInstanceStatus(status: string | undefined): InfrastructureReso
 export class NairaCloudDeploymentService {
   private readonly logger = new Logger(NairaCloudDeploymentService.name);
   private readonly pendingSyncs = new Map<string, Promise<Deployment>>();
+  private readonly pendingReadiness = new Map<string, Promise<InstanceReadiness>>();
 
   constructor(
     private readonly database: DatabaseService,
@@ -150,7 +132,7 @@ export class NairaCloudDeploymentService {
     }
 
     // Runtime defaults so backend projects don't need manual config.
-    const defaultStartCommand = project.runtime === 'node' ? 'npm start'
+    const defaultStartCommand = ['node', 'nextjs', 'express', 'nuxt', 'sveltekit', 'remix', 'astro'].includes(project.runtime) ? 'npm start'
       : project.runtime === 'python' ? 'python3 -m http.server "$PORT"'
       : project.runtime === 'go' ? './app'
       : project.runtime === 'php' ? 'php artisan serve'
@@ -196,12 +178,26 @@ export class NairaCloudDeploymentService {
     if (readiness === 'provisioning') {
       return { releaseId: null, status: 'PROVISIONING' };
     }
-    const resource = readiness;
-    // Account creation pre-installs the runtime toolchain. If that is still
-    // running, defer submission instead of racing apt/dpkg with a deploy-time
-    // Node install. The queue retries automatically once warm-up settles.
-    if (resource.legacyResourceId && this.freeTier.runtimeWarmupPending(workspace.id, resource.legacyResourceId)) {
-      return { releaseId: null, status: 'PROVISIONING' };
+    let resource = readiness.resource;
+    if (readiness.unhealthy || isInstanceNodeUnavailable({ nodeStatus: readiness.nodeStatus })) {
+      // The container still claims to be running, but its host is gone, or a
+      // previous provisioning attempt failed. Move the project onto a freshly
+      // provisioned cluster instead of retrying against an unusable target.
+      const replacement = await this.reallocateCluster(userId, project, workspace.id, resource);
+      if (!replacement) return { releaseId: null, status: 'PROVISIONING' };
+      resource = replacement.resource;
+    }
+    // Account creation pre-installs the runtime toolchain. Ensure runtimes are
+    // installed before deploying so the deploy-time installCommand doesn't have
+    // to install Node.js (slow and fragile, exit code 100). Start warm-up if
+    // none is in flight (e.g. after an API restart cleared the in-memory cache),
+    // then wait for it to settle. The queue retries automatically if warm-up
+    // fails or times out.
+    if (resource.legacyResourceId) {
+      const runtimesReady = await this.freeTier.ensureRuntimes(workspace.id, resource.legacyResourceId);
+      if (!runtimesReady) {
+        return { releaseId: null, status: 'PROVISIONING' };
+      }
     }
     const isCodepadRepo = typeof project.repository === 'string' && (project.repository.startsWith('codepad_') || project.repository.startsWith('pad_'));
     let repository;
@@ -235,11 +231,9 @@ export class NairaCloudDeploymentService {
       deployment = { ...deployment, commit };
     }
 
-    const sourceArchive = await db.getRepositoryArchive(
-      userId,
-      repository?.id ?? project.repository,
-      deployment.commit.sha,
-    );
+    const sourceArchive = isCodepadRepo
+      ? await db.getRepositoryArchive(userId, project.repository, deployment.commit.sha, project.id)
+      : await db.getRepositoryArchive(userId, repository!.id, deployment.commit.sha);
     if (!sourceArchive.length || sourceArchive.length > 25 * 1024 * 1024) {
       throw new UnprocessableEntityException('The source archive must be between 1 byte and 25 MiB.');
     }
@@ -296,7 +290,21 @@ export class NairaCloudDeploymentService {
   private async ensureInstanceReady(
     workspaceId: string,
     resourceId: string,
-  ): Promise<InfrastructureResource | 'provisioning'> {
+  ): Promise<InstanceReadiness> {
+    const key = JSON.stringify([workspaceId, resourceId]);
+    const pending = this.pendingReadiness.get(key);
+    if (pending) return pending;
+
+    const request = this.checkInstanceReadiness(workspaceId, resourceId);
+    this.pendingReadiness.set(key, request);
+    try {
+      return await request;
+    } finally {
+      this.pendingReadiness.delete(key);
+    }
+  }
+
+  private async checkInstanceReadiness(workspaceId: string, resourceId: string): Promise<InstanceReadiness> {
     const db = this.database.engine;
     let resource = await db.getInfrastructureResource(workspaceId, resourceId);
     if (!resource || resource.kind !== 'instance' || !resource.legacyResourceId) {
@@ -311,8 +319,10 @@ export class NairaCloudDeploymentService {
     }
     // Ask NairaCloud for the authoritative lifecycle status. Provisioning is
     // asynchronous, so the first submit can arrive before the instance is up.
+    let nodeStatus: string | null = null;
     try {
       const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspaceId);
+      nodeStatus = instance?.nodeStatus ?? null;
       const status = normalizeInstanceStatus(instance?.status);
       if (status !== resource.status) {
         const updated = await db.updateInfrastructureResourceStatus(
@@ -329,18 +339,44 @@ export class NairaCloudDeploymentService {
       throw error;
     }
 
-    if (resource.status === 'running') return resource;
+    if (resource.status === 'running') return { resource, nodeStatus };
     if (resource.status === 'stopped') {
       await this.controlPlane.actionInstance(resource.legacyResourceId!, 'start', workspaceId);
       await db.updateInfrastructureResourceStatus(workspaceId, resource.id, 'provisioning');
       return 'provisioning';
     }
     if (resource.status === 'failed' || resource.status === 'deleting') {
-      throw new UnprocessableEntityException(
-        'The compute instance for this deployment failed to provision. Redeploy to try again.',
-      );
+      // Do not fail the whole deployment permanently: the project can be moved
+      // to a replacement cluster automatically on this same submission.
+      return { resource, nodeStatus, unhealthy: true };
     }
     return 'provisioning';
+  }
+
+  /**
+   * Retire a cluster whose node is unavailable and move the project to a new
+   * instance. Returns null while the replacement is still provisioning so the
+   * caller can defer submission and let the queue retry.
+   */
+  private async reallocateCluster(
+    userId: string,
+    project: Project,
+    workspaceId: string,
+    stale: InfrastructureResource,
+  ): Promise<{ resource: InfrastructureResource; nodeStatus: string | null } | null> {
+    this.logger.warn(
+      `Replacing workspace ${workspaceId} cluster ${stale.legacyResourceId ?? stale.id}: its node is unavailable.`,
+    );
+    const allocation = await this.freeTier.replaceUnhealthy(userId, project.name, stale.id);
+    await this.database.engine.updateProject(project.id, {
+      target: {
+        provider: 'nairacloud',
+        resourceId: allocation.resource.id,
+        label: allocation.resource.name,
+      },
+    });
+    const readiness = await this.ensureInstanceReady(workspaceId, allocation.resource.id);
+    return readiness === 'provisioning' ? null : readiness;
   }
 
   async rollback(
@@ -398,14 +434,14 @@ export class NairaCloudDeploymentService {
   async deploymentEvents(deployment: Deployment, userId: string) {
     if (!deployment.providerReleaseId) return [];
     const workspace = await this.database.engine.currentWorkspace(userId);
-    const release = await this.execution.getRelease(deployment.providerReleaseId, workspace.id);
+    const release = await this.execution.getRelease(deployment.providerReleaseId, workspace.id, { includeLogs: false });
     return release.events ?? [];
   }
 
   async deploymentActivity(deployment: Deployment, userId: string) {
     if (!deployment.providerReleaseId) return { events: [], logs: [] as BuildLogLine[] };
     const workspace = await this.database.engine.currentWorkspace(userId);
-    const release = await this.execution.getRelease(deployment.providerReleaseId, workspace.id);
+    const release = await this.execution.getRelease(deployment.providerReleaseId, workspace.id, { includeLogs: false });
     const events = release.events ?? [];
     const logs: BuildLogLine[] = [];
     return { events, logs };
@@ -453,7 +489,7 @@ export class NairaCloudDeploymentService {
 
     try {
       const workspace = await this.database.engine.currentWorkspace(userId);
-      const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspace.id);
+      const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspace.id, { includeLogs: false });
       const db = this.database.engine;
 
       if (release.status === 'ACTIVE' && release.isActive) {
@@ -525,7 +561,7 @@ export class NairaCloudDeploymentService {
     const deployment = await this.database.engine.getDeployment(deploymentId);
     if (!deployment) throw new NotFoundException('Deployment not found.');
     if (!deployment.providerReleaseId) throw new NotFoundException('Deployment has no provider release.');
-    const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspaceId);
+    const release = await this.controlPlane.getRelease(deployment.providerReleaseId, workspaceId, { includeLogs: false });
     if (release.status === 'ACTIVE' && release.isActive) {
       await this.syncHostedDns(deploymentId, workspaceId, release);
     }

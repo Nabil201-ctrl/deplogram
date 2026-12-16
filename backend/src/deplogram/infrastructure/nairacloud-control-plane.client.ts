@@ -36,6 +36,7 @@ export type NairaCloudInstance = {
   status?: string;
   region?: string;
   ip?: string;
+  nodeStatus?: string | null;
   node?: { ip?: string | null; ipv6?: string | null };
   nodeIp?: string | null;
   nodeIpv6?: string | null;
@@ -341,7 +342,7 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     return this.internalRequest('POST', path, { deploymentId }, 30_000);
   }
 
-  async getRelease(releaseId: string, workspaceId: string): Promise<{
+  async getRelease(releaseId: string, workspaceId: string, options?: { includeLogs?: boolean }): Promise<{
     id: string;
     deploymentId: string;
     instanceId: string;
@@ -354,7 +355,8 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     events: Array<{ sequence: number; step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime'; state: 'running' | 'succeeded' | 'failed' | 'skipped'; message: string; at: string }>;
   }> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
-    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/releases/${encodeURIComponent(releaseId)}`;
+    const query = options?.includeLogs === false ? '?includeLogs=false' : '';
+    const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/releases/${encodeURIComponent(releaseId)}${query}`;
     return this.internalRequest('GET', path);
   }
 

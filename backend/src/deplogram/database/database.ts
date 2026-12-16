@@ -432,7 +432,7 @@ export abstract class Database {
   abstract getConnection(userId: string): Promise<GitConnection>;
   abstract getRepositories(userId: string, q?: string): Promise<GitRepository[]>;
   abstract getBranches(repositoryId: string, userId?: string): Promise<GitBranch[]>;
-  abstract getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer>;
+  abstract getRepositoryArchive(userId: string, repositoryId: string, ref: string, projectId?: string): Promise<Buffer>;
   abstract detect(
     userId: string,
     repositoryId: string,

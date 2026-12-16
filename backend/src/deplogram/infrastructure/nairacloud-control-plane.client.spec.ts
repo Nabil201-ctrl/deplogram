@@ -88,6 +88,25 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     expect(JSON.parse(body)).toMatchObject({ deploymentId: 'dep_1', projectId: 'project_1' });
   });
 
+  it('signs the query that excludes build logs from a status read', async () => {
+    configureInternalApi();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 'release_1' })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await new NairaCloudControlPlaneClient().getRelease('release_1', 'workspace-alpha', { includeLogs: false });
+
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(url.search).toBe('?includeLogs=false');
+    const headers = new Headers(init.headers);
+    const canonical = [
+      'deplogram-platform', headers.get('x-nairacloud-timestamp'), headers.get('x-nairacloud-nonce'),
+      'GET', url.pathname + url.search, createHash('sha256').update('').digest('hex'),
+    ].join('\n');
+    expect(headers.get('x-nairacloud-signature')).toBe(
+      createHmac('sha256', 'integration-test-secret').update(canonical).digest('hex'),
+    );
+  });
+
   it('provisions instances through the workspace-scoped internal API without a partner token', async () => {
     configureInternalApi();
     const instance = { id: 'instance_1', status: 'PROVISIONING' };

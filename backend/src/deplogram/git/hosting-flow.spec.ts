@@ -155,7 +155,7 @@ describe('GitHub hosting flow', () => {
       isInternalConfigured: () => true, getInstance: vi.fn().mockResolvedValue({ status: 'RUNNING' }),
     } as never, {} as never, execution as never, {
       allocate: vi.fn(),
-      runtimeWarmupPending: vi.fn().mockReturnValue(false),
+      ensureRuntimes: vi.fn().mockResolvedValue(true),
     } as never);
     await hosting.deploy(viewer.id, { ...project, target: { provider: 'nairacloud', resourceId: 'infra_1' } } as never, deployment as never);
     expect(db.getRepositoryArchive).toHaveBeenCalledWith(viewer.id, 'repo_10', sha);

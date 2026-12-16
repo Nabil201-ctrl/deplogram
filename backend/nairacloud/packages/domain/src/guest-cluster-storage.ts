@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AppError, aes256GcmDecrypt } from '@nairacloud/common';
-import { InstanceModel, NodeModel } from '@nairacloud/mongoose';
+import { effectiveNodeStatus, InstanceModel, NodeModel, NodeStatus } from '@nairacloud/mongoose';
 import { ClusterObjectStore, type ClusterSshInfo, MAX_WORKSPACE_UPLOAD_BYTES, ObjectStoreError } from './cluster-object-store';
 
 export function guestSshEndpoint(instance: { ip?: string; sshPort?: number }, node?: { ip?: string; sshPort?: number } | null) {
@@ -21,8 +21,14 @@ export async function clusterStorageForInstance(
   const instance = await InstanceModel.findOne({ ...scope, _id: instanceId, deletedAt: null, status: 'RUNNING' })
     .lean<{ ip?: string; sshPort?: number; nodeId?: string; rootPasswordEnc?: string } | null>();
   if (!instance) throw new AppError('CLUSTER_UNAVAILABLE', 'The workspace cluster is unavailable.', 409);
-  const node = instance.nodeId ? await NodeModel.findById(instance.nodeId).lean<{ ip?: string; sshPort?: number } | null>() : null;
+  const node = instance.nodeId ? await NodeModel.findById(instance.nodeId).lean<{ ip?: string; sshPort?: number; status?: string; lastHeartbeatAt?: Date } | null>() : null;
   if (instance.nodeId && !node) throw new AppError('CLUSTER_UNAVAILABLE', 'The workspace cluster node is unavailable.', 409);
+  // The container record can still say RUNNING long after its node stopped
+  // heartbeating. Trying SSH then wastes the whole request on a handshake
+  // timeout and surfaces as an opaque 500, so reject it up front.
+  if (node && effectiveNodeStatus(node) === NodeStatus.OFFLINE) {
+    throw new AppError('CLUSTER_NODE_OFFLINE', 'The workspace cluster node is offline.', 409);
+  }
   const endpoint = guestSshEndpoint(instance, node);
   const key = process.env.ONBOARD_ENC_KEY;
   if (!instance.rootPasswordEnc || !key) throw new AppError('GUEST_SSH_UNAVAILABLE', 'Cluster guest credentials are unavailable.', 503);

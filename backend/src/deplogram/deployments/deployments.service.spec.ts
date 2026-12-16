@@ -3,6 +3,34 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { DeploymentService } from './deployments.service.js';
 
+describe('DeploymentService reconciliation worker', () => {
+  it('continues processing queued deployments while another submission waits on the provider', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('DEPLOYMENT_RECONCILE_CONCURRENCY', '2');
+    const service = new DeploymentService({} as never, {} as never);
+    let finishSlow: (outcome: { deploymentId: string }) => void = () => undefined;
+    const slow = new Promise<{ deploymentId: string }>((resolve) => { finishSlow = resolve; });
+    const claim = vi.spyOn(service, 'reconcileNext')
+      .mockReturnValueOnce(slow)
+      .mockResolvedValueOnce({ deploymentId: 'fast_1' })
+      .mockResolvedValueOnce({ deploymentId: 'fast_2' })
+      .mockResolvedValue({ deploymentId: null });
+    const stop = service.startReconciliation();
+
+    try {
+      await vi.advanceTimersByTimeAsync(10);
+      expect(claim).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(claim).toHaveBeenCalledTimes(4);
+    } finally {
+      stop();
+      finishSlow({ deploymentId: 'slow' });
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('DeploymentService workspace access', () => {
   it('allows a deployment when its project belongs to the current workspace', async () => {
     const deployment = { id: 'deployment_1', projectId: 'project_1' };

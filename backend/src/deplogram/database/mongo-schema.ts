@@ -44,6 +44,10 @@ export const MONGO_SCHEMA: Record<string, MongoIndexDefinition[]> = {
     { keys: { projectId: 1, at: -1 }, options: { name: 'requests_project_at' } },
   ],
   pads: [{ keys: { userId: 1, updatedAt: -1 }, options: { name: 'pads_user_updated' } }],
+  codepadDeploySources: [
+    { keys: { projectId: 1 }, options: { name: 'codepad_sources_project' } },
+    { keys: { userId: 1 }, options: { name: 'codepad_sources_owner' } },
+  ],
   runs: [{ keys: { padId: 1, createdAt: -1 }, options: { name: 'runs_pad_created' } }],
   codepad_resource_samples: [{ keys: { padId: 1, source: 1, at: 1 }, options: { name: 'codepad_samples_pad_source_at' } }],
   storage_items: [

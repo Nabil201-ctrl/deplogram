@@ -1,5 +1,11 @@
+import { shellQuote } from '../codepad/pad-workdir.js';
 import { githubCallbackUrl } from '../git/github-oauth.js';
 import { createHash, randomBytes as secureRandomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { promisify } from 'node:util';
 /**
  * MongoDB implementation of the `Database` abstraction.
  *
@@ -321,6 +327,8 @@ interface WebhookRequestDoc {
 
 const MAX_REQUEST_LOG = 5000;
 const MAX_ACTIVITY_LOG = 500;
+const MAX_SOURCE_ARCHIVE_BYTES = 25 * 1024 * 1024;
+const execFileAsync = promisify(execFile);
 
 function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -499,6 +507,7 @@ export class MongoDatabase implements Database {
     await this.collection('users').deleteOne({ id: userId });
     await this.collection('sessions').deleteMany({ userId });
     await this.collection('nairaCloudConnections').deleteOne({ userId });
+    await this.collection('codepadDeploySources').deleteMany({ userId });
     if (workspaceId) {
       await this.collection('workspaces').deleteOne({ id: workspaceId.id });
       await this.collection('projects').deleteMany({ workspaceId: workspaceId.id });
@@ -939,7 +948,7 @@ export class MongoDatabase implements Database {
   async deleteProject(id: string): Promise<void> {
     await this.collection('projects').deleteOne({ id });
     await this.collection('deployments').deleteMany({ projectId: id });
-    return;
+    await this.collection('codepadDeploySources').deleteMany({ projectId: id });
   }
 
   async getEnvVars(projectId: string): Promise<EnvVarRecord[]> {
@@ -1504,13 +1513,20 @@ export class MongoDatabase implements Database {
     return { owner: parts[0], repo: parts[1] };
   }
 
-  async getRepositoryArchive(userId: string, repositoryId: string, ref: string): Promise<Buffer> {
+  async getRepositoryArchive(userId: string, repositoryId: string, ref: string, projectId?: string): Promise<Buffer> {
     if (!this.db) throw new NotFoundException('Database not connected.');
     if (!ref || ref.length > 128 || /[\r\n]/.test(ref)) {
       throw new BadRequestException('Invalid repository ref.');
     }
 
     // CodePad repositories ship their inline files directly instead of GitHub.
+    if (repositoryId.startsWith('pad_') && /^pad-[a-f0-9]{64}$/.test(ref)) {
+      const snapshot = await this.collection('codepadDeploySources').findOne({
+        _id: `${projectId}:${ref}`, projectId, repositoryId, userId,
+      });
+      if (!snapshot) throw new NotFoundException('The saved CodePad revision is unavailable.');
+      return this.buildCodepadArchive(snapshot.files);
+    }
     if (repositoryId.startsWith('codepad_') || repositoryId.startsWith('pad_')) {
       const padId = repositoryId.startsWith('pad_')
         ? repositoryId.slice('pad_'.length)
@@ -1522,12 +1538,7 @@ export class MongoDatabase implements Database {
         ? await this.collection('pads').findOne({ id: padId, userId })
         : await this.collection('pads').findOne({ userId, name: padName });
       if (!padDoc) throw new NotFoundException('CodePad not found.');
-      return this.buildCodepadArchive({
-        id: padDoc.id,
-        name: padDoc.name,
-        entry: padDoc.entry,
-        files: padDoc.files ?? [],
-      });
+      return this.buildCodepadArchive(padDoc.files ?? []);
     }
 
     const repoDoc = await this.collection('repositories').findOne({ id: repositoryId, userId });
@@ -1549,9 +1560,9 @@ export class MongoDatabase implements Database {
     if (!response.ok) {
       throw new BadRequestException(`GitHub could not provide the selected source revision (HTTP ${response.status}).`);
     }
-    const maximumBytes = 25 * 1024 * 1024;
     const declaredLength = Number(response.headers.get('content-length') ?? 0);
-    if (declaredLength > maximumBytes) {
+    if (declaredLength > MAX_SOURCE_ARCHIVE_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
       throw new BadRequestException('Repository source archive exceeds the 25 MiB deployment limit.');
     }
     if (!response.body) throw new BadRequestException('GitHub returned an empty source archive.');
@@ -1563,7 +1574,7 @@ export class MongoDatabase implements Database {
         const { done, value } = await reader.read();
         if (done) break;
         totalBytes += value.byteLength;
-        if (totalBytes > maximumBytes) {
+        if (totalBytes > MAX_SOURCE_ARCHIVE_BYTES) {
           await reader.cancel();
           throw new BadRequestException('Repository source archive exceeds the 25 MiB deployment limit.');
         }
@@ -1576,30 +1587,33 @@ export class MongoDatabase implements Database {
     return Buffer.concat(chunks, totalBytes);
   }
 
-  private async buildCodepadArchive(padDoc: { id: string; name: string; entry: string; files: { path: string; content: string; updatedAt: string }[] }): Promise<Buffer> {
-    const { execSync } = await import('node:child_process');
-    const fs = await import('node:fs');
-    const path = await import('node:path');
-    const { tmpdir } = await import('node:os');
-
-    const dir = fs.mkdtempSync(path.join(tmpdir(), 'codepad-'));
+  private async buildCodepadArchive(files: Pick<CodePadFile, 'path' | 'content'>[]): Promise<Buffer> {
+    const dir = await mkdtemp(join(tmpdir(), 'codepad-'));
     try {
-      for (const file of padDoc.files) {
-        const filePath = path.join(dir, file.path);
-        const parentDir = path.dirname(filePath);
-        fs.mkdirSync(parentDir, { recursive: true });
-        fs.writeFileSync(filePath, file.content);
+      for (const file of files) {
+        const filePath = resolve(dir, file.path);
+        const fromRoot = relative(dir, filePath);
+        if (!fromRoot || fromRoot === '..' || fromRoot.startsWith('..' + sep) || file.path.includes('\0')) {
+          throw new UnprocessableEntityException('Invalid CodePad file path.');
+        }
+        await mkdir(dirname(filePath), { recursive: true });
+        await writeFile(filePath, file.content);
       }
-      const archivePath = path.join(dir, 'archive.tar.gz');
       try {
-        execSync(`tar -czf "${archivePath}" -C "${dir}" .`, { stdio: 'pipe' });
-      } catch (tarError: any) {
-        const stderr = tarError.stderr?.toString() || 'unknown tar error';
-        throw new Error(`Failed to create archive: ${stderr}`);
+        // A release ID binds to the digest, so identical files must produce identical bytes on retries.
+        const { stdout } = await execFileAsync('tar', [
+          '--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner',
+          '--mode=u+rwX,go+rX,go-w', '-czf', '-', '-C', dir, '.',
+        ], { encoding: 'buffer', maxBuffer: MAX_SOURCE_ARCHIVE_BYTES, timeout: 30_000 });
+        return stdout;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          throw new UnprocessableEntityException('CodePad source archive exceeds the 25 MiB deployment limit.');
+        }
+        throw error;
       }
-      return fs.readFileSync(archivePath);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
     }
   }
 
@@ -1909,33 +1923,54 @@ export class MongoDatabase implements Database {
   }
 
   async savePadFile(id: string, path: string, content: string): Promise<CodePadFile | undefined> {
-    const pad = await this.collection('pads').findOne({ id });
-    if (!pad) return undefined;
-    const files = pad.files.map((f: any) => (f.path === path ? { path, content, updatedAt: isoNow() } : f));
-    if (!files.some((f: any) => f.path === path)) files.push({ path, content, updatedAt: isoNow() });
-    await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
-    return { path, content, updatedAt: isoNow() };
+    const updatedAt = isoNow();
+    const file = { path, content, updatedAt };
+    const result = await this.collection('pads').updateOne({ id }, [{
+      $set: {
+        updatedAt,
+        files: {
+          $cond: [
+            { $in: [{ $literal: path }, '$files.path'] },
+            { $map: {
+              input: '$files', as: 'file',
+              in: { $cond: [{ $eq: ['$$file.path', { $literal: path }] }, { $literal: file }, '$$file'] },
+            } },
+            { $concatArrays: ['$files', { $literal: [file] }] },
+          ],
+        },
+      },
+    }]);
+    return result.matchedCount ? file : undefined;
   }
 
   async renamePadFile(id: string, from: string, to: string): Promise<CodePad | 'exists' | undefined> {
-    const pad = await this.collection('pads').findOne({ id });
-    if (!pad) return undefined;
-    if (pad.files.some((f: any) => f.path === to)) return 'exists';
-    const files = pad.files.map((f: any) => (f.path === from ? { ...f, path: to } : f));
-    await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
-    const updated = await this.collection('pads').findOne({ id });
-    if (!updated) return undefined;
-    return { id: updated.id, userId: updated.userId, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
+    const result = await this.collection('pads').updateOne({ id, 'files.path': { $ne: to } }, [{
+      $set: {
+        updatedAt: isoNow(),
+        entry: { $cond: [{ $eq: ['$entry', { $literal: from }] }, { $literal: to }, '$entry'] },
+        files: {
+          $map: {
+            input: '$files', as: 'file',
+            in: {
+              $cond: [
+                { $eq: ['$$file.path', { $literal: from }] },
+                { $mergeObjects: ['$$file', { path: { $literal: to } }] },
+                '$$file',
+              ],
+            },
+          },
+        },
+      },
+    }]);
+    const updated = await this.getPad(id);
+    return !result.matchedCount && updated ? 'exists' : updated;
   }
 
   async deletePadFile(id: string, path: string): Promise<CodePad | undefined> {
-    const pad = await this.collection('pads').findOne({ id });
-    if (!pad) return undefined;
-    const files = pad.files.filter((f: any) => f.path !== path);
-    await this.collection('pads').updateOne({ id }, { $set: { files, updatedAt: isoNow() } });
-    const updated = await this.collection('pads').findOne({ id });
-    if (!updated) return undefined;
-    return { id: updated.id, userId: updated.userId, name: updated.name, runtime: updated.runtime, entry: updated.entry, projectId: updated.projectId, updatedAt: updated.updatedAt, files: updated.files };
+    await this.collection('pads').updateOne({ id }, {
+      $pull: { files: { path } }, $set: { updatedAt: isoNow() },
+    });
+    return this.getPad(id);
   }
 
   async startPadRun(padId: string): Promise<string | undefined> {
@@ -2053,50 +2088,52 @@ export class MongoDatabase implements Database {
     if (!pad) return undefined;
 
     const workspaceId = (await this.currentWorkspace(pad.userId)).id;
-    const now = isoNow();
+    const repositoryId = `pad_${pad.id}`;
+    const existing = await this.collection('projects').findOne(
+      { workspaceId, repository: repositoryId },
+      { sort: { liveDeploymentId: -1, createdAt: 1 } },
+    );
 
-    const runtimeConfig = pad.runtime === 'node'
-      ? { buildCommand: null, startCommand: `npm start --if-present || node ${pad.entry || 'index.js'}`, port: 3000, rootDirectory: null }
-      : pad.runtime === 'python'
-        ? { buildCommand: null, startCommand: `python ${pad.entry || 'main.py'}`, port: 3000, rootDirectory: null }
-        : { buildCommand: null, startCommand: null, port: null, rootDirectory: null };
+    const startCommand = pad.runtime === 'node'
+      ? `(node -e 'process.exit(require("./package.json").scripts?.start ? 0 : 1)' 2>/dev/null && exec npm start; exec node ${shellQuote(pad.entry || 'index.js')})`
+      : pad.runtime === 'python' ? `python3 ${shellQuote(pad.entry || 'main.py')}` : null;
+    const installCommand = pad.runtime === 'node' && (pad as PadDoc).files.some((file) => file.path === 'package.json')
+      ? 'if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi'
+      : null;
+    const config = {
+      installCommand, buildCommand: null, startCommand, port: startCommand ? 3000 : null, rootDirectory: null,
+    };
+    const projectId = existing?.id ?? `project_${createHash('sha256').update(repositoryId).digest('hex')}`;
+    let project = existing ? this.docToProject(existing) : undefined;
+    if (!project) {
+      try {
+        project = await this.createProject(pad.userId, {
+          name: pad.name, repositoryId, branch: 'main', runtime: pad.runtime, config, env: [], target: null,
+        }, projectId);
+      } catch (error) {
+        if ((error as { code?: number }).code !== 11000) throw error;
+        project = await this.getProject(projectId);
+        if (!project || project.workspaceId !== workspaceId || project.repository !== repositoryId) throw error;
+      }
+    }
 
-    const projectId = newId('project');
-    const project = await this.createProject(pad.userId, {
-      name: pad.name,
-      repositoryId: `pad_${pad.id}`,
-      branch: 'main',
-      runtime: pad.runtime,
-      config: runtimeConfig,
-      env: [],
-      target: null,
-    }, projectId);
-
-    const deploymentId = newId('deploy');
+    const files = (pad as PadDoc).files.map(({ path, content }) => ({ path, content }))
+      .sort((a, b) => a.path === b.path ? 0 : a.path < b.path ? -1 : 1);
+    const ref = `pad-${createHash('sha256').update(JSON.stringify(files)).digest('hex')}`;
+    await this.collection('codepadDeploySources').updateOne(
+      { _id: `${projectId}:${ref}` },
+      { $setOnInsert: { projectId, repositoryId, userId: pad.userId, files } },
+      { upsert: true },
+    );
     const deployment = await this.createDeployment(projectId, {
       trigger: 'manual',
-      commitSha: 'pad-' + pad.id,
+      commitSha: ref,
       commitMessage: `Deploy ${pad.name} from CodePad`,
       author: { name: 'CodePad', avatarUrl: null },
-      createdAt: now,
-    }, deploymentId);
-
-    return {
-      project: {
-        id: project.id,
-        name: project.name,
-        runtime: project.runtime,
-        state: project.state,
-        url: project.url,
-        repository: project.repository,
-        branch: project.branch,
-        target: project.target ?? null,
-        updatedAt: project.updatedAt,
-        latest: null,
-        recent: [],
-      },
-      deployment,
-    };
+      config: { ...project.config, ...config },
+    });
+    await this.collection('pads').updateOne({ id, userId: pad.userId }, { $set: { projectId } });
+    return { project, deployment };
   }
 
   async getStorageList(

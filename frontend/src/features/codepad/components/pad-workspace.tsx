@@ -136,22 +136,35 @@ function Workspace({ pad }: { pad: Pad }) {
   saveRef.current = save.mutateAsync
   const timers = React.useRef<Record<string, number>>({})
 
-  const persist = React.useCallback(async (path: string) => {
+  const pendingSaves = React.useRef(new Map<string, Promise<boolean>>())
+  const persist = React.useCallback((path: string) => {
     window.clearTimeout(timers.current[path])
-    const buffer = buffersRef.current[path]
-    if (!buffer || buffer.value === buffer.saved) return
-    const content = buffer.value
-    setSaveState({ status: "saving" })
-    try {
-      await saveRef.current({ path, content })
-      setBuffers((prev) => (prev[path] ? { ...prev, [path]: { ...prev[path], saved: content } } : prev))
-      setSaveState({ status: "saved", at: Date.now() })
-    } catch (caught) {
-      setSaveState({ status: "error", error: errorMessage(caught) })
-    }
+    const pending = pendingSaves.current
+    const saveFile = (pending.get(path) ?? Promise.resolve(true)).then(async () => {
+      const buffer = buffersRef.current[path]
+      if (!buffer || buffer.value === buffer.saved) return true
+      const content = buffer.value
+      setSaveState({ status: "saving" })
+      try {
+        await saveRef.current({ path, content })
+        setBuffers((prev) => (prev[path] ? { ...prev, [path]: { ...prev[path], saved: content } } : prev))
+        setSaveState({ status: "saved", at: Date.now() })
+        return true
+      } catch (caught) {
+        setSaveState({ status: "error", error: errorMessage(caught) })
+        return false
+      }
+    }).finally(() => {
+      if (pending.get(path) === saveFile) pending.delete(path)
+    })
+    pending.set(path, saveFile)
+    return saveFile
   }, [])
 
-  const saveAll = React.useCallback(() => Promise.all(Object.keys(buffersRef.current).map(persist)), [persist])
+  const saveAll = React.useCallback(async () => {
+    const saved = await Promise.all(Object.keys(buffersRef.current).map(persist))
+    return saved.every(Boolean)
+  }, [persist])
 
   const edit = (path: string, value: string) => {
     setBuffers((prev) => ({ ...prev, [path]: { saved: prev[path]?.saved ?? "", value } }))
@@ -170,7 +183,7 @@ function Workspace({ pad }: { pad: Pad }) {
   // ── Running ─────────────────────────────────────────────────────────────────
   const [previewKey, setPreviewKey] = React.useState(0)
   const startRun = React.useCallback(async () => {
-    await saveAll()
+    if (!await saveAll()) return
     try {
       const { id } = await run.mutateAsync()
       setRunId(id)
@@ -198,7 +211,6 @@ function Workspace({ pad }: { pad: Pad }) {
 
   // ── Deploying ───────────────────────────────────────────────────────────────
   const startDeploy = React.useCallback(async () => {
-    await saveAll()
     let result: Awaited<ReturnType<typeof deploy.mutateAsync>> | undefined
     const first = !pad.projectId
     const confirmed = await confirm({
@@ -217,6 +229,7 @@ function Workspace({ pad }: { pad: Pad }) {
       confirmLabel: "Deploy",
       icon: "rocket",
       action: async () => {
+        if (!await saveAll()) throw new Error("Some files could not be saved. Try deploying again.")
         result = await deploy.mutateAsync()
       },
     })
@@ -280,7 +293,7 @@ function Workspace({ pad }: { pad: Pad }) {
 
   const rename = async (from: string, to: string) => {
     if (from === to) return null
-    await persist(from)
+    if (!await persist(from)) return "Save the file before renaming it."
     try {
       await renameFile.mutateAsync({ from, to })
       setBuffers((prev) => {

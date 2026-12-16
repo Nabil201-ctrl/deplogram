@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseService } from '../database/database.service.js';
 import type { InfrastructureResource, InfrastructureResourceStatus } from '../database/database.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
+import { isInstanceNodeUnavailable, normalizeInstanceStatus } from './nairacloud-instance-status.js';
 import {
   RUNTIME_BOOTSTRAP_TIMEOUT_MS,
   RUNTIME_LOG_POLL_MS,
@@ -12,34 +13,10 @@ import {
   runtimeBootstrapEnabled,
 } from './runtime-bootstrap.js';
 
-const FREE_IMAGE = 'ubuntu-24.04';
+const FREE_IMAGE = 'ubuntu-22.04';
 
 export function freeTierEnabled(): boolean {
   return process.env.DEPLOGRAM_FREE_TIER !== 'false';
-}
-
-function normalizeStatus(status: string | undefined): InfrastructureResourceStatus {
-  switch ((status ?? '').toLowerCase()) {
-    case 'running':
-    case 'active':
-      return 'running';
-    case 'creating':
-    case 'provisioning':
-    case 'starting':
-    case 'installing':
-      return 'provisioning';
-    case 'stopped':
-    case 'stopping':
-      return 'stopped';
-    case 'failed':
-    case 'error':
-    case 'deleted':
-      return 'failed';
-    case 'deleting':
-      return 'deleting';
-    default:
-      return 'unknown';
-  }
 }
 
 /**
@@ -108,7 +85,19 @@ export class FreeTierAllocationService {
   }
 
   private async existingCluster(workspaceId: string) {
-    const resources = await this.database.listInfrastructureResources(workspaceId, 'instance');
+    const resources = (await this.database.listInfrastructureResources(workspaceId, 'instance')).filter((resource) =>
+      resource.provider === 'nairacloud' && resource.legacyResourceId &&
+      resource.status !== 'failed' && resource.status !== 'deleting',
+    );
+    // A cluster can look RUNNING locally while its host node is offline. Never
+    // hand that instance back to the deployment path: it can only fail during
+    // artifact upload. Retire it so provisioning starts on a healthy node.
+    const healthy: InfrastructureResource[] = [];
+    for (const resource of resources) {
+      if (await this.clusterIsHealthy(workspaceId, resource)) healthy.push(resource);
+    }
+    if (healthy.length <= 1) return healthy[0];
+
     const projects = await this.database.listProjects(workspaceId);
     const projectCounts = new Map<string, number>();
     for (const project of projects) {
@@ -117,13 +106,55 @@ export class FreeTierAllocationService {
         projectCounts.set(id, (projectCounts.get(id) ?? 0) + 1);
       }
     }
-    return resources.filter((resource) =>
-      resource.provider === 'nairacloud' && resource.legacyResourceId &&
-      resource.status !== 'failed' && resource.status !== 'deleting',
-    ).sort((a, b) =>
+    return healthy.sort((a, b) =>
       (projectCounts.get(b.id) ?? 0) - (projectCounts.get(a.id) ?? 0) ||
       Number(b.status === 'running') - Number(a.status === 'running'),
     )[0];
+  }
+
+  private async clusterIsHealthy(
+    workspaceId: string,
+    resource: InfrastructureResource,
+  ): Promise<boolean> {
+    const instanceId = resource.legacyResourceId;
+    if (!instanceId) return false;
+    let instance;
+    try {
+      instance = await this.controlPlane.getInstance(instanceId, workspaceId);
+    } catch (error) {
+      // A transient control-plane failure must not discard a cluster that may
+      // still be serving traffic. Only definitive provider answers retire one.
+      this.logger.warn(
+        `Could not verify workspace ${workspaceId} cluster ${instanceId}; keeping it: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      );
+      return true;
+    }
+    if (isInstanceNodeUnavailable(instance) || normalizeInstanceStatus(instance?.status) === 'failed') {
+      this.logger.warn(
+        `Retiring workspace ${workspaceId} cluster ${instanceId}: node ${instance?.nodeStatus ?? 'unknown'}, instance ${instance?.status ?? 'unknown'}.`,
+      );
+      await this.database.engine
+        .updateInfrastructureResourceStatus(workspaceId, resource.id, 'failed')
+        .catch(() => undefined);
+      return false;
+    }
+    return true;
+  }
+
+  /** Provision a replacement after the current cluster's node went offline. */
+  async replaceUnhealthy(
+    userId: string,
+    projectName: string,
+    staleResourceId: string,
+  ): Promise<{ resource: InfrastructureResource; tier: 'free'; message: string }> {
+    const workspace = await this.database.engine.currentWorkspace(userId);
+    await this.database.engine
+      .updateInfrastructureResourceStatus(workspace.id, staleResourceId, 'failed')
+      .catch(() => undefined);
+    const allocation = await this.provision(workspace.id, projectName);
+    return this.withRuntimeWarmup(workspace.id, allocation);
   }
 
   private allocation(resource: InfrastructureResource) {
@@ -291,7 +322,7 @@ export class FreeTierAllocationService {
         await sleep(pollMs);
         continue;
       }
-      const status = normalizeStatus(instance?.status);
+      const status = normalizeInstanceStatus(instance?.status);
       if (status === 'running') return;
       if (status === 'failed' || status === 'deleting') {
         throw new Error(`cluster is ${status}`);
@@ -311,7 +342,10 @@ export class FreeTierAllocationService {
       const tracked = (await this.controlPlane.listWorkspaceInstances(workspaceId)).filter((instance) =>
         instance.hostname === prefix || instance.hostname?.startsWith(prefix + '-'),
       );
-      const existing = tracked.find((instance) => !['failed', 'deleting'].includes(normalizeStatus(instance.status)));
+      const existing = tracked.find((instance) =>
+        !['failed', 'deleting'].includes(normalizeInstanceStatus(instance.status)) &&
+        !isInstanceNodeUnavailable(instance),
+      );
       const names = new Set(tracked.map((instance) => instance.hostname));
       let suffix = 0;
       let hostname = prefix;
@@ -331,7 +365,7 @@ export class FreeTierAllocationService {
         workspaceId,
         kind: 'instance',
         name: instance.hostname || `${projectName}-cluster`,
-        status: normalizeStatus(instance.status),
+        status: normalizeInstanceStatus(instance.status),
         provider: 'nairacloud',
         region: instance.region ?? null,
         legacyResourceId: String(upstreamId),
