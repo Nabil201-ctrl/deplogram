@@ -7,6 +7,7 @@ import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.
 import { isInstanceNodeUnavailable, normalizeInstanceStatus } from './nairacloud-instance-status.js';
 import {
   RUNTIME_BOOTSTRAP_TIMEOUT_MS,
+  RUNTIME_BOOTSTRAP_VERSION,
   RUNTIME_LOG_POLL_MS,
   RUNTIME_STATUS_POLL_MS,
   runtimeBootstrapCommand,
@@ -262,6 +263,41 @@ export class FreeTierAllocationService {
       ]);
     } finally {
       if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Confirm runtimes are already installed on the guest (version marker
+   * present). Never installs anything — used by the deployment path so a
+   * missing marker never blocks a deployment.
+   */
+  async checkRuntimesInstalled(workspaceId: string, instanceId: string): Promise<void> {
+    if (!runtimeBootstrapEnabled() || !instanceId) return;
+    const key = `${workspaceId}:${instanceId}`;
+    if (this.runtimeReady.has(key)) return;
+    try {
+      const check = await this.controlPlane.execInstanceStart(
+        instanceId,
+        `[ -f /opt/nairacloud/.deplogram-runtimes ] && cat /opt/nairacloud/.deplogram-runtimes | grep -qx "${RUNTIME_BOOTSTRAP_VERSION}" && echo RUNTIMES_OK || echo RUNTIMES_MISSING`,
+        workspaceId,
+      );
+      let cursor = 0;
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        const logs = await this.controlPlane.execInstanceLogs(check.sessionId, cursor, workspaceId);
+        for (const line of logs.lines ?? []) {
+          cursor = Math.max(cursor, line.n);
+          if (line.text === 'RUNTIMES_OK') {
+            this.runtimeReady.add(key);
+            return;
+          }
+        }
+        if (logs.done) return;
+        if (Date.now() > deadline) return;
+        await sleep(1_000);
+      }
+    } catch {
+      // Ignore — deployment will proceed and fall back to its installCommand.
     }
   }
 

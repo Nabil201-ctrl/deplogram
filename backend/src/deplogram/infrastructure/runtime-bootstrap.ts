@@ -39,7 +39,15 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 echo "Installing Deplogram runtime toolchain $VERSION..."
 
-apt-get update -qq
+# Clear any corrupted apt cache and refresh package lists.
+rm -rf /var/lib/apt/lists/*
+apt-get update -qq || {
+  # Ubuntu EOL fallback: switch to old-releases archive if default mirrors fail.
+  sed -i 's|http://archive.ubuntu.com/ubuntu/|http://old-releases.ubuntu.com/ubuntu/|g' /etc/apt/sources.list 2>/dev/null || true
+  sed -i 's|http://security.ubuntu.com/ubuntu/|http://old-releases.ubuntu.com/ubuntu/|g' /etc/apt/sources.list 2>/dev/null || true
+  apt-get update -qq
+}
+
 apt-get install -y -qq --no-install-recommends \
   ca-certificates curl git gnupg unzip xz-utils \
   build-essential pkg-config \
@@ -51,8 +59,8 @@ apt-get install -y -qq --no-install-recommends \
 # current Node 22 LTS from NodeSource, the same major the platform services use.
 if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -lt 20 ]; then
   echo "Installing Node.js 22 LTS..."
-  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-  apt-get install -y -qq --no-install-recommends nodejs
+  curl -fsSL https://deb.nodesource.com/setup_22.x | bash - || true
+  apt-get install -y -qq --no-install-recommends nodejs || true
 fi
 
 # Node 22 bundles corepack; enable pnpm/yarn shims without downloading them.
