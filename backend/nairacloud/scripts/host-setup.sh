@@ -33,7 +33,23 @@ log "OS: $PRETTY_NAME ($(uname -r))"
 # ---------------------------------------------------------------------------
 log "Installing standard toolkit..."
 DEBIAN_FRONTEND=noninteractive apt-get update -qq 2>&1 | tail -1
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo nodejs python3 python3-pip golang-go curl ca-certificates libatomic1 build-essential 2>&1 | tail -3
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo python3 python3-pip golang-go curl ca-certificates libatomic1 build-essential 2>&1 | tail -3
+
+# --- Node.js 22 LTS (host toolchain) ---
+# Ubuntu's nodejs package is old. Use NodeSource for current LTS.
+if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' 2>/dev/null; then
+  log "Installing Node.js 22 LTS on host..."
+  if curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource-setup.sh 2>/dev/null; then
+    bash /tmp/nodesource-setup.sh 2>/dev/null && \
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nodejs 2>&1 | tail -3 || \
+      warn "NodeSource install failed; falling back to Ubuntu nodejs package"
+    rm -f /tmp/nodesource-setup.sh
+  fi
+  if ! command -v node >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs npm 2>&1 | tail -3 || warn "Ubuntu nodejs package install failed"
+  fi
+fi
+command -v node >/dev/null 2>&1 && log "Host Node.js: $(node --version)" || warn "Node.js not available on host"
 log "Toolkit: $(command -v sudo) $(command -v node) $(command -v python3) $(command -v go) $(command -v curl)"
 
 # ---------------------------------------------------------------------------

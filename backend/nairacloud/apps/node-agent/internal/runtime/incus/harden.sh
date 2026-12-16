@@ -10,7 +10,23 @@ export DEBIAN_FRONTEND=noninteractive
 
 log "Installing ufw fail2ban unattended-upgrades..."
 apt-get update -qq
-apt-get install -y --no-install-recommends ufw fail2ban unattended-upgrades apt-listchanges sudo nodejs python3 golang-go curl
+apt-get install -y --no-install-recommends ufw fail2ban unattended-upgrades apt-listchanges sudo python3 golang-go curl
+
+# --- Node.js 22 LTS (host toolchain) ---
+# Ubuntu's nodejs package is old (Node 12/14). Use NodeSource for current LTS.
+if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' 2>/dev/null; then
+  log "Installing Node.js 22 LTS on host..."
+  if curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource-setup.sh 2>/dev/null; then
+    bash /tmp/nodesource-setup.sh 2>/dev/null && \
+      apt-get install -y -qq --no-install-recommends nodejs 2>/dev/null || \
+      warn "NodeSource install failed; falling back to Ubuntu nodejs package"
+    rm -f /tmp/nodesource-setup.sh
+  fi
+  if ! command -v node >/dev/null 2>&1; then
+    apt-get install -y --no-install-recommends nodejs npm 2>/dev/null || warn "Ubuntu nodejs package install failed"
+  fi
+fi
+command -v node >/dev/null 2>&1 && log "Host Node.js: $(node --version)" || warn "Node.js not available on host"
 
 # --- UFW: allow SSH first, then web, then enable ---
 log "Configuring UFW (22/80/443 only by default)..."
