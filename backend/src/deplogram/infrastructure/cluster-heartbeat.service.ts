@@ -1,17 +1,23 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service.js';
+import { FreeTierAllocationService } from './free-tier-allocation.service.js';
 import { NairaCloudControlPlaneClient } from './nairacloud-control-plane.client.js';
 
 const HEARTBEAT_INTERVAL_MS = 3 * 60 * 1000;
+/** Re-check runtimes every 2 weeks for existing clusters. */
+const RUNTIME_RECHECK_INTERVAL_MS = 14 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class ClusterHeartbeatService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ClusterHeartbeatService.name);
   private interval?: NodeJS.Timeout;
+  /** Last runtime check timestamp per workspace. */
+  private readonly lastRuntimeCheck = new Map<string, number>();
 
   constructor(
     private readonly database: DatabaseService,
+    private readonly freeTier: FreeTierAllocationService,
     private readonly controlPlane: NairaCloudControlPlaneClient,
   ) {}
 
@@ -65,6 +71,22 @@ export class ClusterHeartbeatService implements OnModuleInit, OnModuleDestroy {
           { $set: { status: 'failed', updatedAt: new Date() } },
         );
         this.logger.warn(`Cluster heartbeat: instance ${resource.id} (${instanceId}) no longer exists on NairaCloud — marked failed`);
+      }
+
+      // Re-check runtimes every 2 weeks for existing clusters. New accounts
+      // are covered immediately by allocate() → ensureRuntimes() during sign-up.
+      const now = Date.now();
+      const lastCheck = this.lastRuntimeCheck.get(workspaceId) ?? 0;
+      if (now - lastCheck >= RUNTIME_RECHECK_INTERVAL_MS) {
+        this.lastRuntimeCheck.set(workspaceId, now);
+        if (instanceId) {
+          const ready = await this.freeTier.ensureRuntimes(workspaceId, instanceId).catch(() => false);
+          if (!ready) {
+            this.logger.warn(`Cluster heartbeat: runtimes not ready for workspace ${workspaceId} cluster ${instanceId}; install will retry on next check.`);
+          } else {
+            this.logger.log(`Cluster heartbeat: runtimes verified for workspace ${workspaceId} cluster ${instanceId}.`);
+          }
+        }
       }
     }
 
