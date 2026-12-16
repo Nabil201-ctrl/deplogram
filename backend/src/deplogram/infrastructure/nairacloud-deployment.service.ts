@@ -190,13 +190,16 @@ export class NairaCloudDeploymentService {
     // Account creation pre-installs the runtime toolchain. Ensure runtimes are
     // installed before deploying so the deploy-time installCommand doesn't have
     // to install Node.js (slow and fragile, exit code 100). Start warm-up if
-    // none is in flight (e.g. after an API restart cleared the in-memory cache),
-    // then wait for it to settle. The queue retries automatically if warm-up
-    // fails or times out.
+    // none is in flight (e.g. after an API restart cleared the in-memory cache).
+    // If verification fails (e.g. exec unreachable), proceed anyway — the
+    // installCommand handles runtime install as a fallback rather than blocking
+    // the deployment indefinitely.
     if (resource.legacyResourceId) {
       const runtimesReady = await this.freeTier.ensureRuntimes(workspace.id, resource.legacyResourceId);
       if (!runtimesReady) {
-        return { releaseId: null, status: 'PROVISIONING' };
+        this.logger.warn(
+          `Runtimes not verified for workspace ${workspace.id} cluster ${resource.legacyResourceId}; proceeding with on-demand install.`,
+        );
       }
     }
     const isCodepadRepo = typeof project.repository === 'string' && (project.repository.startsWith('codepad_') || project.repository.startsWith('pad_'));
