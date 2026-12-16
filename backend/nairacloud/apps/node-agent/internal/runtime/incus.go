@@ -391,8 +391,8 @@ if [ -n "$SSH_PUBLIC_KEY" ]; then
   chmod 600 /root/.ssh/authorized_keys
 fi
 cat > /etc/ssh/sshd_config.d/99-nairacloud.conf <<'EOF'
-PermitRootLogin prohibit-password
-PasswordAuthentication no
+PermitRootLogin yes
+PasswordAuthentication yes
 PubkeyAuthentication yes
 EOF
 systemctl enable ssh || true

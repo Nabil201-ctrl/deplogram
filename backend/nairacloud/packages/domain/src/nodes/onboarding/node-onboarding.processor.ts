@@ -81,8 +81,8 @@ if [ -n "$SSH_PUBLIC_KEY" ]; then
 fi
 cat > /etc/ssh/sshd_config.d/10-nairacloud.conf <<'EOF'
 Port 22
-PermitRootLogin prohibit-password
-PasswordAuthentication no
+PermitRootLogin yes
+PasswordAuthentication yes
 PubkeyAuthentication yes
 KbdInteractiveAuthentication no
 UsePAM yes
@@ -275,13 +275,12 @@ mkdir -p /run/sshd /var/run/sshd /etc/ssh/sshd_config.d
 if [ ! -f /etc/ssh/ssh_host_ed25519_key ] && [ ! -f /etc/ssh/ssh_host_rsa_key ]; then
   ssh-keygen -A 2>/dev/null || true
 fi
-# Key-only SSH by default. Password login is never enabled in the bootstrap
-# image; it is an explicit opt-in set through the control plane API after
-# provisioning (see SetRootPassword on the node agent).
+# Password login is enabled so the control plane can SSH into instances
+# using the stored root password (see SetRootPassword on the node agent).
 cat > /etc/ssh/sshd_config.d/10-nairacloud.conf <<'EOF'
 Port 22
-PermitRootLogin prohibit-password
-PasswordAuthentication no
+PermitRootLogin yes
+PasswordAuthentication yes
 PubkeyAuthentication yes
 KbdInteractiveAuthentication no
 UsePAM yes
