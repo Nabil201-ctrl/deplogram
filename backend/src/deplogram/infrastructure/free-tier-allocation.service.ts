@@ -1,4 +1,4 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Logger, BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service.js';
@@ -122,8 +122,17 @@ export class FreeTierAllocationService {
     try {
       instance = await this.controlPlane.getInstance(instanceId, workspaceId);
     } catch (error) {
-      // A transient control-plane failure must not discard a cluster that may
-      // still be serving traffic. Only definitive provider answers retire one.
+      // A definitive provider answer (HTTP 404) retires the cluster; only
+      // transient control-plane failures keep it for another check.
+      if (error instanceof BadGatewayException && error.cause === 404) {
+        await this.database.engine
+          .updateInfrastructureResourceStatus(workspaceId, resource.id, 'failed')
+          .catch(() => undefined);
+        this.logger.warn(
+          `Retiring workspace ${workspaceId} cluster ${instanceId}: instance no longer exists on NairaCloud.`,
+        );
+        return false;
+      }
       this.logger.warn(
         `Could not verify workspace ${workspaceId} cluster ${instanceId}; keeping it: ${
           error instanceof Error ? error.message : 'unknown error'

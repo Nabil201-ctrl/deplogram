@@ -334,7 +334,10 @@ export class NairaCloudDeploymentService {
       }
     } catch (error) {
       if (error instanceof BadGatewayException && error.cause === 404) {
-        throw new UnprocessableEntityException('The selected cluster is no longer available. Choose a running cluster and redeploy.');
+        // The instance no longer exists on NairaCloud. Mark it failed so the
+        // next submission re-allocates a fresh cluster instead of failing permanently.
+        await db.updateInfrastructureResourceStatus(workspaceId, resource.id, 'failed').catch(() => undefined);
+        return { resource, nodeStatus: null, unhealthy: true };
       }
       throw error;
     }
