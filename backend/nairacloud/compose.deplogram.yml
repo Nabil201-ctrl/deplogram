@@ -1,0 +1,64 @@
+# Run on the control-plane host; keep the customer compute node separate.
+# The Deplogram API must run on the host to use the loopback endpoint.
+services:
+  infra-api:
+    build:
+      context: .
+      args:
+        APP: api
+    env_file: .env
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@infra-redis:6379
+      REDIS_HOST: infra-redis
+      NODE_OPTIONS: --max-old-space-size=768
+    ports:
+      - "127.0.0.1:3100:3000"
+    depends_on:
+      infra-redis:
+        condition: service_healthy
+    mem_limit: 1200m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  infra-worker:
+    build:
+      context: .
+      args:
+        APP: worker
+    env_file: .env
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@infra-redis:6379
+      REDIS_HOST: infra-redis
+      NODE_OPTIONS: --max-old-space-size=768
+    depends_on:
+      infra-api:
+        condition: service_healthy
+    mem_limit: 1200m
+    restart: unless-stopped
+    logging: *logging
+  infra-redis:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"]
+    volumes:
+      - infrastructure-redis:/data
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+volumes:
+  infrastructure-redis:
