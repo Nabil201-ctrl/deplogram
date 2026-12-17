@@ -149,8 +149,9 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
       throw new BadGatewayException('Unable to reach the private NairaCloud infrastructure service.');
     }
     if (!response.ok) {
+      const responseText = await response.text();
       await response.body?.cancel().catch(() => undefined);
-      throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}.`, {
+      throw new BadGatewayException(`Private NairaCloud infrastructure service returned HTTP ${response.status}: ${responseText.substring(0, 300)}`, {
         cause: response.status,
       });
     }

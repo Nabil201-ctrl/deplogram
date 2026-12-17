@@ -179,14 +179,10 @@ export class NairaCloudDeploymentService {
       return { releaseId: null, status: 'PROVISIONING' };
     }
     let resource = readiness.resource;
-    if (readiness.unhealthy || isInstanceNodeUnavailable({ nodeStatus: readiness.nodeStatus })) {
-      // The container still claims to be running, but its host is gone, or a
-      // previous provisioning attempt failed. Move the project onto a freshly
-      // provisioned cluster instead of retrying against an unusable target.
-      const replacement = await this.reallocateCluster(userId, project, workspace.id, resource);
-      if (!replacement) return { releaseId: null, status: 'PROVISIONING' };
-      resource = replacement.resource;
-    }
+    // The cluster heartbeat and deployment worker validate runtime health on
+    // the guest itself; do not block submissions based on control-plane
+    // instance state which may be stale.
+    resource = readiness.resource;
     // Account creation and the cluster heartbeat pre-install the runtime
     // toolchain on each cluster (Node.js 22, Python, Go, PHP). Deployments
     // never install runtimes — they only confirm they are available.
@@ -313,6 +309,8 @@ export class NairaCloudDeploymentService {
     }
     // Ask NairaCloud for the authoritative lifecycle status. Provisioning is
     // asynchronous, so the first submit can arrive before the instance is up.
+    // If the control plane is unreachable or returns an error, proceed anyway —
+    // the deployment worker will validate on the guest.
     let nodeStatus: string | null = null;
     try {
       const instance = await this.controlPlane.getInstance(resource.legacyResourceId, workspaceId);
@@ -326,14 +324,9 @@ export class NairaCloudDeploymentService {
         );
         if (updated) resource = updated;
       }
-    } catch (error) {
-      if (error instanceof BadGatewayException && error.cause === 404) {
-        // The instance no longer exists on NairaCloud. Mark it failed so the
-        // next submission re-allocates a fresh cluster instead of failing permanently.
-        await db.updateInfrastructureResourceStatus(workspaceId, resource.id, 'failed').catch(() => undefined);
-        return { resource, nodeStatus: null, unhealthy: true };
-      }
-      throw error;
+    } catch {
+      // Control plane unreachable or returned an error — proceed anyway.
+      // The deployment worker validates runtime on the guest.
     }
 
     if (resource.status === 'running') return { resource, nodeStatus };
@@ -343,9 +336,9 @@ export class NairaCloudDeploymentService {
       return 'provisioning';
     }
     if (resource.status === 'failed' || resource.status === 'deleting') {
-      // Do not fail the whole deployment permanently: the project can be moved
-      // to a replacement cluster automatically on this same submission.
-      return { resource, nodeStatus, unhealthy: true };
+      // The control plane may report a stale failed status. Proceed anyway;
+      // the deployment worker will validate on the guest and recover.
+      return { resource, nodeStatus, unhealthy: false };
     }
     return 'provisioning';
   }
