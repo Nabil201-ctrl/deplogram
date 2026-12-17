@@ -20,7 +20,7 @@ import type { NavScope, NavSection } from "@/lib/navigation/types"
  *   /settings/…                Account settings scope
  */
 
-const backToGalley = { label: "Back to Galley", href: "/dashboard" }
+const backToGalley = { label: "Back to workspace", href: "/dashboard" }
 
 const workspace: NavScope = {
   id: "workspace",
@@ -48,7 +48,7 @@ const workspace: NavScope = {
       label: "Toolkit",
       items: [
         { id: "utilities", label: "Utilities", href: "/dashboard/utilities", icon: "wrench", flag: "utilities", keywords: ["tools"] },
-        { id: "apis", label: "APIs", href: "/dashboard/apis", icon: "plug", flag: "apis", keywords: ["otp", "email", "image", "qr"] },
+        { id: "apis", label: "APIs", href: "/dashboard/apis", icon: "plug", flag: "apis", keywords: ["email", "transactional", "send"] },
       ],
     },
     {
@@ -57,7 +57,7 @@ const workspace: NavScope = {
       items: [
         { id: "git", label: "Git connections", href: "/dashboard/settings/git", icon: "github", keywords: ["github", "git", "repositories", "connect"] },
         { id: "instances", label: "Instances", href: "/dashboard/instances", icon: "server", keywords: ["create", "start", "stop", "restart", "delete", "compute", "vps"] },
-        { id: "infrastructure-ssh-keys", label: "Infrastructure SSH keys", href: "/dashboard/infrastructure/ssh-keys", icon: "key-round", keywords: ["compute", "servers", "ssh"] },
+        { id: "infrastructure-ssh-keys", label: "SSH keys", href: "/dashboard/infrastructure/ssh-keys", icon: "key-round", keywords: ["compute", "servers", "ssh"] },
         { id: "migrations", label: "Migrations", href: "/dashboard/migrations", icon: "arrow-up-right", keywords: ["migrate", "transfer", "legacy", "import"] },
         { id: "usage", label: "Usage & limits", href: "/dashboard/usage", icon: "gauge", keywords: ["plan", "quota", "active deployments", "upgrade"] },
         { id: "team", label: "Team", href: "/dashboard/team", icon: "users", soon: true, keywords: ["members", "invite", "roles"] },
@@ -125,10 +125,7 @@ const apis: NavScope = {
       id: "apis-reference",
       label: "APIs",
       items: [
-        { id: "api-otp", label: "OTP", href: "/dashboard/apis/otp", icon: "fingerprint", keywords: ["one-time", "verification", "sms"] },
         { id: "api-email", label: "Email", href: "/dashboard/apis/email", icon: "mail", keywords: ["transactional", "templates", "send"] },
-        { id: "api-images", label: "Image transform", href: "/dashboard/apis/images", icon: "image", keywords: ["resize", "compress", "webp"] },
-        { id: "api-qr", label: "QR codes", href: "/dashboard/apis/qr", icon: "qr-code", keywords: ["qr", "barcode"] },
       ],
     },
   ],

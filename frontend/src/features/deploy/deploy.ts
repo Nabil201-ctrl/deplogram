@@ -43,25 +43,25 @@ export const repositorySchema = z.object({
   pushedAt: z.string().optional(),
   createdAt: z.string().optional(),
   /** Already imported as a project — importing again creates a second project. */
-  projectId: z.string().nullable(),
+  projectId: z.string().nullable().default(null),
 })
 export type Repository = z.infer<typeof repositorySchema>
 
 export const branchSchema = z.object({
   name: z.string(),
-  commit: z.object({ sha: z.string(), message: z.string() }),
+  commit: z.object({ sha: z.string(), message: z.string().default("") }),
 })
 export type Branch = z.infer<typeof branchSchema>
 
 export const detectionSchema = z.object({
-  runtime: z.enum(runtimeIds).nullable(),
+  runtime: z.string().nullable().default(null),
   /** What gave it away: "package.json (next)", "go.mod", "Dockerfile"… */
-  evidence: z.string().nullable(),
-  buildCommand: z.string().nullable(),
-  startCommand: z.string().nullable(),
-  port: z.number().nullable(),
+  evidence: z.string().nullable().default(null),
+  buildCommand: z.string().nullable().default(null),
+  startCommand: z.string().nullable().default(null),
+  port: z.number().nullable().default(null),
   /** Variable names from .env.example, if the repo has one. Values are never read. */
-  envExample: z.array(z.string()),
+  envExample: z.array(z.string()).default([]),
 })
 export type Detection = z.infer<typeof detectionSchema>
 
@@ -69,7 +69,7 @@ export const nameAvailabilitySchema = z.object({
   available: z.boolean(),
   /** The project's address for this name (a host; the backend may send a full URL). */
   url: z.string().transform(toHost),
-  suggestion: z.string().nullable(),
+  suggestion: z.string().nullable().default(null),
 })
 
 export const createProjectResultSchema = z.object({

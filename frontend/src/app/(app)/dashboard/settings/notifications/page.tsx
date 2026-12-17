@@ -9,8 +9,8 @@ export const metadata: Metadata = {
 
 export default function NotificationSettingsPage() {
   return (
-    <Page width="narrow">
-      <PageHeader title="Notifications" description="Which emails Deplogram sends you." />
+    <Page width="narrow" className="pt-5 sm:pt-6">
+      <PageHeader title="Notifications" description="Choose which deployment, usage, and security alerts Deplogram sends you." />
       <NotificationSettings />
     </Page>
   )

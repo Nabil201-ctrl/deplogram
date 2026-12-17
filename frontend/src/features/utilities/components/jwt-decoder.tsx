@@ -61,8 +61,11 @@ export function JwtDecoder() {
   }
 
   return (
-    <div className="grid gap-3">
-      <div className="flex justify-end gap-1">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="workspace-grid flex flex-wrap items-center gap-2.5 rounded-2xl border border-border/75 bg-card p-3 shadow-sm">
+        <span className="mr-auto flex items-center gap-2 text-xs text-muted-foreground">
+          <Icon name="shield" size="xs" /> Decoding alone doesn’t verify a signature.
+        </span>
         <Button
           variant="ghost"
           size="sm"
@@ -73,13 +76,13 @@ export function JwtDecoder() {
         >
           <Icon name="sparkles" /> Sample
         </Button>
-        <Button variant="ghost" size="sm" onClick={() => setToken("")}>
+        <Button variant="ghost" size="sm" onClick={() => { setToken(""); setSecret("") }}>
           <Icon name="x" /> Clear
         </Button>
       </div>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="grid content-start gap-3">
+        <div className="grid min-w-0 content-start gap-4">
           <Pane title="Token" icon="key-round" actions={<CopyButton value={token} />}>
             <CodeArea value={token} onChange={setToken} label="JWT" placeholder="eyJhbGciOi…" className="min-h-32 break-all" />
           </Pane>
@@ -129,7 +132,7 @@ export function JwtDecoder() {
           )}
         </div>
 
-        <div className="grid content-start gap-3">
+        <div className="grid min-w-0 content-start gap-4">
           {decoded.state === "ok" ? (
             <>
               <Pane title="Claims" icon="file-text">
@@ -164,14 +167,14 @@ export function JwtDecoder() {
               </Pane>
             </>
           ) : (
-            <div className="grid min-h-60 place-items-center rounded-xl border border-dashed border-border/70 p-6 text-center text-sm text-muted-foreground">
+            <div className="workspace-grid grid min-h-60 place-items-center bg-card rounded-xl border border-dashed border-border/70 p-6 text-center text-sm text-muted-foreground">
               The decoded token appears here.
             </div>
           )}
         </div>
       </div>
 
-      {decoded.state === "idle" && <StatusLine tone="idle">Paste a token on the left.</StatusLine>}
+      {decoded.state === "idle" && <StatusLine tone="idle">Paste a token to inspect its claims.</StatusLine>}
       {decoded.state === "error" && <StatusLine tone="error">{decoded.message}</StatusLine>}
       {decoded.state === "ok" &&
         (expired ? (

@@ -34,12 +34,12 @@ res = requests.${api.method.toLowerCase()}(
 )`
 }
 
-const latency: Record<string, number> = { otp: 84, email: 112, images: 236, qr: 41 }
+const latency: Record<string, number> = { email: 112 }
 const SEND_MS = 900
 
 /**
- * The four APIs: pick one, see the request in your language, watch it send and the response
- * stream back. Illustrative endpoints — not a live API.
+ * Interactive API explorer: pick the API, see the request in your language, watch it send
+ * and the response stream back. Illustrative endpoints — not a live API.
  */
 export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
   const ref = React.useRef<HTMLDivElement>(null)
@@ -81,7 +81,13 @@ export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
 
   return (
     <div ref={ref} className="grid overflow-hidden lg:grid-cols-[1fr_2fr]">
-      <div role="tablist" aria-label="APIs" aria-orientation="vertical" onKeyDown={onKeyDown} className="grid grid-cols-2 lg:grid-cols-1">
+      <div
+        role="tablist"
+        aria-label="APIs"
+        aria-orientation="vertical"
+        onKeyDown={onKeyDown}
+        className={cn("grid lg:grid-cols-1", apis.length > 1 ? "grid-cols-2" : "grid-cols-1")}
+      >
         {apis.map((item, i) => {
           const selected = i === active
           return (
@@ -95,7 +101,8 @@ export function ApiExplorer({ apis }: { apis: readonly ApiItem[] }) {
               tabIndex={selected ? 0 : -1}
               onClick={() => select(i)}
               className={cn(
-                "relative flex min-w-0 items-start gap-2 border-b border-border/70 px-2 py-5 sm:gap-4 text-left transition-colors outline-none odd:border-r focus-visible:bg-muted sm:px-6 lg:odd:border-r-0 lg:last:border-b-0",
+                "relative flex min-w-0 items-start gap-2 border-b border-border/70 px-2 py-5 sm:gap-4 text-left transition-colors outline-none focus-visible:bg-muted sm:px-6 lg:last:border-b-0",
+                apis.length > 1 && "odd:border-r lg:odd:border-r-0",
                 selected ? "bg-muted/60" : "hover:bg-muted/30"
               )}
             >

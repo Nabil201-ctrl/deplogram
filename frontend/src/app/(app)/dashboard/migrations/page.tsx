@@ -3,7 +3,6 @@
 import * as React from "react"
 import Link from "next/link"
 
-import { cn } from "@/lib/utils"
 import { formatDate, formatRelativeTime } from "@/lib/format"
 import { useDeleteMigration, useMigrations, type Migration } from "@/features/migrations/migrations"
 import { Page, PageHeader } from "@/components/app-shell/page"
@@ -12,7 +11,26 @@ import { DataTable, type DataTableColumn } from "@/components/data-table"
 import { notify, useConfirm } from "@/components/feedback"
 import { Icon } from "@/components/shared/icon"
 import { StatusDot, type StatusMotion, type StatusTone } from "@/components/shared/status-dot"
-import { buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { ResourceFilters, ResourceToolbar } from "@/features/infrastructure/components/resource-ui"
+import { TickMeter } from "@/components/charts"
+
+const groups = [
+  ["all", "All migrations"],
+  ["active", "In progress"],
+  ["review", "Needs review"],
+  ["done", "Completed"],
+  ["failed", "Failed"],
+] as const
+type Group = (typeof groups)[number][0]
+
+function matches(status: Migration["status"], group: Group) {
+  if (group === "all") return true
+  if (status === "FAILED") return group === "failed"
+  if (status === "COMPLETED") return group === "done"
+  if (["DISCOVERING", "ASSESSING", "QUEUED", "RUNNING"].includes(status)) return group === "active"
+  return group === "review"
+}
 
 function statusLabel(status: string): string {
   return status.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase())
@@ -43,6 +61,11 @@ export default function MigrationsPage() {
   const { data, isPending, isFetching, error, refetch } = useMigrations()
   const deleteMigration = useDeleteMigration()
   const confirm = useConfirm()
+  const [group, setGroup] = React.useState<Group>("all")
+  const [query, setQuery] = React.useState("")
+  const shown = data?.filter((m) => matches(m.status, group) &&
+    [m.name, m.source.label, m.source.host, m.source.username].some((s) => s?.toLowerCase().includes(query.trim().toLowerCase()))
+  )
 
   const columns = React.useMemo<DataTableColumn<Migration>[]>(
     () => [
@@ -65,7 +88,7 @@ export default function MigrationsPage() {
       {
         id: "status",
         header: "Status",
-        className: "w-48",
+        className: "w-32 sm:w-48",
         skeleton: "w-28",
         cell: (migration) => (
           <span className="grid gap-0.5">
@@ -73,7 +96,9 @@ export default function MigrationsPage() {
               <StatusDot tone={statusTone(migration.status)} motion={statusMotion(migration.status)} size="sm" />
               {statusLabel(migration.status)}
             </span>
-            <span className="truncate text-[0.6875rem] text-muted-foreground">{statusLabel(migration.stage)}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              <span className="md:hidden">{progressFor(migration)}% · </span>{statusLabel(migration.stage)}
+            </span>
           </span>
         ),
       },
@@ -88,15 +113,7 @@ export default function MigrationsPage() {
           const pct = progressFor(migration)
           return (
             <div className="ml-auto flex items-center justify-end gap-2.5">
-              <div className="surface-sunken h-1.5 w-20 overflow-hidden rounded-full">
-                <div
-                  className={cn(
-                    "h-full rounded-full transition-all duration-500",
-                    migration.status === "FAILED" ? "bg-destructive" : migration.status === "COMPLETED" ? "bg-success" : "bg-brand",
-                  )}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
+              <TickMeter value={pct / 100} color={migration.status === "COMPLETED" ? "chart-1" : "brand"} label="Migration progress" showLabel={false} height={14} ticks={18} className="min-w-0 flex-1" />
               <span className="w-8 text-right font-mono text-xs tabular-nums text-muted-foreground">{pct}%</span>
             </div>
           )
@@ -127,18 +144,28 @@ export default function MigrationsPage() {
     <Page>
       <PageHeader
         title="Migrations"
-        description="Move an existing server into Deplogram. We connect over SSH, run a read-only inventory, and only cut over when you confirm."
+        description="Move applications and databases to Deplogram. Review the plan before copying data and verify the destination before switching traffic."
         actions={
           <Link href="/dashboard/migrations/new" className={buttonVariants()}>
             <Icon name="plus" /> New migration
           </Link>
         }
       />
-
+      <ResourceFilters<Group>
+        label="Filter migrations"
+        items={groups.map(([id, label]) => ({ id, label, count: data?.filter((m) => matches(m.status, id)).length }))}
+        value={group}
+        onChange={setGroup}
+      />
+      <ResourceToolbar label="Search migrations" placeholder="Search name, host or user" value={query} onChange={setQuery}>
+        <Link href="/dashboard/instances" className={buttonVariants({ variant: "outline", size: "sm" })}>
+          <Icon name="server" size="xs" /> View instances
+        </Link>
+      </ResourceToolbar>
       <DataTable
         caption="Migrations"
         columns={columns}
-        data={data}
+        data={shown}
         getRowId={(m) => m.id}
         rowHref={(m) => `/dashboard/migrations/${m.id}`}
         rowLabel={(m) => m.name || m.source.label || m.source.host}
@@ -176,7 +203,11 @@ export default function MigrationsPage() {
               }),
           },
         ]}
-        empty={
+        empty={data?.length ? (
+          <EmptyState variant="plain" size="compact" icon="search" title="No matching migrations" actions={
+            <Button variant="outline" onClick={() => { setQuery(""); setGroup("all") }}>Clear filters</Button>
+          } />
+        ) : (
           <EmptyState
             variant="plain"
             size="compact"
@@ -189,7 +220,7 @@ export default function MigrationsPage() {
               </Link>
             }
           />
-        }
+        )}
       />
     </Page>
   )

@@ -1,19 +1,15 @@
 "use client"
 
 import * as React from "react"
-import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react"
+import Editor, { loader, type BeforeMount, type OnMount } from "@monaco-editor/react"
 import type { editor } from "monaco-editor"
 
 import { cn } from "@/lib/utils"
 import { languageOf } from "@/lib/languages"
 import { Skeleton } from "@/components/ui/skeleton"
 
-/**
- * Monaco, dressed as NairaCloud (CodePad's editor, Storage's text previews): the editor's colours come from the theme tokens (resolved at
- * runtime, so light and dark both match the app), Geist Mono, no minimap. Each file is its own
- * Monaco model (`path`), so undo history and cursor survive switching tabs. Monaco itself is
- * fetched from the CDN by @monaco-editor/react on first use, so it never weighs on other pages.
- */
+// Load the installed Monaco version on demand, including its language workers.
+loader.config({ paths: { vs: "/vendor/monaco/vs" } })
 
 /** Any CSS colour (oklch, color-mix…) → "#rrggbb", via a 1px canvas — Monaco only takes hex. */
 function toHex(css: string, fallback: string) {

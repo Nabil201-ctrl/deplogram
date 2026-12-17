@@ -37,7 +37,7 @@ export function TrafficMap({ map, traffic, className }: { map: WorldMapData; tra
     const byCity = new Map<CityCode, { requests: number; errors: number }>()
     for (const r of traffic?.requests ?? []) {
       const code = r.city as CityCode
-      if (!(code in cities)) continue
+      if (!Object.hasOwn(cities, code)) continue
       const s = byCity.get(code) ?? { requests: 0, errors: 0 }
       s.requests++
       if (r.error) s.errors++
@@ -45,19 +45,26 @@ export function TrafficMap({ map, traffic, className }: { map: WorldMapData; tra
     }
     return [...byCity.entries()].sort((a, b) => b[1].requests - a[1].requests)
   }, [traffic])
+  const redraw = React.useRef<() => void>(() => {})
   const statsRef = React.useRef(stats)
-  statsRef.current = stats
 
   // New requests since the last update send a pulse out from their city, sized by that city's volume.
   React.useEffect(() => {
+    statsRef.current = stats
     const requests = traffic?.requests ?? []
-    if (!requests.length) return
-    const newest = requests[requests.length - 1].at
+    waves.current = waves.current.filter(w => performance.now() - w.start < WAVE_LIFE)
+    if (!requests.length) {
+      waves.current = []
+      seenUpTo.current = null
+      redraw.current()
+      return
+    }
+    const newest = requests.reduce((max, r) => r.at > max ? r.at : max, "")
     const fresh = seenUpTo.current ? requests.filter((r) => r.at > seenUpTo.current!) : requests
     seenUpTo.current = newest
     const max = Math.max(1, ...stats.map(([, s]) => s.requests))
     const total = new Map(stats)
-    const touched = new Set(fresh.map((r) => r.city as CityCode).filter((c) => c in cities))
+    const touched = new Set(fresh.map((r) => r.city as CityCode).filter(c => Object.hasOwn(cities, c)))
     const now = performance.now()
     let i = 0
     for (const code of touched) {
@@ -75,6 +82,7 @@ export function TrafficMap({ map, traffic, className }: { map: WorldMapData; tra
         danger: s.errors / s.requests > 0.15,
       })
     }
+    redraw.current()
   }, [traffic, stats, map])
 
   // The draw loop.
@@ -84,21 +92,9 @@ export function TrafficMap({ map, traffic, className }: { map: WorldMapData; tra
     const ctx = canvas.getContext("2d")
     if (!ctx) return
     let colors = readColors()
-    const themeObserver = new MutationObserver(() => (colors = readColors()))
-    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] })
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-
-    const resize = () => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1)
-      const width = canvas.clientWidth
-      canvas.width = Math.round(width * dpr)
-      canvas.height = Math.round(width * (map.height / map.width) * dpr)
-    }
-    resize()
-    const resizeObserver = new ResizeObserver(resize)
-    resizeObserver.observe(canvas)
-
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)")
     let frame = 0
+    let visible = false
     const draw = () => {
       const now = performance.now()
       const scale = canvas.width / map.width
@@ -118,7 +114,7 @@ export function TrafficMap({ map, traffic, className }: { map: WorldMapData; tra
       }
       ctx.fill()
 
-      if (!reduceMotion && alive.length) {
+      if (!motion.matches && alive.length) {
         for (const [x, y] of map.dots) {
           let light = 0
           let danger = false
@@ -157,12 +153,44 @@ export function TrafficMap({ map, traffic, className }: { map: WorldMapData; tra
         ctx.fill()
       }
       ctx.globalAlpha = 1
-      frame = requestAnimationFrame(draw)
+      if (visible && !motion.matches && alive.length) frame = requestAnimationFrame(draw)
     }
-    frame = requestAnimationFrame(draw)
+
+    const refresh = () => {
+      cancelAnimationFrame(frame)
+      draw()
+    }
+    // Changing a canvas dimension clears its pixels. Paint in the same resize callback.
+    const resize = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      const width = Math.round(canvas.clientWidth * dpr)
+      const height = Math.round(width * map.height / map.width)
+      if (canvas.width !== width) canvas.width = width
+      if (canvas.height !== height) canvas.height = height
+      refresh()
+    }
+    const themeObserver = new MutationObserver(() => {
+      colors = readColors()
+      refresh()
+    })
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] })
+    const resizeObserver = new ResizeObserver(resize)
+    resizeObserver.observe(canvas)
+    motion.addEventListener("change", refresh)
+    redraw.current = () => { if (visible) refresh() }
+    resize()
+    const visibility = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting
+      cancelAnimationFrame(frame)
+      if (visible) frame = requestAnimationFrame(draw)
+    })
+    visibility.observe(canvas)
 
     return () => {
       cancelAnimationFrame(frame)
+      redraw.current = () => {}
+      motion.removeEventListener("change", refresh)
+      visibility.disconnect()
       resizeObserver.disconnect()
       themeObserver.disconnect()
     }
@@ -180,9 +208,9 @@ export function TrafficMap({ map, traffic, className }: { map: WorldMapData; tra
 
       {/* The busiest cities, as a legend. */}
       {stats.length > 0 && (
-        <ol className="surface-raised absolute top-0 right-0 hidden min-w-40 gap-1 rounded-xl px-3 py-2.5 text-xs sm:grid">
+        <ol className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
           {stats.slice(0, 5).map(([code, s]) => (
-            <li key={code} className="flex items-center justify-between gap-4">
+            <li key={code} className="flex items-center gap-1.5">
               <span className="flex items-center gap-2">
                 <span className={cn("size-1.5 rounded-full", s.errors / s.requests > 0.15 ? "bg-destructive" : "bg-brand")} />
                 {cities[code].name}

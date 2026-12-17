@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { motion } from "motion/react"
+import { motion, useReducedMotion } from "motion/react"
 
 import type { ResolvedNavScope } from "@/lib/navigation"
 import { useAppNavigation } from "@/lib/navigation/use-navigation"
@@ -65,10 +65,11 @@ function BackLink({ back }: { back: NonNullable<ResolvedNavScope["back"]> }) {
 export function AppSidebar({ footer }: { footer?: React.ReactNode }) {
   const { scope, footer: footerSections } = useAppNavigation()
   const direction = useScopeDirection(scope)
+  const reduceMotion = useReducedMotion()
 
   return (
     <Sidebar collapsible="icon" className="border-r-0!">
-      <SidebarHeader>
+      <SidebarHeader className="h-14 justify-center py-0 max-md:pr-14">
         <SidebarBrand />
       </SidebarHeader>
 
@@ -77,7 +78,7 @@ export function AppSidebar({ footer }: { footer?: React.ReactNode }) {
           <motion.div
             key={scope.id}
             className="flex flex-col"
-            initial={direction === 0 ? false : { opacity: 0, x: direction * 12 }}
+            initial={reduceMotion || direction === 0 ? false : { opacity: 0, x: direction * 12 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           >

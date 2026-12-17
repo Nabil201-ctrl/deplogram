@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { usePanelRef } from "react-resizable-panels"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
@@ -10,6 +11,8 @@ import { ApiError } from "@/lib/api-client"
 import { siteConfig } from "@/lib/site"
 import { runtimes } from "@/content/runtimes"
 import {
+  closeTerminalSession,
+  languageOf,
   padKeys,
   useDeleteFile,
   useDeployPad,
@@ -32,7 +35,13 @@ import { errorMessage, notify, useConfirm } from "@/components/feedback"
 import { Icon } from "@/components/shared/icon"
 import { StatusDot } from "@/components/shared/status-dot"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/app-shell/empty-state"
@@ -46,16 +55,14 @@ import { deploymentHref } from "@/features/deployments/components/use-deployment
 import { useIsMobile } from "@/hooks/use-mobile"
 
 /**
- * A pad, open for editing — one screen, IDE-shaped: files on the left, tabs and the editor in
- * the middle, the run output under it, and (for static sites) a live preview on the right. Edits
- * autosave a moment after typing stops; ⌘S saves now, ⌘↵ saves and runs; Deploy turns the pad
- * into a project (or ships a new deployment of it). The workspace fills the content panel instead
- * of scrolling like other pages. On phones it becomes one view at a time — code (read-only),
- * output, preview — with Run and Deploy still there.
+ * CodePad workspace: files tree (with import/duplicate/download), multi-tab Monaco editor with
+ * autosave + status bar, live run log stream & interactive terminal with history, live static
+ * preview with responsive viewport presets, and one-click project deployment.
  */
 
 const AUTOSAVE_MS = 800
 const PREVIEW_MS = 300
+const MAX_IMPORT_BYTES = 1024 * 1024
 
 type Buffer = { value: string; saved: string }
 type SaveState = { status: "idle" | "saving" | "saved" | "error"; at?: number; error?: string }
@@ -63,8 +70,6 @@ type SaveState = { status: "idle" | "saving" | "saved" | "error"; at?: number; e
 const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
 
 export function PadWorkspace({ padId }: { padId: string }) {
-  // The editor needs the width: the app sidebar folds to its icon rail here, and remembers
-  // CodePad's own choice separately from the rest of the Galley.
   useSidebarScope("codepad", false)
   const { data: pad, isPending, isError, error, refetch, isRefetching } = usePad(padId)
   if (isPending) return <WorkspaceSkeleton />
@@ -90,6 +95,25 @@ export function PadWorkspace({ padId }: { padId: string }) {
   return <Workspace key={pad.id} pad={pad} />
 }
 
+const handleClass = "w-2 bg-transparent transition-colors hover:bg-brand/25 aria-[orientation=horizontal]:h-2"
+const panelClass = "flex h-full min-h-0 flex-col overflow-hidden bg-card md:rounded-xl md:border md:border-border/80 md:shadow-sm"
+
+function useWorkspacePanel() {
+  const ref = usePanelRef()
+  const [collapsed, setCollapsed] = React.useState(false)
+  const onResize = React.useCallback(({ inPixels }: { inPixels: number }) => {
+    setCollapsed(inPixels === 0)
+  }, [])
+  const expand = React.useCallback(() => ref.current?.expand(), [ref])
+
+  return {
+    props: { panelRef: ref, collapsible: true, onResize, inert: collapsed },
+    collapsed,
+    expand,
+    toggle: () => collapsed ? expand() : ref.current?.collapse(),
+  }
+}
+
 function Workspace({ pad }: { pad: Pad }) {
   const queryClient = useQueryClient()
   const confirm = useConfirm()
@@ -102,11 +126,16 @@ function Workspace({ pad }: { pad: Pad }) {
   const router = useRouter()
   const deploy = useDeployPad(pad.id)
   const isMobile = useIsMobile()
+  const explorerPanel = useWorkspacePanel()
+  const consolePanel = useWorkspacePanel()
+  const previewPanel = useWorkspacePanel()
+  const showOutput = consolePanel.expand
+  const showExplorer = explorerPanel.expand
   const [view, setView] = React.useState<"code" | "output" | "preview">("code")
   const [outputMode, setOutputMode] = React.useState<"run" | "terminal">("run")
   const [adding, setAdding] = React.useState(false)
 
-  // The working copy: what's in the editor (value) and what the server has (saved).
+  // Working buffers for every file.
   const [buffers, setBuffers] = React.useState<Record<string, Buffer>>(() =>
     Object.fromEntries(pad.files.map((f) => [f.path, { value: f.content, saved: f.content }]))
   )
@@ -118,18 +147,32 @@ function Workspace({ pad }: { pad: Pad }) {
   const [runId, setRunId] = React.useState<string | null>(null)
   const stopRun = useStopRunPad(pad.id, runId)
   const logs = useRunLogs(runId)
+
   const [termId, setTermId] = React.useState<string | null>(null)
   const [termInput, setTermInput] = React.useState("")
-  const termCommand = useTerminalCommand(pad.id, termId)
+  const [termClearedN, setTermClearedN] = React.useState(0)
+  const [termHistory, setTermHistory] = React.useState<string[]>([])
   const termOutput = useTerminalOutput(pad.id, termId)
+  const termSessionActive = termId != null && (termOutput.data?.active ?? true)
+  const termCommand = useTerminalCommand(pad.id, termId, termSessionActive)
+  const termInputRef = React.useRef<HTMLInputElement>(null)
 
   const terminalLines: TerminalOutputLine[] = React.useMemo(
-    () => termOutput.data?.lines ?? [],
-    [termOutput.data],
+    () => (termOutput.data?.lines ?? []).filter((l) => l.n > termClearedN),
+    [termOutput.data, termClearedN]
   )
-  const terminalActive = termOutput.data?.active ?? false
+
+  // Clean up any active terminal session on workspace unmount.
+  const termIdRef = React.useRef(termId)
+  termIdRef.current = termId
+  React.useEffect(() => {
+    return () => {
+      if (termIdRef.current) void closeTerminalSession(termIdRef.current)
+    }
+  }, [])
 
   const dirty = Object.entries(buffers).filter(([, b]) => b.value !== b.saved).map(([path]) => path)
+  const runActive = runId != null && !logs.data?.done
 
   // ── Saving ──────────────────────────────────────────────────────────────────
   const saveRef = React.useRef(save.mutateAsync)
@@ -172,7 +215,7 @@ function Workspace({ pad }: { pad: Pad }) {
     timers.current[path] = window.setTimeout(() => void persist(path), AUTOSAVE_MS)
   }
 
-  // Leaving with unsaved edits asks first.
+  // Warn before closing with unsaved edits.
   React.useEffect(() => {
     if (dirty.length === 0) return
     const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -180,34 +223,53 @@ function Workspace({ pad }: { pad: Pad }) {
     return () => window.removeEventListener("beforeunload", onBeforeUnload)
   }, [dirty.length])
 
-  // ── Running ─────────────────────────────────────────────────────────────────
+  // ── Running & Terminal ──────────────────────────────────────────────────────
   const [previewKey, setPreviewKey] = React.useState(0)
   const startRun = React.useCallback(async () => {
-    if (!await saveAll()) return
+    if (!(await saveAll())) {
+      notify.error("Save your changes before continuing.")
+      return
+    }
     try {
       const { id } = await run.mutateAsync()
       setRunId(id)
+      showOutput()
       setOutputMode("run")
       setPreviewKey((k) => k + 1)
       setView((current) => (current === "code" ? "output" : current))
     } catch (caught) {
       notify.error(caught, { title: "Couldn't start the run" })
     }
-  }, [saveAll, run])
+  }, [saveAll, run, showOutput])
 
-  const startTerminalCommand = React.useCallback(async () => {
-    const command = termInput.trim()
-    if (!command) return
-    setTermInput("")
-    try {
-      const { id } = await termCommand.mutateAsync(command)
-      setTermId(id)
-      setOutputMode("terminal")
-      setView("output")
-    } catch (caught) {
-      notify.error(caught, { title: "Couldn't run terminal command" })
-    }
-  }, [termInput, termCommand])
+  const startTerminalCommand = React.useCallback(
+    async (explicitCommand?: string) => {
+      const command = (explicitCommand ?? termInput).trim()
+      if (!command || termCommand.isPending) return
+      if (!explicitCommand) setTermInput("")
+      setTermHistory((prev) => (prev[0] === command ? prev : [command, ...prev].slice(0, 30)))
+      try {
+        const { id } = await termCommand.mutateAsync(command)
+        if (id !== termId) {
+          setTermClearedN(0)
+          setTermId(id)
+        }
+        setOutputMode("terminal")
+        setView("output")
+      } catch (caught) {
+        notify.error(caught, { title: "Couldn't run terminal command" })
+      }
+    },
+    [termInput, termCommand, termId]
+  )
+
+  const handleCloseTerminal = React.useCallback(async () => {
+    if (!termId) return
+    const id = termId
+    setTermId(null)
+    setTermClearedN(0)
+    await closeTerminalSession(id)
+  }, [termId])
 
   // ── Deploying ───────────────────────────────────────────────────────────────
   const startDeploy = React.useCallback(async () => {
@@ -238,12 +300,12 @@ function Workspace({ pad }: { pad: Pad }) {
     router.push(deploymentHref(result.deployment))
   }, [saveAll, confirm, deploy, pad.projectId, pad.name, pad.files.length, runtime?.name, pad.runtime, router])
 
-  // ⌘S / ⌘↵ anywhere in the workspace (the editor binds its own too, below).
+  // ⌘S / ⌘↵ shortcuts across workspace + editor.
   const startRunRef = React.useRef(startRun)
   startRunRef.current = startRun
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) return
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey)) return
       if (event.key.toLowerCase() === "s") {
         event.preventDefault()
         void saveAll()
@@ -263,10 +325,12 @@ function Workspace({ pad }: { pad: Pad }) {
   }
 
   // ── Files and tabs ──────────────────────────────────────────────────────────
-  const open = (path: string) => {
+  const open = React.useCallback((path: string) => {
+    setView("code")
     setTabs((prev) => (prev.includes(path) ? prev : [...prev, path]))
     setActive(path)
-  }
+  }, [])
+
   const close = (path: string) => {
     void persist(path)
     setTabs((prev) => {
@@ -276,14 +340,11 @@ function Workspace({ pad }: { pad: Pad }) {
     })
   }
 
-  const createFile = async (path: string) => {
+  const createFile = async (path: string, initialContent = "") => {
     if (pad.files.some((f) => f.path === path)) return `There's already a file called ${path}.`
     try {
-      const file = await saveRef.current({ path, content: "" })
-      queryClient.setQueryData<Pad>(padKeys.detail(pad.id), (old) =>
-        old ? { ...old, files: [...old.files, file].sort((a, b) => a.path.localeCompare(b.path)) } : old
-      )
-      setBuffers((prev) => ({ ...prev, [path]: { value: "", saved: "" } }))
+      await saveRef.current({ path, content: initialContent })
+      setBuffers((prev) => ({ ...prev, [path]: { value: initialContent, saved: initialContent } }))
       open(path)
       return null
     } catch (caught) {
@@ -291,9 +352,58 @@ function Workspace({ pad }: { pad: Pad }) {
     }
   }
 
+  const duplicateFile = async (sourcePath: string) => {
+    const content = buffersRef.current[sourcePath]?.value ?? pad.files.find((f) => f.path === sourcePath)?.content ?? ""
+    const dot = sourcePath.lastIndexOf(".")
+    const slash = sourcePath.lastIndexOf("/")
+    const [base, ext] = dot > slash ? [sourcePath.slice(0, dot), sourcePath.slice(dot)] : [sourcePath, ""]
+    const taken = new Set(pad.files.map((f) => f.path))
+    let candidate = `${base}-copy${ext}`
+    for (let n = 2; taken.has(candidate); n++) candidate = `${base}-copy-${n}${ext}`
+    const problem = await createFile(candidate, content)
+    if (problem) notify.error(new Error(problem), { title: "Couldn't duplicate file" })
+    else notify.success(`Created ${candidate}`)
+  }
+
+  const downloadFile = (path: string) => {
+    const content = buffersRef.current[path]?.value ?? pad.files.find((f) => f.path === path)?.content ?? ""
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = path.split("/").pop() || "file.txt"
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const importLocalFiles = async (fileList: FileList | File[]) => {
+    const list = [...fileList]
+    if (list.length === 0) return
+    let imported = 0
+    for (const file of list) {
+      if (file.size > MAX_IMPORT_BYTES) {
+        notify.error(new Error(`${file.name} exceeds the 1 MB file limit for CodePad.`))
+        continue
+      }
+      const targetPath = file.name.replace(/\s+/g, "-")
+      try {
+        const text = await file.text()
+        await saveRef.current({ path: targetPath, content: text })
+        setBuffers((prev) => ({ ...prev, [targetPath]: { value: text, saved: text } }))
+        open(targetPath)
+        imported++
+      } catch (caught) {
+        notify.error(caught, { title: `Couldn't import ${file.name}` })
+      }
+    }
+    if (imported > 0) notify.success(`Imported ${imported} ${imported === 1 ? "file" : "files"}`)
+  }
+
   const rename = async (from: string, to: string) => {
     if (from === to) return null
-    if (!await persist(from)) return "Save the file before renaming it."
+    if (!(await persist(from))) return "Save failed. Retry before renaming this file."
     try {
       await renameFile.mutateAsync({ from, to })
       setBuffers((prev) => {
@@ -323,7 +433,7 @@ function Workspace({ pad }: { pad: Pad }) {
       },
     })
 
-  // ── Preview (static sites): follows the working copy, a beat after typing. ──
+  // ── Preview (static sites) ──────────────────────────────────────────────────
   const [previewDoc, setPreviewDoc] = React.useState<string | null>(() =>
     isStatic ? buildStaticPreview(pad.entry, (p) => buffers[p]?.value) : null
   )
@@ -335,7 +445,7 @@ function Workspace({ pad }: { pad: Pad }) {
 
   const mod = isMac() ? "⌘" : "Ctrl"
 
-  // ── ⌘K: this pad's actions, and "Go to file…" ───────────────────────────────
+  // ── ⌘K commands ─────────────────────────────────────────────────────────────
   const latest = React.useRef({ saveAll, startDeploy, open })
   latest.current = { saveAll, startDeploy, open }
   const filesKey = pad.files.map((f) => f.path).join("\n")
@@ -347,7 +457,7 @@ function Workspace({ pad }: { pad: Pad }) {
         { id: "pad-run", label: `Run ${pad.name}`, group, kind: "action", icon: "play", shortcut: ["mod", "↵"], keywords: ["execute", "start"], perform: () => void startRunRef.current() },
         { id: "pad-save", label: "Save all files", group, kind: "action", icon: "save", shortcut: ["mod", "S"], perform: () => void latest.current.saveAll() },
         { id: "pad-deploy", label: pad.projectId ? `Deploy the latest ${pad.name}` : `Deploy ${pad.name}`, group, kind: "action", icon: "rocket", keywords: ["ship", "publish", "live"], perform: () => void latest.current.startDeploy() },
-        { id: "pad-new-file", label: "New file", group, kind: "action", icon: "plus", keywords: ["create", "add"], perform: () => setAdding(true) },
+        { id: "pad-new-file", label: "New file", group, kind: "action", icon: "plus", keywords: ["create", "add"], perform: () => { showExplorer(); setAdding(true) } },
         { id: "pad-go-to-file", label: "Go to file…", group, kind: "action", icon: "file-code", keywords: ["open", "switch"], page: "pad-files" },
         ...(pad.projectId
           ? [{ id: "pad-project", label: "Open the deployed project", group, kind: "action" as const, icon: "folder" as const, href: `/dashboard/projects/${pad.projectId}` }]
@@ -362,7 +472,7 @@ function Workspace({ pad }: { pad: Pad }) {
         },
       ],
     }
-  }, [pad.name, pad.projectId, filesKey])
+  }, [pad.name, pad.projectId, filesKey, showExplorer])
   useRegisterCommands("codepad-editor", commands)
 
   const filesPanel = (
@@ -373,101 +483,191 @@ function Workspace({ pad }: { pad: Pad }) {
       dirty={dirty}
       onOpen={open}
       onCreate={createFile}
+      onDuplicate={duplicateFile}
+      onDownload={downloadFile}
+      onImportFiles={(f) => void importLocalFiles(f)}
       onRename={rename}
       onDelete={remove}
       adding={adding}
       onAddingChange={setAdding}
     />
   )
-  const output = <OutputPanel
-    runId={runId}
-    logs={logs.data}
-    loading={runId != null && logs.isPending}
-    mod={mod}
-    entry={pad.entry}
-    terminalLines={terminalLines}
-    terminalActive={terminalActive}
-    terminalSending={termCommand.isPending}
-    mode={outputMode}
-    onModeChange={setOutputMode}
-    termInput={termInput}
-    setTermInput={setTermInput}
-    onRunTerminalCommand={() => void startTerminalCommand()}
-    onStopRun={() => void stopRun.mutate(undefined, { onError: (error) => notify.error(error, { title: "Couldn't stop the run" }) })}
-    stopPending={stopRun.isPending}
-  />
+
+  const output = (
+    <OutputPanel
+      runId={runId}
+      logs={logs.data}
+      loading={runId != null && logs.isPending}
+      runtime={pad.runtime}
+      mod={mod}
+      onRun={() => void startRun()}
+      runPending={run.isPending}
+      entry={pad.entry}
+      terminalLines={terminalLines}
+      terminalActive={termSessionActive}
+      terminalExited={!termSessionActive && termId != null}
+      terminalExitCode={termOutput.data?.exitCode ?? null}
+      terminalSending={termCommand.isPending}
+      termInputRef={termInputRef}
+      mode={outputMode}
+      onModeChange={setOutputMode}
+      termInput={termInput}
+      setTermInput={setTermInput}
+      termHistory={termHistory}
+      onRunTerminalCommand={(cmd) => void startTerminalCommand(cmd)}
+      onClearTerminal={() => setTermClearedN(termOutput.data?.lines.at(-1)?.n ?? termClearedN)}
+      onCloseTerminal={() => void handleCloseTerminal()}
+      onClearRun={() => setRunId(null)}
+      onStopRun={() => void stopRun.mutate(undefined, { onError: (error) => notify.error(error, { title: "Couldn't stop the run" }) })}
+      stopPending={stopRun.isPending}
+    />
+  )
+
   const preview = <PreviewPanel doc={previewDoc} reloadKey={previewKey} onReload={() => setPreviewKey((k) => k + 1)} />
+
+  const activeBuffer = active ? buffers[active] : undefined
+  const activeStats = React.useMemo(() => {
+    if (!activeBuffer) return null
+    const lines = activeBuffer.value.split("\n").length
+    return { lines, chars: activeBuffer.value.length }
+  }, [activeBuffer])
+
   const editorFor = (readOnly: boolean) =>
-    active && buffers[active] ? (
-      <CodeEditor
-        key={active}
-        modelPath={`${pad.id}/${active}`}
-        filePath={active}
-        value={buffers[active].value}
-        onChange={(value) => edit(active, value)}
-        onMount={readOnly ? undefined : onEditorMount}
-        readOnly={readOnly}
-        className="flex-1"
-      />
+    active && activeBuffer ? (
+      <div className="@container flex min-h-0 flex-1 flex-col">
+        <CodeEditor
+          key={active}
+          modelPath={`${pad.id}/${active}`}
+          filePath={active}
+          value={activeBuffer.value}
+          onChange={(value) => edit(active, value)}
+          onMount={readOnly ? undefined : onEditorMount}
+          readOnly={readOnly}
+          className="flex-1"
+        />
+        {!readOnly && activeStats && (
+          <div className="surface-band flex h-7 shrink-0 items-center justify-between gap-3 border-t border-border/60 px-3 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2.5 truncate">
+              <span className="truncate">{active}</span>
+              {active === pad.entry && (
+                <span className="rounded bg-brand/12 px-1.5 py-px font-sans text-[0.625rem] font-medium text-brand-ink">entry</span>
+              )}
+              <span>{languageOf(active)}</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-3 tabular-nums">
+              <span>{activeStats.lines} {activeStats.lines === 1 ? "line" : "lines"}</span>
+              <span className="hidden @min-[350px]:inline">{activeStats.chars.toLocaleString()} chars</span>
+              <span className="hidden text-muted-foreground @min-[610px]:inline">{mod}S save · {mod}↵ run · {mod}K palette</span>
+            </div>
+          </div>
+        )}
+      </div>
     ) : (
-      <div className="grid flex-1 place-items-center p-6 text-center text-sm text-muted-foreground">Open a file from the list to edit it.</div>
+      <div className="grid flex-1 place-items-center p-6 text-center text-sm text-muted-foreground">
+        <button type="button" className="flex items-center gap-2 hover:text-foreground" onClick={showExplorer}>
+          <Icon name="folder" /> Open a file in the explorer
+        </button>
+      </div>
     )
 
   return (
-    <div className="flex h-[calc(100svh-3.5rem)] min-h-0 flex-col">
-      {/* Top bar */}
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border/60 px-2 sm:gap-3 sm:px-3">
+    <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 min-w-0 flex-col bg-app-panel">
+      {/* Top IDE bar */}
+      <div className="flex h-14 shrink-0 items-center gap-1 px-2 sm:gap-2 sm:px-3">
         <Link href="/dashboard/codepad" aria-label="All pads" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
           <Icon name="arrow-left" />
         </Link>
-        <span className="surface-sunken hidden size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground sm:flex">
+        <span className="surface-raised hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground sm:flex">
           <Icon name={runtime?.icon ?? "code"} size="xs" />
         </span>
         <PadName pad={pad} />
-        <span className="hidden text-xs text-muted-foreground lg:inline">{runtime?.name ?? pad.runtime}</span>
+        <span className="hidden text-xs text-muted-foreground xl:inline">
+          {runtime?.name ?? pad.runtime}
+        </span>
         {pad.projectId && (
-          <Link href={`/dashboard/projects/${pad.projectId}`} className="hidden items-center gap-1 rounded-full bg-success/10 px-2.5 py-0.5 text-xs font-medium text-success hover:bg-success/15 md:inline-flex">
-            Deployed <Icon name="arrow-up-right" size="xs" />
+          <Link
+            href={`/dashboard/projects/${pad.projectId}`}
+            title="Open deployed project"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg p-1 text-xs font-medium text-success hover:bg-success/10"
+          >
+            <span className="sr-only lg:not-sr-only">Deployed project</span> <Icon name="arrow-up-right" size="xs" />
           </Link>
         )}
-        <Link href={`/dashboard/codepad/${pad.id}/metrics`} className="hidden items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-muted/80 md:inline-flex">
-          Metrics <Icon name="cpu" size="xs" />
+        <Link
+          href={`/dashboard/codepad/${pad.id}/metrics`}
+          title="Metrics"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg p-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Icon name="cpu" size="sm" /> <span className="sr-only xl:not-sr-only">Metrics</span>
         </Link>
-        <SaveStatus state={saveState} dirty={dirty.length} onRetry={() => void saveAll()} />
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void startRun()} loading={run.isPending}>
-            {!run.isPending && <Icon name="play" />}
-            Run
-            <kbd className="ml-1 hidden rounded border border-border/70 px-1 font-mono text-[0.625rem] text-muted-foreground lg:inline">{mod}↵</kbd>
-          </Button>
-          {runId != null && (
-            <Button variant="destructive" size="sm" onClick={() => void stopRun.mutate(undefined, { onError: (error) => notify.error(error, { title: "Couldn't stop the run" }) })} loading={stopRun.isPending} disabled={stopRun.isPending}>
-              <Icon name="circle-alert" />
-              Stop
+        <SaveStatus state={saveState} dirty={dirty.length} onSave={() => void saveAll()} />
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div role="group" aria-label="Workspace panels" className="surface-sunken mr-1 hidden items-center gap-0.5 rounded-xl p-1 md:flex">
+            {[
+              { label: "Files", icon: "folder" as const, panel: explorerPanel },
+              { label: "Output", icon: "terminal" as const, panel: consolePanel },
+              ...(isStatic ? [{ label: "Preview", icon: "monitor" as const, panel: previewPanel }] : []),
+            ].map(({ label, icon, panel }) => (
+              <button
+                key={label}
+                type="button"
+                title={`${panel.collapsed ? "Show" : "Hide"} ${label.toLowerCase()}`}
+                aria-label={label}
+                aria-pressed={!panel.collapsed}
+                onClick={panel.toggle}
+                className={cn(
+                  "flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  panel.collapsed ? "text-muted-foreground hover:text-foreground" : "surface-raised text-foreground"
+                )}
+              >
+                <Icon name={icon} size="xs" />
+                <span className="hidden min-[1250px]:inline">{label}</span>
+              </button>
+            ))}
+          </div>
+          {runActive ? (
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => void stopRun.mutate(undefined, { onError: (error) => notify.error(error, { title: "Couldn't stop the run" }) })}
+              loading={stopRun.isPending}
+              disabled={stopRun.isPending}
+            >
+              <Icon name="circle-alert" /> Stop
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" className="max-[400px]:px-2.5" onClick={() => void startRun()} loading={run.isPending}>
+              {!run.isPending && <Icon name="play" />}
+              <span className="max-[380px]:sr-only">{runId ? "Re-run" : "Run"}</span>
+              <kbd className="ml-1 hidden rounded border border-border/70 px-1 font-mono text-[0.625rem] text-muted-foreground lg:inline">{mod}↵</kbd>
             </Button>
           )}
-          <Button size="sm" onClick={() => void startDeploy()} loading={deploy.isPending}>
-            {!deploy.isPending && <Icon name="rocket" />}
-            Deploy
-          </Button>
           <Button
-            variant="outline"
+            variant="ghost"
+            className="hidden min-[880px]:inline-flex"
+            title="Open terminal"
+            aria-label="Open terminal"
             size="sm"
             onClick={() => {
+              showOutput()
               setOutputMode("terminal")
               setView("output")
+              window.setTimeout(() => termInputRef.current?.focus(), 50)
             }}
           >
             <Icon name="terminal" />
-            Terminal
+            <span className="hidden lg:inline">Terminal</span>
+          </Button>
+          <Button size="sm" className="max-[400px]:px-3" onClick={() => void startDeploy()} loading={deploy.isPending}>
+            {!deploy.isPending && <Icon name="rocket" />}
+            Deploy
           </Button>
         </div>
       </div>
 
       {isMobile ? (
-        // Phones: one view at a time. Code is read-only — Monaco isn't made for touch typing.
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center justify-between gap-3 border-b border-border/60 px-3 py-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-xl border border-border/70 bg-card">
+          <div className="surface-band flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-2 py-2">
             <Segmented
               label="View"
               size="sm"
@@ -479,53 +679,74 @@ function Workspace({ pad }: { pad: Pad }) {
                 ...(isStatic ? [{ value: "preview" as const, label: "Preview" }] : []),
               ]}
             />
-            <SaveStatus state={saveState} dirty={dirty.length} onRetry={() => void saveAll()} always />
+            <SaveStatus state={saveState} dirty={dirty.length} onSave={() => void saveAll()} always />
           </div>
           {view === "code" && (
             <div className="flex min-h-0 flex-1 flex-col bg-card">
               <Tabs tabs={pad.files.map((f) => f.path)} active={active} dirty={dirty} onSelect={open} />
               {editorFor(true)}
-              <p className="border-t border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">Reading only on a phone — open this pad on a computer to edit.</p>
+              <p className="border-t border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                Read-only on mobile. Open on desktop to edit.
+              </p>
             </div>
           )}
           {view === "output" && <div className="min-h-0 flex-1">{output}</div>}
           {view === "preview" && isStatic && <div className="min-h-0 flex-1">{preview}</div>}
         </div>
       ) : (
-        <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
-          <ResizablePanel id="files" defaultSize="18%" minSize={150} maxSize="35%">
-            {filesPanel}
-          </ResizablePanel>
-          <ResizableHandle />
-          <ResizablePanel id="main" defaultSize={isStatic ? "47%" : "82%"} minSize="30%">
-            <ResizablePanelGroup orientation="vertical">
-              <ResizablePanel id="editor" defaultSize="68%" minSize="25%">
-                <div className="flex h-full min-h-0 flex-col bg-card">
-                  <Tabs tabs={tabs} active={active} dirty={dirty} onSelect={setActive} onClose={close} />
-                  {editorFor(false)}
-                </div>
-              </ResizablePanel>
-              <ResizableHandle />
-              <ResizablePanel id="output" defaultSize="32%" minSize={90}>
-                {output}
-              </ResizablePanel>
-            </ResizablePanelGroup>
-          </ResizablePanel>
-          {isStatic && (
-            <>
-              <ResizableHandle />
-              <ResizablePanel id="preview" defaultSize="35%" minSize="20%">
-                {preview}
-              </ResizablePanel>
-            </>
-          )}
-        </ResizablePanelGroup>
+        <div className="min-h-0 flex-1 px-2 pb-2">
+          <ResizablePanelGroup orientation="horizontal">
+            <ResizablePanel id="files" {...explorerPanel.props} defaultSize="18%" minSize={172} maxSize="34%">
+              {filesPanel}
+            </ResizablePanel>
+            <ResizableHandle className={handleClass} />
+            <ResizablePanel id="main" defaultSize={isStatic ? "47%" : "82%"} minSize={275}>
+              <ResizablePanelGroup orientation="vertical">
+                <ResizablePanel id="editor" defaultSize="66%" minSize="25%">
+                  <div className={panelClass}>
+                    <Tabs
+                      tabs={tabs}
+                      active={active}
+                      dirty={dirty}
+                      onSelect={setActive}
+                      onClose={close}
+                      onCopyActive={
+                        activeBuffer
+                          ? () => {
+                              void navigator.clipboard
+                                .writeText(activeBuffer.value)
+                                .then(() => notify.success("File copied"))
+                                .catch(() => {})
+                            }
+                          : undefined
+                      }
+                      onDownloadActive={active ? () => downloadFile(active) : undefined}
+                    />
+                    {editorFor(false)}
+                  </div>
+                </ResizablePanel>
+                <ResizableHandle className={handleClass} />
+                <ResizablePanel id="output" {...consolePanel.props} defaultSize="34%" minSize={160}>
+                  {output}
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </ResizablePanel>
+            {isStatic && (
+              <>
+                <ResizableHandle className={handleClass} />
+                <ResizablePanel id="preview" {...previewPanel.props} defaultSize="35%" minSize={196}>
+                  {preview}
+                </ResizablePanel>
+              </>
+            )}
+          </ResizablePanelGroup>
+        </div>
       )}
     </div>
   )
 }
 
-/** The pad's name, renamed in place: click, type, Enter. Names follow the project-name rules. */
+/** In-place editable pad name. */
 function PadName({ pad }: { pad: Pad }) {
   const rename = useRenamePad(pad.id)
   const [editing, setEditing] = React.useState(false)
@@ -554,15 +775,15 @@ function PadName({ pad }: { pad: Pad }) {
           setError(null)
           setEditing(true)
         }}
-        title="Rename"
-        className="min-w-0 truncate rounded-md px-1.5 py-0.5 font-mono text-sm font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+        title="Click to rename pad"
+        className="min-w-0 truncate rounded-lg px-1 py-1 text-sm font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         {pad.name}
       </button>
     )
   }
   return (
-    <span className="relative">
+    <span className="relative min-w-0">
       <input
         autoFocus
         value={value}
@@ -579,15 +800,14 @@ function PadName({ pad }: { pad: Pad }) {
           if (e.key === "Escape") setEditing(false)
         }}
         onBlur={() => void submit()}
-        className="surface-sunken h-7 w-44 rounded-md px-2 font-mono text-sm outline-none focus:ring-2 focus:ring-ring/50 aria-invalid:ring-2 aria-invalid:ring-destructive/50 sm:w-56"
+        className="surface-sunken h-7 w-44 max-w-full rounded-lg px-2.5 font-mono text-sm outline-none focus:ring-2 focus:ring-ring/50 aria-invalid:ring-2 aria-invalid:ring-destructive/50 sm:w-56"
       />
-      {error && <span className="absolute top-full left-0 z-20 mt-1 w-64 rounded-md bg-popover px-2 py-1.5 text-xs text-destructive ring-1 ring-border">{error}</span>}
+      {error && <span className="absolute top-full left-0 z-20 mt-1 w-64 rounded-lg bg-popover px-2.5 py-1.5 text-xs text-destructive ring-1 ring-border">{error}</span>}
     </span>
   )
 }
 
-/** "Saving…" · "Saved · just now" · "Unsaved changes" · "Couldn't save — Retry". */
-function SaveStatus({ state, dirty, onRetry, always = false }: { state: SaveState; dirty: number; onRetry: () => void; always?: boolean }) {
+function SaveStatus({ state, dirty, onSave, always = false }: { state: SaveState; dirty: number; onSave: () => void; always?: boolean }) {
   const [, tick] = React.useReducer((n: number) => n + 1, 0)
   React.useEffect(() => {
     const id = window.setInterval(tick, 15_000)
@@ -601,27 +821,36 @@ function SaveStatus({ state, dirty, onRetry, always = false }: { state: SaveStat
     content = (
       <span className="flex items-center gap-1.5 text-destructive">
         <Icon name="circle-alert" size="xs" />
-        <span className="hidden sm:inline">Couldn&apos;t save</span>
-        <button type="button" onClick={onRetry} className="underline underline-offset-2 hover:no-underline">
+        <span className="hidden sm:inline">Save failed</span>
+        <button type="button" onClick={onSave} className="underline underline-offset-2 hover:no-underline">
           Retry
         </button>
       </span>
     )
   } else if (state.status === "saving") {
-    content = <span className="text-muted-foreground">Saving…</span>
+    content = (
+      <span className="flex items-center gap-1.5 text-muted-foreground">
+        <Icon name="loader" size="xs" className="animate-spin" /> Saving…
+      </span>
+    )
   } else if (dirty > 0) {
-    content = <span className="text-muted-foreground">Unsaved changes</span>
+    content = (
+      <button type="button" onClick={onSave} className="flex items-center gap-1.5 text-brand-ink underline-offset-2 hover:underline">
+        <span className="size-1.5 rounded-full bg-current" />
+        <span className="hidden sm:inline">{dirty} unsaved ·</span> Save
+      </button>
+    )
   } else if (state.status === "saved") {
     content = (
       <span className="flex items-center gap-1.5 text-muted-foreground">
-        <Icon name="check" size="xs" className="text-success" /> Saved · {ago}
+        <Icon name="check" size="xs" className="text-success" /> Saved<span className="hidden lg:inline">· {ago}</span>
       </span>
     )
   } else {
-    content = <span className="text-muted-foreground">All changes saved</span>
+    content = <span className="text-muted-foreground">Saved</span>
   }
   return (
-    <span role="status" aria-live="polite" className={cn("text-xs", always ? "inline-flex" : "hidden md:inline-flex")}>
+    <span role="status" aria-live="polite" className={cn("text-xs whitespace-nowrap", always ? "inline-flex" : "hidden md:inline-flex")}>
       {content}
     </span>
   )
@@ -633,59 +862,96 @@ function Tabs({
   dirty,
   onSelect,
   onClose,
+  onCopyActive,
+  onDownloadActive,
 }: {
   tabs: string[]
   active: string | null
   dirty: string[]
   onSelect: (path: string) => void
-  /** Without it, tabs can't be closed (phones list every file as a tab). */
   onClose?: (path: string) => void
+  onCopyActive?: () => void
+  onDownloadActive?: () => void
 }) {
-  if (tabs.length === 0) return <div className="h-9 shrink-0 border-b border-border/60 bg-app-panel" />
+  const selectedTab = React.useRef<HTMLButtonElement>(null)
+  React.useEffect(() => {
+    selectedTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }, [active])
+
   return (
-    <div role="tablist" aria-label="Open files" className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-border/60 bg-app-panel">
-      {tabs.map((path) => {
-        const selected = path === active
-        const changed = dirty.includes(path)
-        return (
-          <div
-            key={path}
-            className={cn(
-              "group/tab relative flex shrink-0 items-center border-r border-border/50 text-xs",
-              selected ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {selected && <span aria-hidden className="metal-brand absolute inset-x-0 top-0 h-0.5" />}
-            <button type="button" role="tab" aria-selected={selected} onClick={() => onSelect(path)} className="h-full pr-1 pl-3 font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset">
-              {path.split("/").pop()}
-            </button>
-            {onClose ? (
-            <button
-              type="button"
-              aria-label={`Close ${path}${changed ? " (unsaved changes)" : ""}`}
-              onClick={() => onClose(path)}
-              className="mr-1.5 grid size-5 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              {changed ? (
-                <>
-                  <span aria-hidden className="size-1.5 rounded-full bg-foreground/70 group-hover/tab:hidden" />
-                  <Icon name="x" size="xs" className="hidden group-hover/tab:block" />
-                </>
-              ) : (
-                <Icon name="x" size="xs" className={cn(!selected && "opacity-0 group-hover/tab:opacity-100")} />
+    <div className="surface-band flex h-11 shrink-0 items-stretch border-b border-border/60">
+      <div role="tablist" aria-label="Open files" className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
+        {tabs.map((path) => {
+          const selected = path === active
+          const changed = dirty.includes(path)
+          return (
+            <div
+              key={path}
+              onAuxClick={(e) => {
+                if (e.button === 1 && onClose) {
+                  e.preventDefault()
+                  onClose(path)
+                }
+              }}
+              className={cn(
+                "group/tab relative flex shrink-0 items-center border-r border-border/50 text-xs",
+                selected ? "bg-card font-medium text-foreground" : "text-muted-foreground hover:text-foreground"
               )}
-            </button>
-            ) : (
-              <span className="w-2" aria-hidden />
-            )}
-          </div>
-        )
-      })}
+            >
+              {selected && <span aria-hidden className="metal-brand absolute inset-x-0 top-0 h-0.5" />}
+              <button
+                type="button"
+                role="tab"
+                ref={selected ? selectedTab : undefined}
+                aria-selected={selected}
+                onClick={() => onSelect(path)}
+                title={path}
+                className="flex h-full items-center gap-1.5 pr-1.5 pl-3 font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+              >
+                <Icon name={iconFor(path)} size="xs" className={selected ? "text-brand-ink" : "opacity-65"} />
+                {path.split("/").pop()}
+              </button>
+              {onClose ? (
+                <button
+                  type="button"
+                  aria-label={`Close ${path}${changed ? " (unsaved changes)" : ""}`}
+                  onClick={() => onClose(path)}
+                  className="mr-1.5 grid size-5 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  {changed ? (
+                    <>
+                      <span aria-hidden className="size-1.5 rounded-full bg-brand group-hover/tab:hidden" />
+                      <Icon name="x" size="xs" className="hidden group-hover/tab:block" />
+                    </>
+                  ) : (
+                    <Icon name="x" size="xs" className={cn(!selected && "opacity-0 group-hover/tab:opacity-100")} />
+                  )}
+                </button>
+              ) : (
+                <span className="w-2" aria-hidden />
+              )}
+            </div>
+          )
+        })}
+      </div>
+      {(onCopyActive || onDownloadActive) && (
+        <div className="hidden shrink-0 items-center gap-0.5 border-l border-border/60 px-1.5 sm:flex">
+          {onCopyActive && (
+            <Button variant="ghost" size="icon-xs" title="Copy file contents" aria-label="Copy file contents" onClick={onCopyActive}>
+              <Icon name="copy" size="xs" />
+            </Button>
+          )}
+          {onDownloadActive && (
+            <Button variant="ghost" size="icon-xs" title="Download file" aria-label="Download file" onClick={onDownloadActive}>
+              <Icon name="download" size="xs" />
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
 
-/** The pad's files: open, add, rename, delete. Paths can include folders ("src/app.js"). */
 function FilesPanel({
   files,
   entry,
@@ -693,6 +959,9 @@ function FilesPanel({
   dirty,
   onOpen,
   onCreate,
+  onDuplicate,
+  onDownload,
+  onImportFiles,
   onRename,
   onDelete,
   adding,
@@ -706,21 +975,92 @@ function FilesPanel({
   dirty: string[]
   onOpen: (path: string) => void
   onCreate: (path: string) => Promise<string | null>
+  onDuplicate: (path: string) => void
+  onDownload: (path: string) => void
+  onImportFiles: (files: FileList | File[]) => void
   onRename: (from: string, to: string) => Promise<string | null>
   onDelete: (path: string) => void
 }) {
   const [renaming, setRenaming] = React.useState<string | null>(null)
+  const [filter, setFilter] = React.useState("")
+  const [dragging, setDragging] = React.useState(false)
+  const importRef = React.useRef<HTMLInputElement>(null)
+
+  const shownFiles = React.useMemo(() => {
+    const q = filter.trim().toLowerCase()
+    return q ? files.filter((f) => f.toLowerCase().includes(q)) : files
+  }, [files, filter])
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-app-panel">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 pr-1.5 pl-3">
-        <span className="text-xs font-medium text-muted-foreground">Files</span>
-        <Button variant="ghost" size="icon-xs" aria-label="New file" onClick={() => setAdding(true)}>
-          <Icon name="plus" />
-        </Button>
+    <div
+      className={cn(panelClass, "relative")}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault()
+          setDragging(true)
+        }
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return
+        e.preventDefault()
+        setDragging(false)
+        onImportFiles(e.dataTransfer.files)
+      }}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-1 z-20 grid place-items-center rounded-xl border-2 border-dashed border-brand/60 bg-brand/8 text-center text-xs font-medium text-brand-ink">
+          Drop files to add to pad
+        </div>
+      )}
+      <div className="surface-band flex h-11 shrink-0 items-center justify-between border-b border-border/60 pr-1.5 pl-3">
+        <span className="flex items-center gap-2 text-sm font-medium">
+          Explorer <span className="text-xs text-muted-foreground">{files.length}</span>
+        </span>
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-xs" title="Import local files" aria-label="Import files" onClick={() => importRef.current?.click()}>
+            <Icon name="upload" size="xs" />
+          </Button>
+          <Button variant="ghost" size="icon-xs" title="New file" aria-label="New file" onClick={() => { setFilter(""); setAdding(true) }}>
+            <Icon name="plus" />
+          </Button>
+        </div>
       </div>
-      <ul className="min-h-0 flex-1 overflow-y-auto py-1.5" aria-label="Files">
-        {files.map((path) =>
+      <input
+        ref={importRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          if (e.target.files) onImportFiles(e.target.files)
+          e.target.value = ""
+        }}
+      />
+
+      <div className="surface-sunken mx-2 mt-2.5 flex h-8 shrink-0 items-center gap-2 rounded-lg px-2.5 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
+        <Icon name="search" size="xs" />
+        <input
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape") setFilter("") }}
+          placeholder="Find a file"
+          aria-label="Filter files"
+          className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+        />
+        {filter && (
+          <button type="button" aria-label="Clear filter" onClick={() => setFilter("")}>
+            <Icon name="x" size="xs" />
+          </button>
+        )}
+      </div>
+
+      <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto py-2" aria-label="Files">
+        {shownFiles.length === 0 && !adding && (
+          <li className="px-3 py-6 text-center text-xs text-muted-foreground">
+            {filter ? "No matching files" : "Create a file or drop one here."}
+          </li>
+        )}
+        {shownFiles.map((path) =>
           renaming === path ? (
             <li key={path} className="px-1.5">
               <FileNameInput initial={path} onDone={() => setRenaming(null)} onSubmit={(next) => onRename(path, next)} />
@@ -730,9 +1070,11 @@ function FilesPanel({
               <button
                 type="button"
                 onClick={() => onOpen(path)}
+                title={path}
+                aria-current={path === active ? "true" : undefined}
                 className={cn(
-                  "flex h-7 w-full items-center gap-2 rounded-md pr-7 pl-2 text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                  path === active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  "flex h-8 w-full items-center gap-2 rounded-lg pr-8 pl-2.5 text-left text-[0.8125rem] outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                  path === active ? "bg-brand/10 font-medium text-brand-ink" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 )}
               >
                 <Icon name={iconFor(path)} size="xs" className="shrink-0 opacity-70" />
@@ -740,8 +1082,8 @@ function FilesPanel({
                   {path.includes("/") && <span className="text-muted-foreground/60">{path.slice(0, path.lastIndexOf("/") + 1)}</span>}
                   {path.split("/").pop()}
                 </span>
-                {path === entry && <span className="ml-auto shrink-0 font-sans text-[0.625rem] text-muted-foreground/70">entry</span>}
-                {dirty.includes(path) && <span aria-label="unsaved" className="size-1.5 shrink-0 rounded-full bg-foreground/60" />}
+                {path === entry && <span className="ml-auto shrink-0 text-[0.6875rem] text-muted-foreground">entry</span>}
+                {dirty.includes(path) && <span aria-label="unsaved" className="size-1.5 shrink-0 rounded-full bg-brand" />}
               </button>
               <DropdownMenu>
                 <DropdownMenuTrigger
@@ -750,16 +1092,23 @@ function FilesPanel({
                       variant="ghost"
                       size="icon-xs"
                       aria-label={`Actions for ${path}`}
-                      className="absolute top-1/2 right-2 -translate-y-1/2 opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
+                      className="absolute top-1/2 right-2 -translate-y-1/2 opacity-50 group-hover/file:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
                     />
                   }
                 >
                   <Icon name="more" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-36">
+                <DropdownMenuContent align="end" className="w-40">
                   <DropdownMenuItem onClick={() => setRenaming(path)}>
                     <Icon name="feather" /> Rename
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onDuplicate(path)}>
+                    <Icon name="copy" /> Duplicate
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onDownload(path)}>
+                    <Icon name="download" /> Download
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem variant="destructive" onClick={() => onDelete(path)}>
                     <Icon name="trash" /> Delete
                   </DropdownMenuItem>
@@ -774,11 +1123,18 @@ function FilesPanel({
           </li>
         )}
       </ul>
+      <button
+        type="button"
+        onClick={() => importRef.current?.click()}
+        className="workspace-grid m-2 flex shrink-0 flex-col items-center gap-1.5 rounded-lg border border-dashed border-border py-4 text-xs text-muted-foreground hover:border-brand/50 hover:text-foreground [@media(max-height:580px)]:hidden"
+      >
+        <Icon name="upload" size="sm" />
+        Drop files or browse
+      </button>
     </div>
   )
 }
 
-/** Inline name field for new and renamed files: Enter saves, Escape cancels. */
 function FileNameInput({
   initial,
   placeholder,
@@ -838,167 +1194,340 @@ function iconFor(path: string) {
   return "file-code" as const
 }
 
-/** The run's output in the shared log viewer, plus an active terminal for running commands. */
 function OutputPanel({
   runId,
   logs,
   loading,
+  runtime,
   mod,
+  onRun,
+  runPending,
   entry,
   terminalLines,
   terminalActive,
+  terminalExited,
+  terminalExitCode,
   terminalSending,
+  termInputRef,
   mode,
   onModeChange,
   termInput,
   setTermInput,
+  termHistory,
   onRunTerminalCommand,
+  onClearTerminal,
+  onCloseTerminal,
+  onClearRun,
   onStopRun,
   stopPending,
 }: {
   runId: string | null
   logs: ReturnType<typeof useRunLogs>["data"]
   loading: boolean
+  runtime: string
   mod: string
+  onRun: () => void
+  runPending: boolean
   entry: string
   terminalLines: TerminalOutputLine[]
   terminalActive: boolean
+  terminalExited: boolean
+  terminalExitCode: number | null
   terminalSending: boolean
+  termInputRef: React.RefObject<HTMLInputElement | null>
   mode: "run" | "terminal"
   onModeChange: (mode: "run" | "terminal") => void
   termInput: string
   setTermInput: (v: string) => void
-  onRunTerminalCommand: () => void
+  termHistory: string[]
+  onRunTerminalCommand: (command?: string) => void
+  onClearTerminal: () => void
+  onCloseTerminal: () => void
+  onClearRun: () => void
   onStopRun?: () => void
   stopPending?: boolean
 }) {
   const lines: LogLine[] = React.useMemo(() => logs?.lines.map((l) => ({ n: l.n, at: l.at, text: l.text, stream: l.stream })) ?? [], [logs])
   const running = runId != null && !logs?.done
   const outcome = logs?.done ? (logs.exitCode === 0 ? "ok" : "failed") : null
+  const termScrollRef = React.useRef<HTMLDivElement>(null)
+  const historyIdxRef = React.useRef(-1)
+
+  React.useEffect(() => {
+    const el = termScrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [terminalLines.length])
+
+  const quickCommands = React.useMemo(() => {
+    const base = ["ls -la"]
+    if (runtime === "node") return ["npm install", "node " + (entry || "index.js"), ...base]
+    if (runtime === "python") return ["python3 " + (entry || "main.py"), "pip list", ...base]
+    return base
+  }, [runtime, entry])
+
   return (
-    <div className="flex h-full min-h-0 flex-col bg-card">
-      <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-border/60 px-3 text-xs">
-          <Segmented
-            label="Output"
-            size="sm"
-            value={mode}
-            onChange={onModeChange}
-            options={[
-              { value: "run", label: "Run output" },
-              { value: "terminal", label: "Terminal" },
-            ]}
-          />
-        {running && (
-          <span className="flex items-center gap-1.5 text-brand-ink">
-            <StatusDot tone="progress" motion="progress" size="sm" /> Running
-            {onStopRun && (
-              <Button variant="destructive" size="sm" onClick={onStopRun} loading={stopPending} disabled={stopPending}>
-                <Icon name="circle-alert" />
-                Stop
-              </Button>
+    <div className={cn(panelClass, "@container")}>
+      <div className="surface-band flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-2 py-1 text-xs">
+        <Segmented
+          label="Output"
+          size="sm"
+          value={mode}
+          onChange={onModeChange}
+          options={[
+            { value: "run", label: "Run output" },
+            { value: "terminal", label: "Terminal" },
+          ]}
+        />
+
+        {mode === "run" ? (
+          <>
+            {running && (
+              <span className="flex items-center gap-1.5 text-brand-ink">
+                <StatusDot tone="progress" motion="progress" size="sm" /> Running
+              </span>
             )}
-          </span>
-        )}
-        {outcome === "ok" && (
-          <span className="flex items-center gap-1.5 text-success">
-            <StatusDot tone="success" size="sm" /> Finished · exit 0
-          </span>
-        )}
-        {outcome === "failed" && (
-          <span className="flex items-center gap-1.5 text-destructive">
-            <StatusDot tone="danger" size="sm" /> Failed · exit {logs?.exitCode}
-          </span>
+            {outcome === "ok" && (
+              <span className="flex items-center gap-1.5 text-success">
+                <StatusDot tone="success" size="sm" /> Finished<span className="hidden @min-[400px]:inline">· exit 0</span>
+              </span>
+            )}
+            {outcome === "failed" && (
+              <span className="flex items-center gap-1.5 text-destructive">
+                <StatusDot tone="danger" size="sm" /> Failed · exit {logs?.exitCode}
+              </span>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              {running && onStopRun && (
+                <Button variant="destructive" size="xs" onClick={onStopRun} loading={stopPending} disabled={stopPending}>
+                  Stop
+                </Button>
+              )}
+              {runId != null && !running && (
+                <Button variant="ghost" size="xs" onClick={onClearRun}>
+                  Clear
+                </Button>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            {terminalActive && (
+              <span className="flex items-center gap-1.5 text-success">
+                <StatusDot tone="success" size="sm" /> Connected
+              </span>
+            )}
+            {terminalExited && (
+              <span className="flex items-center gap-1.5 text-muted-foreground">
+                <StatusDot tone={terminalExitCode === 0 ? "success" : "danger"} size="sm" /> Exited ({terminalExitCode ?? "?"})
+              </span>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              {terminalLines.length > 0 && (
+                <Button variant="ghost" size="xs" onClick={onClearTerminal}>
+                  Clear
+                </Button>
+              )}
+              {terminalActive && (
+                <Button variant="ghost" size="xs" onClick={onCloseTerminal}>
+                  End shell
+                </Button>
+              )}
+            </div>
+          </>
         )}
       </div>
+
       {mode === "terminal" ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="surface-sunken min-h-0 flex-1 space-y-1 overflow-y-auto p-3 font-mono text-xs text-muted-foreground">
-            {terminalLines.length === 0 && (
-              <p className="text-muted-foreground/75">
-                No output yet. Run a command below (e.g. <span className="text-foreground">npm run start</span>).
-              </p>
-            )}
-            {terminalLines.map((l) => (
-              <div
-                key={l.n}
-                className={cn("flex gap-2.5 break-all", l.stream === "stderr" ? "text-destructive" : "text-foreground")}
-              >
-                <span className="w-5 shrink-0 text-right text-muted-foreground/50 tabular-nums select-none">{l.n}</span>
-                <span>{l.text}</span>
+          <div ref={termScrollRef} className="surface-sunken min-h-0 flex-1 space-y-1 overflow-y-auto p-3 font-mono text-xs text-muted-foreground">
+            {terminalLines.length === 0 ? (
+              <div className="grid gap-2.5">
+                <p className="text-muted-foreground/80">
+                  Choose a command or type your own.
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {quickCommands.map((cmd) => (
+                    <button
+                      key={cmd}
+                      type="button"
+                      onClick={() => {
+                        setTermInput(cmd)
+                        historyIdxRef.current = -1
+                        termInputRef.current?.focus()
+                      }}
+                      className="rounded-full border border-border/70 bg-card px-2.5 py-1 text-[0.6875rem] text-foreground transition-colors hover:border-brand/50 hover:text-brand-ink"
+                    >
+                      $ {cmd}
+                    </button>
+                  ))}
+                </div>
               </div>
-            ))}
-            {terminalActive && (
-              <span className="inline-flex items-center gap-1.5 text-brand-ink">
-                <StatusDot tone="success" size="sm" /> shell connected
-              </span>
+            ) : (
+              terminalLines.map((l) => (
+                <div
+                  key={l.n}
+                  className={cn("flex gap-2.5 break-all", l.stream === "stderr" ? "text-destructive" : "text-foreground")}
+                >
+                  <span className="w-6 shrink-0 text-right text-muted-foreground/45 tabular-nums select-none">{l.n}</span>
+                  <span className="whitespace-pre-wrap">{l.text}</span>
+                </div>
+              ))
             )}
           </div>
           <div className="border-t border-border/60 bg-card p-2">
-            <div className="surface-sunken flex items-center gap-2 rounded-full pr-1.5 pl-3">
-              <span className="font-mono text-xs text-muted-foreground">$</span>
+            <div className="surface-sunken flex items-center gap-2 rounded-lg border border-input pr-1 pl-3 focus-within:border-brand/60">
+              <span className="font-mono text-xs text-brand-ink">$</span>
               <input
+                ref={termInputRef}
+                aria-label="Terminal command"
                 value={termInput}
-                onChange={(e) => setTermInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void onRunTerminalCommand()
+                onChange={(e) => {
+                  setTermInput(e.target.value)
+                  historyIdxRef.current = -1
                 }}
-                placeholder="Run a command (e.g. npm install, npm run start)"
-                className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    historyIdxRef.current = -1
+                    onRunTerminalCommand()
+                  } else if (e.key === "ArrowUp" && termHistory.length > 0) {
+                    e.preventDefault()
+                    const nextIdx = Math.min(historyIdxRef.current + 1, termHistory.length - 1)
+                    historyIdxRef.current = nextIdx
+                    setTermInput(termHistory[nextIdx])
+                  } else if (e.key === "ArrowDown") {
+                    e.preventDefault()
+                    const nextIdx = Math.max(-1, historyIdxRef.current - 1)
+                    historyIdxRef.current = nextIdx
+                    setTermInput(nextIdx < 0 ? "" : termHistory[nextIdx])
+                  }
+                }}
+                placeholder={terminalActive ? "Enter a command" : "Start a shell with a command"}
+                spellCheck={false}
+                autoComplete="off"
+                className="h-9 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
               />
               <Button
                 type="button"
                 size="xs"
-                onClick={() => void onRunTerminalCommand()}
+                onClick={() => onRunTerminalCommand()}
                 disabled={!termInput.trim() || terminalSending}
                 loading={terminalSending}
               >
                 Run
               </Button>
             </div>
-            <p className="mt-1.5 px-2 text-[0.6875rem] text-muted-foreground">
-              Commands run in the pad&apos;s working directory.
-            </p>
           </div>
         </div>
-      ) : (
-        runId == null ? (
-          <div className="grid flex-1 place-items-center p-4 text-center text-sm text-muted-foreground">
-            <p>
-              Press <span className="font-medium text-foreground">Run</span> ({mod}↵) to run <span className="font-mono text-foreground">{entry}</span>. Output appears here.
-            </p>
+      ) : runId == null ? (
+        <div className="workspace-grid flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden p-2">
+          <div aria-hidden className="flex items-center gap-3 text-brand-ink">
+            <span className="h-1 w-9 bg-[repeating-linear-gradient(90deg,currentColor_0_4px,transparent_4px_7px)] opacity-50 motion-safe:animate-[cable-flow_2s_linear_infinite]" />
+            <Icon name="terminal" />
+            <span className="h-1 w-9 bg-[repeating-linear-gradient(90deg,currentColor_0_4px,transparent_4px_7px)] opacity-50 motion-safe:animate-[cable-flow_2s_linear_infinite_reverse]" />
           </div>
-        ) : (
-          <LogViewer
-            key={runId}
-            lines={lines}
-            live={running}
-            liveLabel="Running"
-            loading={loading}
-            fileName="codepad-output"
-            height="fill"
-            className="min-h-0 flex-1 rounded-none border-0"
-          />
-        )
+          <Button variant="secondary" size="sm" onClick={onRun} loading={runPending} className="max-w-full">
+            <span className="truncate">Run {entry}</span>
+            <kbd className="hidden text-xs text-muted-foreground md:inline">{mod}↵</kbd>
+          </Button>
+        </div>
+      ) : (
+        <LogViewer
+          key={runId}
+          lines={lines}
+          live={running}
+          liveLabel="Running"
+          loading={loading}
+          fileName="codepad-output"
+          height="fill"
+          className="min-h-0 flex-1 rounded-none border-0"
+        />
       )}
     </div>
   )
 }
 
-/** The static site in a sandboxed frame: scripts run, but it can't reach the app. */
+type PreviewViewport = "full" | "tablet" | "mobile"
+
+/** Static site preview with responsive viewport switcher and open-in-new-tab support. */
 function PreviewPanel({ doc, reloadKey, onReload }: { doc: string | null; reloadKey: number; onReload: () => void }) {
+  const [viewport, setViewport] = React.useState<PreviewViewport>("full")
+
+  const stage = React.useRef<HTMLDivElement>(null)
+  const [width, setWidth] = React.useState(0)
+  React.useEffect(() => {
+    if (!stage.current) return
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)))
+    observer.observe(stage.current)
+    return () => observer.disconnect()
+  }, [])
+  const target = viewport === "tablet" ? 768 : viewport === "mobile" ? 375 : null
+  const scale = target && width ? Math.min(1, width / target) : 1
+
+  const openInTab = () => {
+    if (!doc) return
+    // Keep user code inside the same sandbox when opening a standalone preview.
+    const frame = document.createElement("iframe")
+    frame.setAttribute("sandbox", "allow-scripts allow-modals allow-forms")
+    frame.title = "Preview"
+    frame.srcdoc = doc
+    frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0"
+    const blob = new Blob(["<!doctype html><title>CodePad preview</title>", frame.outerHTML], { type: "text/html;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    window.open(url, "_blank", "noopener,noreferrer")
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  }
+
   return (
-    <div className="flex h-full min-h-0 flex-col bg-app-panel">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 pr-1.5 pl-3">
-        <span className="text-xs font-medium text-muted-foreground">Preview</span>
-        <Button variant="ghost" size="icon-xs" aria-label="Reload preview" onClick={onReload}>
-          <Icon name="refresh" />
-        </Button>
+    <div className={cn(panelClass, "@container")}>
+      <div className="surface-band flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border/60 px-2 py-1.5">
+        <span className="flex items-center gap-2 pl-1 text-xs font-medium">
+          <StatusDot tone={doc ? "success" : "muted"} size="sm" /> Preview
+          <span className="text-muted-foreground tabular-nums">{target ?? width}px</span>
+        </span>
+        <div className="flex flex-wrap items-center gap-0.5">
+          <Segmented
+            label="Preview viewport"
+            className="@max-[235px]:[&>button]:px-1.5"
+            size="sm"
+            value={viewport}
+            onChange={setViewport}
+            options={[
+              { value: "full", label: "Full" },
+              { value: "tablet", label: "768" },
+              { value: "mobile", label: "375" },
+            ]}
+          />
+          {doc && (
+            <Button variant="ghost" size="icon-xs" title="Open preview in new tab" aria-label="Open preview in new tab" onClick={openInTab}>
+              <Icon name="external-link" size="xs" />
+            </Button>
+          )}
+          <Button variant="ghost" size="icon-xs" title="Reload preview" aria-label="Reload preview" onClick={onReload}>
+            <Icon name="refresh" />
+          </Button>
+        </div>
       </div>
-      {doc == null ? (
-        <div className="grid flex-1 place-items-center p-4 text-center text-sm text-muted-foreground">Add an index.html to see a preview.</div>
-      ) : (
-        <iframe key={reloadKey} title="Preview" srcDoc={doc} sandbox="allow-scripts allow-modals allow-forms" className="min-h-0 flex-1 bg-white" />
-      )}
+      <div ref={stage} className={cn("flex min-h-0 flex-1 justify-center overflow-hidden", target && "workspace-grid p-2")}>
+        {doc == null ? (
+          <p className="self-center p-4 text-center text-sm text-muted-foreground">
+            Add index.html to preview your site.
+          </p>
+        ) : (
+          <div
+            className={cn("relative h-full overflow-hidden bg-white", target && "rounded-lg shadow-sm")}
+            style={{ width: target ? target * scale : "100%" }}
+          >
+            <iframe
+              key={reloadKey}
+              title="Preview"
+              srcDoc={doc}
+              sandbox="allow-scripts allow-modals allow-forms"
+              className="absolute top-0 left-0 max-w-none origin-top-left border-0"
+              style={{ width: target ?? "100%", height: `${100 / scale}%`, transform: `scale(${scale})` }}
+            />
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -1007,7 +1536,7 @@ function WorkspaceSkeleton() {
   return (
     <div className="flex h-[calc(100svh-3.5rem)] flex-col" aria-busy="true">
       <div className="flex h-12 items-center gap-3 border-b border-border/60 px-3">
-        <Skeleton className="size-7 rounded-md" />
+        <Skeleton className="size-7 rounded-lg" />
         <Skeleton className="h-4 w-40" />
       </div>
       <div className="grid flex-1 grid-cols-[18%_1fr] md:grid-cols-[18%_1fr_35%]">

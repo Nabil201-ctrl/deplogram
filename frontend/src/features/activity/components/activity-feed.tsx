@@ -8,9 +8,16 @@ import { ActivityItem } from "@/features/activity/components/activity-item"
 import { useProjects } from "@/features/projects/projects"
 import { Segmented } from "@/components/shared/segmented"
 import { Icon } from "@/components/shared/icon"
+import { notify } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { EmptyState } from "@/components/app-shell/empty-state"
 import { ErrorState } from "@/components/app-shell/error-state"
 
@@ -31,9 +38,12 @@ function ProjectFilter({ value, onChange }: { value?: string; onChange: (id?: st
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button type="button" className="surface-sunken flex h-9 items-center gap-2 rounded-xl px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+          <button
+            type="button"
+            className="surface-sunken flex h-9 items-center gap-2 rounded-full border border-input px-3.5 text-sm outline-none transition-colors hover:border-border focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
             <Icon name="folder" size="xs" className="text-muted-foreground" />
-            <span className={cn(!current && "text-muted-foreground")}>{current?.name ?? "All projects"}</span>
+            <span className={cn("max-w-36 truncate", !current && "text-muted-foreground")}>{current?.name ?? "All projects"}</span>
             <Icon name="chevrons-up-down" size="xs" className="text-muted-foreground" />
           </button>
         }
@@ -55,16 +65,53 @@ function ProjectFilter({ value, onChange }: { value?: string; onChange: (id?: st
   )
 }
 
+function downloadAuditFile(content: string, filename: string, mime: string) {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function csvCell(value: string | null | undefined) {
+  const text = value ?? ""
+  return `"${text.replace(/"/g, '""')}"`
+}
+
 /**
- * The workspace's activity — who deployed what, what went live or failed, which variables and
- * settings changed — as a timeline grouped by day, newest first. Filter by kind and project; new
- * events appear on their own; older ones load on demand.
+ * The workspace's activity timeline grouped by day, newest first, with category/project filtering,
+ * keyword search, and CSV/JSON audit log export.
  */
 export function ActivityFeed() {
   const [filter, setFilter] = React.useState<ActivityFilter>("all")
   const [project, setProject] = React.useState<string | undefined>()
+  const [search, setSearch] = React.useState("")
   const query = useActivity(filter, project)
-  const events = React.useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data])
+  const allEvents = React.useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data])
+
+  const events = React.useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return allEvents
+    return allEvents.filter((event) => {
+      const hay = [
+        event.type,
+        event.actor.name,
+        event.project?.name,
+        event.detail,
+        event.deployment?.message,
+        event.deployment?.sha,
+        event.deployment?.branch,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+      return hay.includes(q)
+    })
+  }, [allEvents, search])
 
   // Events that weren't there on the previous render glide in.
   const seen = React.useRef<Set<string> | null>(null)
@@ -84,9 +131,23 @@ export function ActivityFeed() {
     return groups
   }, [events])
 
+  const exportCsv = () => {
+    const header = ["id", "timestamp", "type", "actor", "project", "branch", "sha", "detail"].join(",")
+    const rows = events.map((e) =>
+      [e.id, e.at, e.type, e.actor.name, e.project?.name, e.deployment?.branch, e.deployment?.sha, e.detail].map(csvCell).join(",")
+    )
+    downloadAuditFile([header, ...rows].join("\n"), `deplogram-activity-${new Date().toISOString().slice(0, 10)}.csv`, "text/csv;charset=utf-8")
+    notify.success(`Exported ${events.length} events as CSV`)
+  }
+
+  const exportJson = () => {
+    downloadAuditFile(JSON.stringify(events, null, 2), `deplogram-activity-${new Date().toISOString().slice(0, 10)}.json`, "application/json")
+    notify.success(`Exported ${events.length} events as JSON`)
+  }
+
   return (
     <div className="grid gap-4">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-border/70 bg-card px-3.5 py-2.5 sm:px-4">
         <Segmented
           label="Kind of activity"
           value={filter}
@@ -98,9 +159,38 @@ export function ActivityFeed() {
             { value: "failures", label: "Failures" },
           ]}
         />
-        <span className="ml-auto">
+        <div className="ml-auto flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <label className="surface-sunken relative flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-input px-3.5 sm:w-56 sm:flex-initial">
+            <Icon name="search" size="xs" className="shrink-0 text-muted-foreground" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setSearch("")}
+              placeholder="Search activity…"
+              aria-label="Search activity"
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            />
+            {search && (
+              <button type="button" aria-label="Clear search" onClick={() => setSearch("")} className="text-muted-foreground hover:text-foreground">
+                <Icon name="x" size="xs" />
+              </button>
+            )}
+          </label>
           <ProjectFilter value={project} onChange={setProject} />
-        </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" disabled={events.length === 0} />}>
+              <Icon name="download" /> Export
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-40">
+              <DropdownMenuItem onClick={exportCsv}>
+                <Icon name="file-text" /> Export CSV
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={exportJson}>
+                <Icon name="braces" /> Export JSON
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
 
       {query.isPending ? (
@@ -116,7 +206,30 @@ export function ActivityFeed() {
       ) : query.error && !query.data ? (
         <ErrorState title="Activity didn't load." onRetry={() => query.refetch()} />
       ) : events.length === 0 ? (
-        <EmptyState icon="activity" title="Nothing here yet." description={filter === "all" && !project ? "Deployments, variable and settings changes show up here as they happen." : "Nothing matches these filters."} />
+        <EmptyState
+          icon="activity"
+          title="Nothing here yet."
+          description={
+            filter === "all" && !project && !search
+              ? "Deployments, variable and settings changes show up here as they happen."
+              : "Nothing matches these filters."
+          }
+          actions={
+            (filter !== "all" || project || search) && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setFilter("all")
+                  setProject(undefined)
+                  setSearch("")
+                }}
+              >
+                Reset filters
+              </Button>
+            )
+          }
+        />
       ) : (
         <div className="grid gap-5">
           {days.map((day) => (

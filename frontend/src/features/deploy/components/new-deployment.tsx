@@ -5,6 +5,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useWatch } from "react-hook-form"
 
+import { cn } from "@/lib/utils"
+import { Icon } from "@/components/shared/icon"
 import { runtimes } from "@/content/runtimes"
 import { nameAvailabilityQuery, staticRuntimes, useBranches, useCreateProject, useDetection, useRepositories, type Repository } from "@/features/deploy/deploy"
 import { newDeploymentDefaults, newDeploymentSchema, toProjectName, type NewDeploymentValues } from "@/features/deploy/components/schema"
@@ -20,6 +22,32 @@ function runtimeDefaults(runtimeId: string) {
   const runtime = runtimes.find((r) => r.id === runtimeId)
   const real = (value?: string) => (value && /^[a-z.]/i.test(value) && !value.startsWith("CMD") ? value : "")
   return { build: real(runtime?.buildCommand), start: real(runtime?.startCommand), port: /^\d+$/.test(runtime?.port ?? "") ? runtime!.port : "" }
+}
+
+function DeploymentSteps({ selected, submitting }: { selected: boolean; submitting: boolean }) {
+  const current = submitting ? 2 : selected ? 1 : 0
+  return (
+    <ol aria-label="Deployment steps" className="workspace-grid grid grid-cols-3 overflow-hidden rounded-2xl border border-border/70 bg-card">
+      {["Repository", "Configure", "Deploy"].map((label, i) => (
+        <li key={label} aria-current={i === current ? "step" : undefined}
+          className={cn("relative flex flex-col items-center justify-center gap-2 py-3 text-xs sm:flex-row sm:gap-3 sm:py-5 sm:text-sm",
+            i === current ? "bg-brand/[0.05] font-medium" : "text-muted-foreground")}>
+          <span className={cn("surface-raised grid size-7 place-items-center rounded-lg text-xs tabular-nums sm:size-8",
+            i === current && "text-brand-ink ring-1 ring-brand/40", i < current && "text-success")}>
+            {i < current ? <Icon name="check" size="xs" /> : `0${i + 1}`}
+          </span>
+          {label}
+          {i < 2 && (
+            <span aria-hidden className={cn("absolute right-0 grid translate-x-1/2 grid-cols-3 gap-[2px]", i < current ? "text-brand" : "text-muted-foreground/40")}>
+              {[0, 4, 8, 10, 12].map((pixel) => (
+                <span key={pixel} className="size-[3px] bg-current" style={{ gridArea: `${Math.floor(pixel / 3) + 1} / ${(pixel % 3) + 1}` }} />
+              ))}
+            </span>
+          )}
+        </li>
+      ))}
+    </ol>
+  )
 }
 
 function ConfigSkeleton() {
@@ -177,13 +205,14 @@ export function NewDeployment() {
   const awaitingSelectedRepo = Boolean((fromUrl || values.repositoryId) && reposQuery.isPending && !repository)
 
   return (
-    <Form form={form} onSubmit={onSubmit} className="grid gap-4">
+    <Form form={form} onSubmit={onSubmit} className="grid min-w-0 grid-cols-1 gap-5">
+      <DeploymentSteps selected={Boolean(repository) || awaitingSelectedRepo} submitting={form.formState.isSubmitting} />
       {awaitingSelectedRepo ? (
         <ConfigSkeleton />
       ) : repository ? (
         <section
           aria-label="Deployment settings"
-          className="animate-in flex flex-col overflow-clip rounded-2xl border border-border/70 bg-card duration-500 fade-in slide-in-from-bottom-1 ease-out-expo motion-reduce:animate-none"
+          className="animate-in flex min-w-0 flex-col overflow-clip rounded-2xl border border-border/70 bg-card duration-500 fade-in slide-in-from-bottom-1 ease-out-expo motion-reduce:animate-none"
         >
           <DeployConfig
             key={repository.id}

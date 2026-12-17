@@ -4,6 +4,7 @@ import * as React from "react"
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { z } from "zod"
 
+import { ResourceToolbar } from "./resource-ui"
 import { apiFetch } from "@/lib/api-client"
 import { formatDate, formatRelativeTime } from "@/lib/format"
 import { errorMessage, notify, useConfirm } from "@/components/feedback"
@@ -94,13 +95,13 @@ function AddSshKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
 
   const close = () => {
     onOpenChange(false)
-    window.setTimeout(reset, 200)
   }
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!name.trim()) return setError("Give this key a name so you recognise it later.")
     if (!publicKey.trim()) return setError("Paste an OpenSSH public key.")
+    if (/PRIVATE KEY/i.test(publicKey)) return setError("This looks like a private key. Use your .pub file instead.")
     setError(null)
     try {
       await create.mutateAsync({ name: name.trim(), publicKey: publicKey.trim() })
@@ -112,7 +113,7 @@ function AddSshKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    <Dialog open={open} onOpenChange={onOpenChange} onOpenChangeComplete={(visible) => { if (!visible) reset() }}>
       <DialogContent className="sm:max-w-lg">
         <form onSubmit={submit} className="grid gap-5">
           <DialogHeader>
@@ -181,6 +182,10 @@ function keyType(publicKey: string): string {
 
 export function InfrastructureSshKeysManager() {
   const { data, isPending, isFetching, error, refetch } = useQuery(sshKeysQuery())
+  const [search, setSearch] = React.useState("")
+  const filtered = data?.filter((key) =>
+    [key.name, keyType(key.publicKey), key.fingerprint].some((value) => value.toLowerCase().includes(search.trim().toLowerCase()))
+  )
   const remove = useDeleteSshKey()
   const confirm = useConfirm()
 
@@ -200,13 +205,15 @@ export function InfrastructureSshKeysManager() {
         skeleton: "w-44",
         cell: (key) => (
           <span className="grid min-w-0 gap-0.5">
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
+              <Icon name="key-round" size="xs" className="shrink-0 text-brand-ink" />
               <span className="truncate font-medium">{key.name}</span>
               <span className="shrink-0 rounded-full border border-border px-2 py-px font-mono text-[0.6875rem] text-muted-foreground">
                 {keyType(key.publicKey)}
               </span>
             </span>
-            <span className="truncate font-mono text-xs text-muted-foreground">{key.publicKey}</span>
+            <span className="truncate text-xs text-muted-foreground md:hidden">{key.fingerprint}</span>
+            <span className="hidden truncate text-xs text-muted-foreground md:block">{key.publicKey}</span>
           </span>
         ),
       },
@@ -240,62 +247,67 @@ export function InfrastructureSshKeysManager() {
   )
 
   return (
-    <DataTable
-      caption="Infrastructure SSH keys"
-      columns={columns}
-      data={data}
-      getRowId={(key) => key.id}
-      rowLabel={(key) => key.name}
-      isLoading={isPending}
-      isFetching={isFetching}
-      error={error}
-      onRetry={() => refetch()}
-      skeletonRows={3}
-      rowActions={(key) => [
-        {
-          label: "Copy public key",
-          icon: "copy",
-          onSelect: () => copyPublicKey(key),
-        },
-        {
-          label: "Copy fingerprint",
-          icon: "fingerprint",
-          onSelect: () => {
-            void navigator.clipboard.writeText(key.fingerprint).then(
-              () => notify.success("Fingerprint copied"),
-              () => notify.error(new Error("Your browser blocked copying."), { title: "Couldn't copy" }),
-            )
+    <div className="grid min-w-0 grid-cols-1 gap-4">
+      <ResourceToolbar label="Search SSH keys" placeholder="Search name, type or fingerprint" value={search} onChange={setSearch}>
+        {filtered && <span className="text-sm text-muted-foreground">{filtered.length} {filtered.length === 1 ? "key" : "keys"}</span>}
+      </ResourceToolbar>
+      <DataTable
+        caption="Infrastructure SSH keys"
+        columns={columns}
+        data={filtered}
+        getRowId={(key) => key.id}
+        rowLabel={(key) => key.name}
+        isLoading={isPending}
+        isFetching={isFetching}
+        error={error}
+        onRetry={() => refetch()}
+        skeletonRows={3}
+        rowActions={(key) => [
+          {
+            label: "Copy public key",
+            icon: "copy",
+            onSelect: () => copyPublicKey(key),
           },
-        },
-        {
-          label: "Remove key",
-          icon: "trash",
-          destructive: true,
-          separated: true,
-          onSelect: () =>
-            void confirm({
-              title: `Remove “${key.name}”?`,
-              description: "New instances won't include this key. Existing servers keep their authorised_keys until you edit them.",
-              details: <span className="font-mono">{key.fingerprint}</span>,
-              confirmLabel: "Remove key",
-              tone: "destructive",
-              action: async () => {
-                await remove.mutateAsync(key.id)
-                notify.success(`“${key.name}” removed`)
-              },
-            }),
-        },
-      ]}
-      empty={
-        <EmptyState
-          variant="plain"
-          size="compact"
-          icon="key-round"
-          title="No SSH keys registered."
-          description="Add a public key to authorise secure access to servers in this workspace."
-          actions={<AddSshKeyButton variant="outline" label="Add your first key" />}
-        />
-      }
-    />
+          {
+            label: "Copy fingerprint",
+            icon: "fingerprint",
+            onSelect: () => {
+              void navigator.clipboard.writeText(key.fingerprint).then(
+                () => notify.success("Fingerprint copied"),
+                () => notify.error(new Error("Your browser blocked copying."), { title: "Couldn't copy" }),
+              )
+            },
+          },
+          {
+            label: "Remove key",
+            icon: "trash",
+            destructive: true,
+            separated: true,
+            onSelect: () =>
+              void confirm({
+                title: `Remove “${key.name}”?`,
+                description: "New instances won't include this key. Existing servers keep their authorised_keys until you edit them.",
+                details: <span className="font-mono">{key.fingerprint}</span>,
+                confirmLabel: "Remove key",
+                tone: "destructive",
+                action: async () => {
+                  await remove.mutateAsync(key.id)
+                  notify.success(`“${key.name}” removed`)
+                },
+              }),
+          },
+        ]}
+        empty={data?.length ? <p className="p-8 text-center text-sm text-muted-foreground">No keys match your search.</p> : (
+          <EmptyState
+            variant="plain"
+            size="compact"
+            icon="key-round"
+            title="No SSH keys registered."
+            description="Add a public key to authorise secure access to servers in this workspace."
+            actions={<AddSshKeyButton variant="outline" label="Add your first key" />}
+          />
+        )}
+      />
+    </div>
   )
 }

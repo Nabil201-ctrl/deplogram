@@ -66,7 +66,10 @@ function RuntimeLog({ projectId }: { projectId: string }) {
               type="button"
               onClick={() => setPaused((p) => !p)}
               aria-pressed={paused}
-              className={cn("surface-raised flex items-center gap-2 rounded-lg px-2.5 py-1 text-xs transition-colors", paused ? "text-muted-foreground" : "text-foreground")}
+              className={cn(
+                "surface-raised flex h-8 items-center gap-2 rounded-full border border-border/70 px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                paused ? "text-muted-foreground hover:text-foreground" : "text-foreground"
+              )}
             >
               <StatusDot tone={paused ? "muted" : "success"} motion={paused ? "still" : "live"} size="sm" />
               {paused ? "Paused — resume" : "Live"}

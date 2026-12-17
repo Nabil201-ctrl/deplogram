@@ -19,25 +19,25 @@ import { apiFetch } from "@/lib/api-client"
  */
 
 export const securityOverviewSchema = z.object({
-  passwordChangedAt: z.string().nullable(),
+  passwordChangedAt: z.string().nullable().default(null),
   twoFactor: z.object({
-    enabled: z.boolean(),
-    enabledAt: z.string().nullable(),
-    recoveryCodesLeft: z.number(),
+    enabled: z.boolean().default(false),
+    enabledAt: z.string().nullable().default(null),
+    recoveryCodesLeft: z.number().default(0),
   }),
 })
 export type SecurityOverview = z.infer<typeof securityOverviewSchema>
 
 export const sessionSchema = z.object({
   id: z.string(),
-  browser: z.string(),
-  os: z.string(),
-  device: z.enum(["desktop", "mobile"]),
-  location: z.string().nullable(),
-  ip: z.string(),
+  browser: z.string().default("Unknown"),
+  os: z.string().default("Unknown"),
+  device: z.enum(["desktop", "mobile"]).catch("desktop"),
+  location: z.string().nullable().default(null),
+  ip: z.string().default("—"),
   lastActiveAt: z.string(),
   createdAt: z.string(),
-  current: z.boolean(),
+  current: z.boolean().default(false),
 })
 export type Session = z.infer<typeof sessionSchema>
 

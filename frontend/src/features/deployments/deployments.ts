@@ -25,13 +25,13 @@ export const deploymentSchema = z.object({
     sha: z.string(),
     message: z.string(),
     branch: z.string(),
-    author: z.object({ name: z.string(), avatarUrl: z.string().nullable() }),
+    author: z.object({ name: z.string().default("GitHub"), avatarUrl: z.string().nullable().default(null) }),
   }),
   trigger: deploymentTriggerSchema,
   createdAt: z.string(),
   /** Seconds from QUEUED to RUNNING or to the failure; null while in progress. */
-  durationSeconds: z.number().nullable(),
-  url: z.string().nullable().transform((url) => url && toHost(url)),
+  durationSeconds: z.number().nullable().default(null),
+  url: z.string().nullable().default(null).transform((url) => url && toHost(url)),
   /** NairaCloud release ID; absent when the provider rejected the submission. */
   providerReleaseId: z.string().nullable().optional(),
   /**
@@ -41,17 +41,17 @@ export const deploymentSchema = z.object({
    */
   config: z.object({
     runtimeVersion: z.string(),
-    installCommand: z.string().nullable(),
-    buildCommand: z.string().nullable(),
-    outputDirectory: z.string().nullable(),
-    startCommand: z.string().nullable(),
-    port: z.number().nullable(),
-    rootDirectory: z.string().nullable(),
+    installCommand: z.string().nullable().default(null),
+    buildCommand: z.string().nullable().default(null),
+    outputDirectory: z.string().nullable().default(null),
+    startCommand: z.string().nullable().default(null),
+    port: z.number().nullable().default(null),
+    rootDirectory: z.string().nullable().default(null),
     healthPath: z.string().nullable().optional(),
     customDomains: z.array(z.string()).nullable().optional(),
   }),
   /** The deployment that was live before this one — what a rollback rolls forward to. */
-  previousLiveId: z.string().nullable(),
+  previousLiveId: z.string().nullable().default(null),
 })
 
 export type Deployment = z.infer<typeof deploymentSchema>
@@ -133,7 +133,7 @@ export function useRedeploy() {
 export const rollbackResultSchema = z.object({
   deployment: deploymentSchema,
   /** The deployment that was live before — roll forward to it to undo. */
-  previousLiveId: z.string().nullable(),
+  previousLiveId: z.string().nullable().default(null),
 })
 
 /**

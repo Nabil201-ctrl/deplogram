@@ -14,13 +14,13 @@ export function SearchButton({ className }: { className?: string }) {
       aria-label="Search (⌘K)"
       aria-keyshortcuts="Meta+K Control+K"
       className={cn(
-        "inline-flex h-8 items-center gap-2 rounded-full border border-border/70 bg-muted/30 px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:w-56 md:pr-1.5",
+        "inline-flex size-8 items-center justify-center gap-2 rounded-full text-sm text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 lg:w-56 lg:border lg:border-border/70 lg:bg-muted/30 lg:pr-1.5 lg:pl-2.5",
         className
       )}
     >
       <Icon name="search" />
-      <span className="hidden flex-1 text-left md:inline">Search…</span>
-      <kbd className="hidden h-5 items-center rounded-full border border-border/70 bg-background px-1.5 font-sans text-[0.6875rem] md:inline-flex">⌘K</kbd>
+      <span className="hidden flex-1 text-left lg:inline">Search…</span>
+      <kbd className="hidden h-5 items-center rounded-full border border-border/70 bg-background px-1.5 font-sans text-[0.6875rem] lg:inline-flex">⌘K</kbd>
     </button>
   )
 }

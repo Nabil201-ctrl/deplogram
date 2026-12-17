@@ -2,6 +2,7 @@
 
 import * as React from "react"
 
+import { runtimes } from "@/content/runtimes"
 import { cn } from "@/lib/utils"
 import { formatRelativeTime, shortSha } from "@/lib/format"
 import type { BuildStep, Deployment } from "@/features/deployments/deployments"
@@ -9,16 +10,14 @@ import { Icon, type IconName } from "@/components/shared/icon"
 import { StatusDot, type StatusMotion, type StatusTone } from "@/components/shared/status-dot"
 
 type NodeState = "done" | "current" | "failed" | "pending" | "skipped" | "live"
-export type CableState = "done" | "flowing" | "failed" | "idle"
 
 type PipelineNode = {
   id: string
   eyebrow: string
   icon: IconName
   title: React.ReactNode
-  /** The recessed strip: a command, a commit, a URL. */
+  /** A command, commit, or routing detail. */
   detail: React.ReactNode
-  detailMono?: boolean
   status: string
   state: NodeState
   /** For the duration readout; ticks while `until` is null and the node is current. */
@@ -30,7 +29,7 @@ const dot: Record<NodeState, { tone: StatusTone; motion: StatusMotion; dim?: boo
   done: { tone: "success", motion: "still" },
   current: { tone: "progress", motion: "progress" },
   failed: { tone: "danger", motion: "still" },
-  pending: { tone: "muted", motion: "waiting" },
+  pending: { tone: "muted", motion: "still" },
   skipped: { tone: "muted", motion: "still", dim: true },
   live: { tone: "success", motion: "live" },
 }
@@ -43,14 +42,14 @@ function formatSpan(ms: number) {
 function Duration({ since, until, live }: { since?: string | null; until?: string | null; live: boolean }) {
   const [now, setNow] = React.useState<number | null>(null)
   React.useEffect(() => {
-    if (!live || until) return
+    if (!since || !live || until) return
     const tick = () => setNow(Date.now())
     tick()
     const id = window.setInterval(tick, 100)
     return () => window.clearInterval(id)
-  }, [live, until])
+  }, [since, live, until])
   if (!since) return null
-  const end = until ? new Date(until).getTime() : now
+  const end = until ? new Date(until).getTime() : live ? now : null
   if (end == null) return null
   return <span className="tabular-nums">{formatSpan(Math.max(0, end - new Date(since).getTime()))}</span>
 }
@@ -60,7 +59,13 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
   const { state, live, trigger, config, commit } = deployment
   const providerAccepted = Boolean(deployment.providerReleaseId)
   const step = (id: BuildStep["id"]) => steps.find((s) => s.id === id)
-  const failedAt = { BUILD_FAILED: "build", DEPLOY_FAILED: "deploy", CRASHED: "live" }[state as string]
+  const clone = step("clone")
+  const install = step("install")
+  const cloning = clone?.state === "running"
+  const sourceFailed = clone?.state === "failed"
+  const installing = install?.state === "running"
+  const installFailed = install?.state === "failed"
+  const failedAt = sourceFailed ? "source" : installFailed ? "build" : { BUILD_FAILED: "build", DEPLOY_FAILED: "deploy", CRASHED: "live" }[state as string]
   const order = ["source", "build", "deploy", "live"]
   const reached = { QUEUED: 1, BUILDING: 1, BUILT: 2, DEPLOYING: 2, RUNNING: 3, BUILD_FAILED: 1, DEPLOY_FAILED: 2, CRASHED: 3, DELETED: -1 }[state]
   const stateOf = (id: string): NodeState => {
@@ -73,7 +78,7 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
     return "pending"
   }
   const rollback = trigger === "rollback"
-  const build = { since: step("build")?.startedAt, until: step("build")?.endedAt }
+  const build = installing || installFailed ? install : step("build")
   const deploy = step("deploy")
   const eventState = (id: BuildStep["id"]): NodeState | undefined => {
     const current = step(id)?.state
@@ -83,11 +88,17 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
     if (current === "skipped") return "skipped"
     return undefined
   }
-  const buildState = rollback
-    ? "skipped"
-    : eventState("build") ?? (state === "DEPLOY_FAILED" && !providerAccepted ? "skipped" : stateOf("build"))
-  const deployState = eventState("deploy") ?? stateOf("deploy")
-  const liveState = stateOf("live")
+  function getBuildState(): NodeState {
+    if (rollback || sourceFailed) return "skipped"
+    if (cloning) return "pending"
+    if (installFailed) return "failed"
+    if (installing) return "current"
+    if (state === "BUILD_FAILED") return "failed"
+    return eventState("build") ?? (state === "DEPLOY_FAILED" && !providerAccepted ? "skipped" : stateOf("build"))
+  }
+  const buildState = getBuildState()
+  const deployState = buildState === "failed" || sourceFailed ? "skipped" : eventState("deploy") ?? stateOf("deploy")
+  const liveState = deployState === "failed" || buildState === "failed" ? "skipped" : stateOf("live")
 
   return [
     {
@@ -95,7 +106,7 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
       eyebrow: "Source",
       icon: "github",
       title: (
-        <span className="inline-flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 items-center gap-1.5">
           <Icon name="git-branch" size="xs" className="shrink-0 text-muted-foreground" />
           <span className="truncate font-mono text-[0.85rem]">{commit.branch}</span>
         </span>
@@ -105,31 +116,28 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
           <span className="text-foreground" title={commit.sha}>{shortSha(commit.sha)}</span> <span className="text-muted-foreground">{commit.message}</span>
         </>
       ),
-      detailMono: true,
-      status: `${commit.author.name} · ${formatRelativeTime(deployment.createdAt)}`,
-      state: "done",
+      status: sourceFailed ? "Clone failed" : cloning ? "Cloning…" : `${commit.author.name} · ${formatRelativeTime(deployment.createdAt)}`,
+      state: sourceFailed ? "failed" : cloning ? "current" : "done",
     },
     {
       id: "build",
       eyebrow: "Build",
-      icon: "hammer",
+      icon: runtimes.find((runtime) => runtime.id === deployment.runtime)?.icon ?? "hammer",
       title: config.runtimeVersion,
-      detail: `$ ${config.buildCommand ?? "no build command"}`,
-      detailMono: true,
+      detail: config.buildCommand ? `$ ${config.buildCommand}` : "No build command",
       status: rollback
         ? `Reused the build of ${shortSha(commit.sha)}`
-        : { done: "Built", current: "Building…", failed: "Build failed", pending: state === "QUEUED" ? "Queued — waiting for a builder" : "Waiting", skipped: "Skipped", live: "Built" }[buildState],
+        : { done: "Built", current: installing ? "Installing dependencies…" : "Building…", failed: installFailed ? "Install failed" : "Build failed", pending: state === "QUEUED" ? "Queued" : "Waiting", skipped: "Skipped", live: "Built" }[buildState],
       state: buildState,
-      since: build.since,
-      until: build.until,
+      since: build?.startedAt,
+      until: build?.endedAt,
     },
     {
       id: "deploy",
       eyebrow: "Deploy",
       icon: config.port ? "container" : "upload",
-      title: config.port ? "Container" : "Static files",
-      detail: config.port ? `$ ${config.startCommand ?? "default start command"}` : "Published to storage, served at the edge",
-      detailMono: Boolean(config.port),
+      title: config.port ? `Container · port ${config.port}` : "Static files",
+      detail: config.port ? (config.startCommand ? `$ ${config.startCommand}` : "Default start command") : "Static hosting",
       status: { done: "Healthy", current: state === "BUILT" ? "Starting…" : "Deploying…", failed: providerAccepted ? "Deployment failed" : "Release was rejected", pending: "Waiting for the build", skipped: "Didn't run", live: "Healthy" }[deployState],
       state: deployState,
       since: deploy?.startedAt,
@@ -146,7 +154,7 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
       ) : state === "RUNNING" ? (
         "Replaced"
       ) : (
-        "Not live yet"
+        liveState === "skipped" ? "Unpublished" : "Not live yet"
       ),
       detail:
         liveState === "live"
@@ -156,134 +164,69 @@ function nodesFor(deployment: Deployment, steps: readonly BuildStep[] = []): Pip
             : state === "RUNNING"
               ? "A newer deployment is serving traffic"
               : liveState === "skipped"
-                ? "Didn't go live"
+                ? "No traffic routed to this release"
                 : "Goes live after a healthy deploy",
-      status: { done: "Ready", current: "Switching traffic…", failed: "Crashed", pending: "Waiting", skipped: "—", live: "Live" }[liveState],
+      status: { done: "Ready", current: "Switching traffic…", failed: "Crashed", pending: "Waiting", skipped: "Skipped", live: "Live" }[liveState],
       state: liveState,
     },
   ]
 }
 
-function Node({ node, index }: { node: PipelineNode; index: number }) {
-  const { state } = node
-  const ringed = state === "current" || state === "failed" || state === "live"
+function Stage({ node, index }: { node: PipelineNode; index: number }) {
+  const active = node.state === "current"
+  const failed = node.state === "failed"
+  const waiting = node.state === "pending" || node.state === "skipped"
+
   return (
     <li
-      aria-current={state === "current" ? "step" : undefined}
+      aria-current={active ? "step" : undefined}
       className={cn(
-        "relative flex min-w-0 flex-1 animate-in flex-col rounded-2xl border p-4 duration-700 fade-in fill-mode-both slide-in-from-bottom-2 ease-out-expo motion-reduce:animate-none",
-        "bg-[color-mix(in_oklab,var(--card),var(--foreground)_4%)] shadow-[inset_0_1px_0_color-mix(in_oklab,var(--foreground)_7%,transparent)]",
-        state === "done" && "border-border/80",
-        state === "current" && "border-brand/40",
-        state === "failed" && "border-destructive/45",
-        state === "live" && "border-success/40",
-        (state === "pending" || state === "skipped") && "border-dashed border-border/80 bg-transparent shadow-none",
-        state === "skipped" && "opacity-55"
+        "relative grid min-w-0 grid-cols-1 items-center gap-y-1 p-4 @min-[50rem]:block @min-[50rem]:p-5",
+        active && "bg-brand/[0.055]",
+        failed && "bg-destructive/[0.055]"
       )}
-      style={{ animationDelay: `${index * 90}ms` }}
     >
-      {state === "current" && <span aria-hidden className="beam-border" />}
-
-      <div className="flex items-start gap-3">
-        <span
-          className={cn(
-            "flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-background/40 text-foreground",
-            state === "current" && "border-brand/30 text-brand-ink",
-            state === "failed" && "border-destructive/30 text-destructive",
-            state === "live" && "border-success/30 text-success",
-            (state === "pending" || state === "skipped") && "text-muted-foreground"
-          )}
-        >
-          <Icon name={node.icon} filled={ringed} />
+      <div className="col-span-full flex items-center gap-3 @min-[50rem]:mb-4">
+        <span className={cn(
+          "surface-raised grid size-9 shrink-0 place-items-center rounded-xl",
+          active && "text-brand-ink ring-1 ring-brand/40",
+          failed && "text-destructive",
+          waiting && "text-muted-foreground"
+        )}>
+          <Icon name={node.icon} />
         </span>
-        <div className="grid min-w-0 flex-1 gap-0.5">
-          <span className="text-[0.6875rem] font-medium tracking-[0.08em] text-muted-foreground uppercase">{node.eyebrow}</span>
-          <span className="truncate text-sm font-medium">{node.title}</span>
-        </div>
-        <span className="pt-1">
-          <StatusDot {...dot[state]} />
+        <span className="text-sm font-medium">{node.eyebrow}</span>
+        <span aria-hidden className={cn("ml-auto flex gap-[3px]", active ? "text-brand" : failed ? "text-destructive" : waiting ? "text-foreground/10" : "text-foreground/30")}>
+          {Array.from({ length: 6 }, (_, i) => (
+            <span key={i} className={cn("size-1 rounded-[1px] bg-current", active && "motion-safe:animate-pulse")} style={{ animationDelay: `${i * 130}ms` }} />
+          ))}
         </span>
       </div>
-
-      <div
-        className={cn(
-          "mt-3 truncate rounded-lg border border-border/60 bg-background/35 px-2.5 py-2 text-xs shadow-[inset_0_1px_2px_rgb(0_0_0/0.25)]",
-          node.detailMono && "font-mono text-[0.72rem]"
-        )}
-        title={typeof node.detail === "string" ? node.detail : undefined}
-      >
-        {node.detail}
+      <div className="col-span-full min-w-0 pl-12 @min-[50rem]:pl-0">
+        <div className={cn("truncate text-sm font-medium", waiting && "text-muted-foreground")}>{node.title}</div>
+        <div className="mt-0.5 truncate text-xs text-muted-foreground" title={typeof node.detail === "string" ? node.detail : undefined}>{node.detail}</div>
       </div>
-
-      <div className="mt-3 flex items-center justify-between gap-3 text-xs">
-        <span
-          className={cn(
-            "truncate text-muted-foreground",
-            state === "current" && "text-brand-ink",
-            state === "failed" && "text-destructive",
-            state === "live" && "text-success"
-          )}
-        >
-          {node.status}
-        </span>
-        <span className="shrink-0 text-muted-foreground">
-          <Duration since={node.since} until={node.until} live={state === "current"} />
-        </span>
+      <div className={cn("col-span-full flex items-center gap-2 pl-12 text-xs text-muted-foreground @min-[50rem]:mt-5 @min-[50rem]:pl-0", active && "text-brand-ink", failed && "text-destructive")}>
+        <StatusDot {...dot[node.state]} size="sm" />
+        {failed ? <a className="truncate underline underline-offset-4" href="#logs">{node.status}</a> : <span className="truncate">{node.status}</span>}
+        <span className="ml-auto shrink-0"><Duration since={node.since} until={node.until} live={active} /></span>
       </div>
+      {index < 3 && (
+        <span aria-hidden className="surface-raised absolute -bottom-2.5 left-6 z-10 grid size-5 place-items-center rounded-full text-muted-foreground @min-[50rem]:top-7 @min-[50rem]:-right-2.5 @min-[50rem]:left-auto">
+          <Icon name="chevron-right" size="xs" className="rotate-90 @min-[50rem]:rotate-0" />
+        </span>
+      )}
     </li>
   )
 }
 
-/** A thick cable between stages with sockets at both ends; light travels along it while work flows through. */
-export function Cable({ state, label, as: Tag = "li" }: { state: CableState; label?: string; as?: "li" | "div" }) {
-  const fill = {
-    done: "bg-foreground/30",
-    failed: "bg-destructive/55",
-    idle: "bg-[repeating-linear-gradient(90deg,var(--border)_0_6px,transparent_6px_11px)] max-lg:bg-[repeating-linear-gradient(180deg,var(--border)_0_6px,transparent_6px_11px)]",
-    flowing:
-      "bg-[repeating-linear-gradient(90deg,color-mix(in_oklab,var(--brand)_25%,transparent)_0_10px,var(--brand)_10px_14px,color-mix(in_oklab,var(--brand)_25%,transparent)_14px_28px)] max-lg:bg-[repeating-linear-gradient(180deg,color-mix(in_oklab,var(--brand)_25%,transparent)_0_10px,var(--brand)_10px_14px,color-mix(in_oklab,var(--brand)_25%,transparent)_14px_28px)] animate-[cable-flow_0.9s_linear_infinite] max-lg:animate-[cable-flow-y_0.9s_linear_infinite] shadow-[0_0_14px_color-mix(in_oklab,var(--brand)_55%,transparent)] motion-reduce:animate-none",
-  }[state]
-  const socket = cn("size-2.5 shrink-0 rounded-full border-2 bg-card", state === "flowing" ? "border-brand" : state === "failed" ? "border-destructive/70" : state === "done" ? "border-foreground/40" : "border-border")
-  return (
-    <Tag aria-hidden className="relative flex shrink-0 items-center justify-center max-lg:h-12 max-lg:flex-col lg:w-12">
-      <span className={socket} />
-      <span className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/[0.06] shadow-[inset_0_1px_2px_rgb(0_0_0/0.5)] max-lg:h-auto max-lg:w-1.5">
-        <span className={cn("absolute inset-0 rounded-full transition-colors duration-500", fill)} />
-      </span>
-      <span className={socket} />
-      {label && (
-        <span className="absolute rounded-md border border-border/70 bg-card px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground shadow-sm max-lg:left-[calc(50%+14px)]">
-          {label}
-        </span>
-      )}
-    </Tag>
-  )
-}
-
-const cableInto = (to: NodeState): CableState =>
-  to === "current" ? "flowing" : to === "failed" ? "failed" : to === "pending" || to === "skipped" ? "idle" : "done"
-
-/**
- * The deployment as a pipeline on a canvas — Source → Build → Deploy → Live — with solid node
- * cards and cables between them. The stage at work carries an orbiting light and the cable into
- * it flows; a failure turns its node and cable red; the live node glows. Stacks vertically on
- * small screens.
- */
 export function DeploymentPipeline({ deployment, steps, className, children }: { deployment: Deployment; steps?: readonly BuildStep[]; className?: string; children?: React.ReactNode }) {
-  const nodes = nodesFor(deployment, steps)
   return (
-    <section aria-label="Deployment pipeline" className={cn("relative overflow-hidden rounded-2xl border border-border/70 bg-card", className)}>
-      {/* The canvas: a dot grid fading out toward the edges. */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 bg-dot-grid mask-fade-edges opacity-80" />
-      <ol className="relative flex flex-col p-4 sm:p-6 lg:flex-row lg:items-stretch lg:p-8">
-        {nodes.map((node, i) => (
-          <React.Fragment key={node.id}>
-            {i > 0 && <Cable state={cableInto(node.state)} label={node.id === "live" && deployment.config.port ? `:${deployment.config.port}` : undefined} />}
-            <Node node={node} index={i} />
-          </React.Fragment>
-        ))}
+    <section aria-label="Deployment pipeline" className={cn("@container overflow-hidden rounded-2xl border border-border/70 bg-card", className)}>
+      <ol className="workspace-grid grid divide-y divide-border/70 @min-[50rem]:grid-cols-4 @min-[50rem]:divide-x @min-[50rem]:divide-y-0">
+        {nodesFor(deployment, steps).map((node, index) => <Stage key={node.id} node={node} index={index} />)}
       </ol>
-      {children && <div className="relative border-t border-border/60 bg-card/80 px-4 py-4 backdrop-blur-sm sm:px-6 lg:px-8">{children}</div>}
+      {children && <div className="surface-band border-t border-border/60 px-4 py-4 @min-[50rem]:px-5">{children}</div>}
     </section>
   )
 }

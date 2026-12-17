@@ -31,9 +31,9 @@ export function CronHelper() {
 
   return (
     <div className="grid gap-4">
-      <div className="grid gap-3 rounded-xl border border-border/70 bg-card p-4 sm:p-5">
+      <div className="workspace-grid grid min-w-0 gap-4 rounded-2xl border border-border/75 bg-card p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-center gap-3">
-          <label className="surface-sunken flex h-14 min-w-0 flex-1 items-center rounded-xl px-4">
+          <label className="surface-sunken flex h-14 min-w-0 flex-1 items-center rounded-xl px-4 focus-within:ring-2 focus-within:ring-ring/50">
             <input
               value={expression}
               onChange={(e) => setExpression(e.target.value)}
@@ -46,10 +46,10 @@ export function CronHelper() {
           <CopyButton value={expression.trim()} />
         </div>
         {/* What each position means, under the expression. */}
-        <div className="flex flex-wrap gap-1.5">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           {FIELD_LABELS.map((label, i) => (
-            <span key={label} className={cn("surface-sunken rounded-md px-2 py-1 font-mono text-xs", fields[i] ? "text-foreground" : "text-muted-foreground")}>
-              <span className="text-muted-foreground">{label}</span> {fields[i] ?? "—"}
+            <span key={label} className={cn("surface-raised flex min-w-0 flex-col gap-1 rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere]", fields[i] ? "text-foreground" : "text-muted-foreground")}>
+              <span className="text-xs text-muted-foreground capitalize">{label}</span> {fields[i] ?? "—"}
             </span>
           ))}
         </div>
@@ -75,7 +75,7 @@ export function CronHelper() {
       {result.state === "ok" && (
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <Pane title="In plain English" icon="calendar-clock">
-            <p className="px-4 py-5 text-xl leading-snug font-medium tracking-tight text-balance">{result.description}</p>
+            <p className="workspace-grid flex h-full items-center px-6 py-8 text-2xl leading-snug font-medium tracking-tight text-balance">{result.description}</p>
             <p className="border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground">
               Runs on the server&apos;s clock — on Deplogram, that&apos;s UTC.
             </p>

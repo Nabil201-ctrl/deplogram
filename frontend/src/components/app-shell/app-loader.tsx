@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils"
  * A brushed-metal ring turns slowly; a highlight sweeps through the message. For anything with a
  * known shape (pages, lists, cards), use skeletons instead.
  */
-export function AppLoader({ message = "Connecting to Your Galley", className }: { message?: string; className?: string }) {
+export function AppLoader({ message = "Connecting to your workspace", className }: { message?: string; className?: string }) {
   return (
     <div role="status" aria-live="polite" className={cn("flex min-h-svh flex-col items-center justify-center gap-6 bg-app-frame", className)}>
       <span aria-hidden className="relative size-20">
@@ -13,7 +13,7 @@ export function AppLoader({ message = "Connecting to Your Galley", className }: 
         <span className="absolute inset-0 rounded-full ring-[5px] ring-foreground/10 ring-inset" />
         {/* The metal: a conic gradient with two highlights, masked to a thin ring, turning. */}
         <span
-          className="absolute inset-0 animate-spin rounded-full [animation-duration:1.8s] motion-reduce:[animation-duration:4s]"
+          className="absolute inset-0 rounded-full [animation-duration:1.8s] motion-safe:animate-spin"
           style={{
             background:
               "conic-gradient(from 0deg, color-mix(in oklab, var(--foreground) 30%, transparent), var(--foreground) 22%, color-mix(in oklab, var(--foreground) 30%, transparent) 45%, color-mix(in oklab, var(--foreground) 85%, transparent) 72%, color-mix(in oklab, var(--foreground) 30%, transparent))",

@@ -1,8 +1,8 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
 
+import { formatRelativeTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useGitConnection, useRepositories, type Repository } from "@/features/deploy/deploy"
 import { useConnectGitHub, useSyncRepositories } from "@/features/account/git"
@@ -20,17 +20,6 @@ import { ErrorState } from "@/components/app-shell/error-state"
 import { notify } from "@/components/feedback"
 
 const INITIAL_VISIBLE = 5
-
-/** Compact timestamp ("1h", "3d", or "Nov 16"). */
-function compactDate(iso: string) {
-  const timestamp = new Date(iso).getTime()
-  if (!Number.isFinite(timestamp)) return "—"
-  const minutes = Math.max(1, Math.round((Date.now() - timestamp) / 60_000))
-  if (minutes < 60) return `${minutes}m`
-  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h`
-  if (minutes < 60 * 24 * 7) return `${Math.round(minutes / 60 / 24)}d`
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(timestamp))
-}
 
 function splitRepo(fullName: string) {
   const slash = fullName.indexOf("/")
@@ -62,42 +51,28 @@ function RepoRow({
       }}
       className="group flex min-w-0 cursor-pointer items-center gap-3.5 border-b border-border/50 px-4 py-3.5 transition-colors outline-none last:border-b-0 hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset"
     >
-      <span className="surface-sunken flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors group-hover:text-foreground">
-        <Icon name={repo.private ? "shield" : "github"} size="xs" />
+      <span className="surface-raised grid size-9 shrink-0 place-items-center rounded-xl">
+        <Icon name="github" />
       </span>
-
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="min-w-0 truncate text-sm font-medium text-foreground">
-          {showOwner && owner && <span className="font-normal text-muted-foreground">{owner}/</span>}
-          {name}
-        </span>
-        {repo.private && (
-          <Icon name="shield" size="xs" className="shrink-0 text-muted-foreground/75" aria-label="Private repository" />
-        )}
-        <span aria-hidden className="shrink-0 text-muted-foreground/45">·</span>
-        <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-          {compactDate(repo.pushedAt ?? repo.updatedAt)}
-        </span>
-        {repo.projectId && (
-          <span className="hidden items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[0.6875rem] font-medium text-success sm:inline-flex">
-            <span className="size-1.5 rounded-full bg-success" />
-            Deployed
+      <div className="grid min-w-0 flex-1 gap-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-medium" title={repo.fullName}>
+            {showOwner && owner && <span className="font-normal text-muted-foreground">{owner}/</span>}
+            {name}
           </span>
-        )}
+          {repo.private && <Icon name="shield" size="xs" className="shrink-0 text-muted-foreground" aria-label="Private repository" />}
+          {repo.projectId && <span className="hidden rounded-full bg-success/10 px-2 py-0.5 text-xs text-success sm:inline">Imported</span>}
+        </div>
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Icon name="git-branch" size="xs" className="shrink-0" />
+          <span className="truncate">{repo.defaultBranch}</span>
+          <span aria-hidden>·</span>
+          <span className="shrink-0">{formatRelativeTime(repo.pushedAt ?? repo.updatedAt)}</span>
+        </div>
       </div>
-
-      <Button
-        type="button"
-        variant="inverted"
-        size="sm"
-        onClick={(e) => {
-          e.stopPropagation()
-          onSelect()
-        }}
-        className="shrink-0 px-4 text-xs"
-      >
-        Import
-      </Button>
+      <span className="surface-raised inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors group-hover:text-brand-ink group-focus-visible:text-brand-ink">
+        Import <Icon name="arrow-right" size="xs" />
+      </span>
     </div>
   )
 }
@@ -201,10 +176,11 @@ export function RepoList({ onSelect, className }: { onSelect: (repo: Repository)
         icon="github"
         title="Connect your GitHub account."
         description="Link GitHub to import repositories, detect runtimes automatically, and deploy on push."
-        className={className}
+        className={cn("workspace-grid rounded-2xl border bg-card", className)}
         actions={
           <Button
             size="sm"
+            type="button"
             loading={connect.isPending}
             onClick={() =>
               connect.mutate(undefined, {
@@ -223,9 +199,9 @@ export function RepoList({ onSelect, className }: { onSelect: (repo: Repository)
   const isBusy = sync.isPending || (repos.isFetching && !repos.isPending)
 
   return (
-    <section aria-label="Import Git Repository" className={cn("grid gap-3.5", className)} onKeyDown={onKeyDown}>
+    <section aria-label="Import a repository" className={cn("grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 sm:p-6", className)} onKeyDown={onKeyDown}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-medium tracking-tight text-foreground">Import Git Repository</h2>
+        <h2 className="text-lg font-medium tracking-tight">Import a repository</h2>
         {connection.data?.connected && (
           <Button
             type="button"
@@ -242,27 +218,26 @@ export function RepoList({ onSelect, className }: { onSelect: (repo: Repository)
         )}
       </div>
 
-      {/* Account switcher + Search input — exact h-8 rounded-full button height & radius */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
               <button
                 type="button"
-                disabled={owners.length <= 1}
-                className="surface-sunken inline-flex h-8 w-full items-center justify-between gap-2 rounded-full border border-border/60 px-3.5 text-left text-sm text-foreground transition-colors outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-80 sm:w-60"
+                disabled={owners.length <= 1 && ownerFilter === "all"}
+                className="surface-sunken inline-flex h-10 w-full items-center justify-between gap-2 rounded-full border border-border/60 px-3.5 text-left text-sm text-foreground transition-colors outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-80 sm:w-60"
               />
             }
           >
             <span className="flex min-w-0 items-center gap-2">
               <Icon name="github" size="xs" className="shrink-0 text-muted-foreground" />
               <span className="truncate font-mono text-xs">
-                {ownerFilter === "all" ? (connection.data?.account ?? "All accounts") : ownerFilter}
+                {ownerFilter === "all" ? (owners.length === 1 ? owners[0][0] : "All accounts") : ownerFilter}
               </span>
             </span>
-            {owners.length > 1 && <Icon name="chevron-down" size="xs" className="shrink-0 text-muted-foreground" />}
+            {(owners.length > 1 || ownerFilter !== "all") && <Icon name="chevron-down" size="xs" className="shrink-0 text-muted-foreground" />}
           </DropdownMenuTrigger>
-          {owners.length > 1 && (
+          {(owners.length > 1 || ownerFilter !== "all") && (
             <DropdownMenuContent align="start" className="w-60">
               <DropdownMenuItem onClick={() => setOwnerFilter("all")}>
                 <span className="truncate">All accounts</span>
@@ -286,9 +261,9 @@ export function RepoList({ onSelect, className }: { onSelect: (repo: Repository)
             ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search"
+            placeholder="Search repositories…"
             aria-label="Search repositories"
-            className="surface-sunken h-8 w-full rounded-full border border-border/60 pr-9 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="surface-sunken h-10 w-full rounded-full border border-border/60 pr-9 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
           />
           {query && (
             <button
@@ -357,7 +332,7 @@ export function RepoList({ onSelect, className }: { onSelect: (repo: Repository)
             ref={listRef}
             role="listbox"
             aria-label="Repositories"
-            className={cn("surface-raised overflow-hidden rounded-xl transition-opacity", isBusy && "opacity-75")}
+            className={cn("overflow-hidden rounded-xl border border-border/70 transition-opacity", isBusy && "opacity-75")}
           >
             {visible.map((repo) => (
               <RepoRow
@@ -374,18 +349,10 @@ export function RepoList({ onSelect, className }: { onSelect: (repo: Repository)
       {!hasActiveFilter && shown.length > INITIAL_VISIBLE && (
         <div className="flex justify-center">
           <Button type="button" variant="ghost" size="sm" onClick={() => setExpanded((e) => !e)} className="text-xs">
-            {expanded ? "Show fewer repositories" : `Show ${remaining} more repositories`}
+            {expanded ? "Show fewer repositories" : `Show ${remaining} more ${remaining === 1 ? "repository" : "repositories"}`}
           </Button>
         </div>
       )}
-
-      <p className="pt-1 text-center text-xs text-muted-foreground">
-        Or write, preview, and deploy without a repository in{" "}
-        <Link href="/dashboard/codepad" className="text-brand-ink hover:underline">
-          CodePad
-        </Link>
-        .
-      </p>
     </section>
   )
 }

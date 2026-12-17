@@ -7,14 +7,11 @@ import { useTryApi, type ApiId, type TryRequest, type TryResult } from "@/featur
 import { EndpointList, MethodTag, ResponsePane, SnippetPane } from "@/features/apis/components/api-parts"
 import { errorMessage } from "@/components/feedback"
 import { Icon } from "@/components/shared/icon"
+import { Segmented } from "@/components/shared/segmented"
 import { Pane } from "@/components/shared/pane"
 import { Button } from "@/components/ui/button"
 
-/**
- * An API page's working area: the form on the left with its response under it, the same request
- * as code on the right. "Send" goes through the Galley with the workspace's test key, so it never
- * delivers anything real and doesn't count toward the limit.
- */
+/** Keep the editable draft separate from the last server response. */
 export function ApiWorkbench({
   api,
   request,
@@ -28,22 +25,23 @@ export function ApiWorkbench({
   api: ApiId
   request: TryRequest
   canSend?: boolean
-  /** What the test key does differently for this API. */
   note: React.ReactNode
-  /** Switch between endpoints (OTP: send / verify). */
+  /** Switch between endpoints when an API offers more than one. */
   tabs?: React.ReactNode
-  /** Rendered from a successful response — the image, the QR code, the email. */
-  preview?: (body: unknown) => React.ReactNode
+  preview: React.ReactNode
   onResult?: (result: TryResult, request: TryRequest) => void
   /** The fields. */
   children: React.ReactNode
 }) {
   const send = useTryApi()
+  const [view, setView] = React.useState<"preview" | "code">("preview")
   const [result, setResult] = React.useState<TryResult | null>(null)
   const [failure, setFailure] = React.useState<string | null>(null)
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault()
+    if (!canSend || send.isPending) return
+    setResult(null)
     setFailure(null)
     send.mutate(request, {
       onSuccess: (r) => {
@@ -55,20 +53,20 @@ export function ApiWorkbench({
   }
 
   return (
-    <div className="grid items-start gap-3 lg:grid-cols-2">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-2">
       <div className="grid min-w-0 gap-3">
-        <Pane title="Try it" icon="play" actions={<span className="pr-2 font-mono text-[0.6875rem] text-muted-foreground">test key</span>}>
-          <form onSubmit={submit} className="grid">
-            {tabs && <div className="border-b border-border/60 px-3.5 py-2">{tabs}</div>}
-            <p className="flex items-center gap-2 border-b border-border/60 px-3.5 py-2.5 font-mono text-[0.8125rem]">
+        <Pane title="Request" icon="send" actions={<span className="mr-2 rounded-md bg-brand/10 px-2 py-1 text-xs font-medium text-brand-ink">Test mode</span>}>
+          <form onSubmit={submit} className="@container grid min-w-0 grid-cols-[minmax(0,1fr)]">
+            {tabs && <div className="border-b border-border/60 px-4 py-3">{tabs}</div>}
+            <p className="surface-sunken mx-4 mt-4 flex items-center gap-3 rounded-lg px-3 py-2.5 text-[0.8125rem]">
               <MethodTag method={request.method} />
               {request.path}
             </p>
-            <div className="grid gap-3.5 p-3.5">{children}</div>
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 p-4">{children}</div>
             <div className="flex flex-wrap items-center gap-3 border-t border-border/60 px-3.5 py-3">
-              <p className="min-w-0 flex-1 text-xs text-pretty text-muted-foreground">{note}</p>
-              <Button type="submit" loading={send.isPending} disabled={!canSend}>
-                {!send.isPending && <Icon name="send" />} Send request
+              <p className="min-w-0 flex-[1_1_11rem] text-xs leading-relaxed text-pretty text-muted-foreground">{note}</p>
+              <Button type="submit" loading={send.isPending} disabled={!canSend || send.isPending}>
+                {!send.isPending && <Icon name="send" />} Send test
               </Button>
             </div>
             {failure && (
@@ -78,10 +76,24 @@ export function ApiWorkbench({
             )}
           </form>
         </Pane>
-        <ResponsePane result={result} pending={send.isPending} preview={result && preview?.(result.body)} />
+        <ResponsePane result={result} pending={send.isPending} />
       </div>
-      <div className="grid min-w-0 gap-3">
-        <SnippetPane request={request} />
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+        <Pane
+          title="Draft"
+          icon="mail"
+          actions={
+            <Segmented
+              label="Draft view"
+              size="sm"
+              value={view}
+              onChange={setView}
+              options={[{ value: "preview", label: "Preview" }, { value: "code", label: "Code" }]}
+            />
+          }
+        >
+          {view === "preview" ? preview : <SnippetPane request={request} />}
+        </Pane>
         <EndpointList api={api} />
       </div>
     </div>
@@ -91,11 +103,11 @@ export function ApiWorkbench({
 /** A label beside its control on wide panes, above it on narrow ones. */
 export function TryField({ label, hint, htmlFor, children, className }: { label: string; hint?: React.ReactNode; htmlFor?: string; children: React.ReactNode; className?: string }) {
   return (
-    <div className={cn("grid gap-1.5 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:items-start sm:gap-3", className)}>
-      <label htmlFor={htmlFor} className="pt-2 text-sm text-muted-foreground">
+    <div className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 @min-[425px]:grid-cols-[5rem_minmax(0,1fr)] @min-[425px]:items-start @min-[425px]:gap-3", className)}>
+      <label htmlFor={htmlFor} className="text-[0.8125rem] font-medium @min-[425px]:pt-2">
         {label}
       </label>
-      <div className="grid gap-1">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5">
         {children}
         {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       </div>

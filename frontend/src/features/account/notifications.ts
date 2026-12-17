@@ -27,8 +27,8 @@ const eventIds = notificationEvents.map((e) => e.id) as [NotificationEvent, ...N
 
 export const notificationSettingsSchema = z.object({
   email: z.string(),
-  events: z.record(z.enum(eventIds), z.boolean()),
-  digest: z.enum(["off", "weekly"]),
+  events: z.partialRecord(z.enum(eventIds), z.boolean()).default({}),
+  digest: z.enum(["off", "weekly"]).default("off"),
 })
 export type NotificationSettings = z.infer<typeof notificationSettingsSchema>
 

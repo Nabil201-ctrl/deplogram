@@ -9,8 +9,8 @@ export const metadata: Metadata = {
 
 export default function GeneralSettingsPage() {
   return (
-    <Page width="narrow">
-      <PageHeader title="General" description="Your profile and preferences." />
+    <Page width="narrow" className="pt-5 sm:pt-6">
+      <PageHeader title="General" description="Your identity, workspace preferences, and defaults." />
       <GeneralSettings />
     </Page>
   )

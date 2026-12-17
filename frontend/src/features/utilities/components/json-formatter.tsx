@@ -71,8 +71,8 @@ export function JsonFormatter() {
   const output = result.state === "ok" ? result.output : ""
 
   return (
-    <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="workspace-grid flex flex-wrap items-center gap-2.5 rounded-2xl border border-border/75 bg-card p-3 shadow-sm">
         <Segmented
           label="Output"
           size="sm"
@@ -99,7 +99,7 @@ export function JsonFormatter() {
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           <Switch checked={sorted} onCheckedChange={setSorted} /> Sort keys
         </label>
-        <div className="ml-auto flex gap-1">
+        <div className="ml-auto flex flex-wrap gap-1">
           <Button variant="ghost" size="sm" onClick={() => setInput(SAMPLE)}>
             <Icon name="sparkles" /> Sample
           </Button>
@@ -109,16 +109,16 @@ export function JsonFormatter() {
         </div>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-2">
-        <Pane title="JSON in" icon="braces" actions={<CopyButton value={input} />} bodyClassName="h-[28rem]">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Pane title="Input" icon="braces" actions={<CopyButton value={input} />} bodyClassName="h-56 md:h-[25rem]">
           <CodeEditor modelPath="utilities/json-in.json" filePath="input.json" value={input} onChange={setInput} minimal />
         </Pane>
-        <Pane title={mode === "minify" ? "Minified" : "Formatted"} icon="braces" actions={<CopyButton value={output} />} bodyClassName="h-[28rem]">
+        <Pane title={mode === "minify" ? "Minified" : "Formatted"} icon="braces" actions={<CopyButton value={output} />} bodyClassName="h-56 md:h-[25rem]">
           <CodeEditor modelPath="utilities/json-out.json" filePath="output.json" value={output} onChange={() => {}} readOnly minimal />
         </Pane>
       </div>
 
-      {result.state === "idle" && <StatusLine tone="idle">Paste or type JSON on the left.</StatusLine>}
+      {result.state === "idle" && <StatusLine tone="idle">Enter JSON to see the result.</StatusLine>}
       {result.state === "error" && <StatusLine tone="error">{result.message}</StatusLine>}
       {result.state === "ok" && (
         <StatusLine tone="ok">

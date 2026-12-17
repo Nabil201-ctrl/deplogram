@@ -156,7 +156,7 @@ function RuntimeSegment({ detected }: { detected?: string | null }) {
   const { errors } = useFormState({ control, name: "runtime" })
   return (
     <div className="grid gap-2">
-      <div role="radiogroup" aria-label="Runtime" aria-invalid={Boolean(errors.runtime)} className="flex flex-wrap gap-1.5">
+      <div role="radiogroup" aria-label="Runtime" aria-invalid={Boolean(errors.runtime)} className="grid grid-cols-2 gap-2 md:grid-cols-4">
         {runtimes.map((r) => {
           const selected = runtime === r.id
           return (
@@ -167,15 +167,16 @@ function RuntimeSegment({ detected }: { detected?: string | null }) {
               aria-checked={selected}
               onClick={() => setValue("runtime", r.id, { shouldDirty: true, shouldValidate: true })}
               className={cn(
-                "relative flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                "relative flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                 selected
-                  ? "surface-raised bg-[color-mix(in_oklab,var(--surface-raised),var(--foreground)_8%)] text-foreground ring-1 ring-foreground/35"
-                  : "surface-raised text-muted-foreground hover:text-foreground"
+                  ? "border-brand/60 bg-brand/10 text-foreground ring-1 ring-brand/15"
+                  : "border-border/70 text-muted-foreground hover:bg-muted hover:text-foreground"
               )}
             >
-              <Icon name={r.icon} size="xs" filled={selected} />
-              {r.name}
-              {r.id === detected && <span className="font-mono text-[0.625rem] text-success">auto</span>}
+              <Icon name={r.icon} size="sm" filled={selected} />
+              <span className="truncate">{r.name}</span>
+              {r.id === detected && <span className="sr-only"> (detected)</span>}
+              {selected && <Icon name="check" size="xs" className="ml-auto shrink-0 text-brand-ink" />}
             </button>
           )
         })}
@@ -226,12 +227,12 @@ function ConfigSettings({ repositoryId, branch }: { repositoryId: string; branch
           <span className="surface-band flex h-8 shrink-0 items-center rounded-r-md px-2 font-mono text-[0.8125rem] text-muted-foreground">.{siteConfig.deployDomain}</span>
         </span>
       </SettingRow>
-      <div className="surface-raised flex items-start gap-3 rounded-xl border border-border/60 px-3.5 py-3">
+      <div className="flex items-start gap-3 border-b border-border/60 px-3.5 py-3">
         <Icon name="server" size="sm" className="mt-0.5 shrink-0 text-muted-foreground" />
         <div className="grid min-w-0 gap-1">
-          <p className="text-sm font-medium">Shared workspace cluster</p>
+          <p className="text-sm font-medium">Workspace cluster</p>
           <p className="text-xs text-muted-foreground">
-            All your projects run on the same cluster and share its CPU, memory and storage. Deplogram selects the workspace cluster automatically; creating another project does not provision another one.
+            This project shares CPU, memory and storage with other projects in your workspace.
           </p>
         </div>
         <span className="ml-auto shrink-0 rounded-full border border-border px-2 py-1 text-[0.6875rem] text-muted-foreground">Shared</span>
@@ -278,10 +279,10 @@ function ConfigSettings({ repositoryId, branch }: { repositoryId: string; branch
 
 function Section({ title, meta, children }: { title: string; meta?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="grid gap-2.5">
+    <section className="grid min-w-0 grid-cols-1 gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-medium">{title}</h3>
-        {meta && <span className="font-mono text-[0.6875rem] text-muted-foreground">{meta}</span>}
+        <h3 className="text-base font-medium tracking-tight">{title}</h3>
+        {meta && <span className="text-xs text-muted-foreground">{meta}</span>}
       </div>
       {children}
     </section>
@@ -296,7 +297,7 @@ function DeployBar({ submitting }: { submitting: boolean }) {
   const full = live ? live.used >= live.limit : false
   const emptyValues = (useWatch({ control, name: "env" }) ?? []).filter((row) => row?.key && !row.value).length
   return (
-    <div className="surface-sunken sticky bottom-0 z-10 border-t border-border/60 px-4 py-3 sm:px-6">
+    <div className="surface-band sticky bottom-0 z-10 mt-auto border-t border-border/60 px-4 py-3 shadow-[0_-8px_24px_rgb(0_0_0/0.06)] sm:px-6">
       <FormRootError className="mb-3" />
       {full && <p className="mb-2 text-xs text-destructive">All {live!.limit} live deployments on your plan are in use. Take a project offline to deploy another.</p>}
       {emptyValues > 0 && (
@@ -306,13 +307,13 @@ function DeployBar({ submitting }: { submitting: boolean }) {
       )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span className="min-w-0 flex-1 truncate font-mono text-sm">
-          <span className="text-muted-foreground">https://</span>
+          <span className="hidden text-muted-foreground sm:inline">https://</span>
           {name || <span className="text-muted-foreground/60">your-project</span>}
           <span className="text-muted-foreground">.{siteConfig.deployDomain}</span>
         </span>
         {live && (
-          <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums" title="Live deployments on your plan, after this one">
-            live {Math.min(live.used + 1, live.limit)}/{live.limit}
+          <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline" title="Current usage on your plan">
+            {live.used} of {live.limit} live slots used
           </span>
         )}
         <Button type="submit" loading={submitting} disabled={full}>
@@ -356,9 +357,9 @@ export function DeployConfig({
   const detectedRuntime = runtimes.find((r) => r.id === detection?.runtime)
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className="flex min-h-full min-w-0 flex-col">
       {/* Top context strip: return to list or switch repository inline */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3 sm:px-6">
+      <div className="surface-band flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3 sm:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={onBack} className="-ml-1.5 px-2.5 text-muted-foreground hover:text-foreground">
             <Icon name="arrow-left" size="xs" />
@@ -380,7 +381,7 @@ export function DeployConfig({
         </div>
       </div>
 
-      <div className="grid gap-6 p-4 sm:p-6">
+      <div className="grid min-w-0 grid-cols-1 gap-7 p-4 sm:p-6">
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <BranchTile branches={branches} loading={branchesLoading} />
           <Tile label="Commit" icon="git-commit">
@@ -392,40 +393,36 @@ export function DeployConfig({
               "…"
             )}
           </Tile>
-          <Tile label="Detected" icon="scan-search">
+          <Tile label="Detected" icon={detectedRuntime?.icon ?? "scan-search"}>
             {detecting ? (
               <span className="animate-text-shimmer bg-[linear-gradient(110deg,var(--muted-foreground)_40%,var(--foreground)_50%,var(--muted-foreground)_60%)] bg-size-[250%_100%] bg-clip-text font-sans text-transparent">
                 Inspecting…
               </span>
             ) : detectedRuntime ? (
-              <>
-                <span className="font-sans">{detectedRuntime.name}</span> <span className="text-muted-foreground">{detection?.evidence}</span>
-              </>
+              detectedRuntime.name
             ) : (
-              <span className="font-sans text-muted-foreground">Nothing recognised</span>
+              <span className="font-sans text-muted-foreground">Choose a runtime</span>
             )}
           </Tile>
-          <Tile label="Env example" icon="file-text">
-            {detecting ? "…" : detection?.envExample.length ? `${detection.envExample.length} variables` : <span className="font-sans text-muted-foreground">None</span>}
+          <Tile label=".env.example" icon="file-text">
+            {detecting ? "…" : detection?.envExample.length ? `${detection.envExample.length} ${detection.envExample.length === 1 ? "variable" : "variables"}` : <span className="font-sans text-muted-foreground">None</span>}
           </Tile>
         </div>
 
-        <Section title="Runtime" meta={detectedRuntime ? `detected from ${detection?.evidence}` : undefined}>
+        <Section title="Runtime" meta={detectedRuntime ? `Detected ${detectedRuntime.name}${detection?.evidence ? ` from ${detection.evidence}` : ""}` : undefined}>
           <RuntimeSegment detected={detection?.runtime} />
         </Section>
 
-        <Section title="Settings">
+        <Section title="Build settings">
           <ConfigSettings repositoryId={repository.id} branch={branchName} />
         </Section>
 
-        <Section title="Environment" meta="encrypted · values never shown again in full">
+        <Section title="Environment variables" meta="Encrypted values are masked after deployment.">
           <EnvTable suggestions={detection?.envExample} />
         </Section>
       </div>
 
-      <div className="mt-auto">
-        <DeployBar submitting={submitting} />
-      </div>
+      <DeployBar submitting={submitting} />
     </div>
   )
 }

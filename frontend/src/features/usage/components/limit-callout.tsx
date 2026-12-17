@@ -30,6 +30,10 @@ const consequence: Record<UsageLimit["id"], { reached: string; near: string }> =
     reached: "Delete files you no longer need to make room before uploading again.",
     near: "Check the remaining space before uploading large files.",
   },
+  storage: {
+    reached: "Uploads are paused. Delete files you no longer need to make room.",
+    near: "Uploads pause when you reach the limit.",
+  },
 }
 
 /**

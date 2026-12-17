@@ -94,8 +94,8 @@ export const homeCopy = {
       },
       {
         id: "apis",
-        title: "Platform APIs",
-        description: "Send emails and verification codes, transform images or generate QR codes.",
+        title: "Email API",
+        description: "Send transactional email from your domain with templates and one workspace key.",
         href: "/tools#apis",
       },
     ],
@@ -132,8 +132,8 @@ export const homeCopy = {
   },
   tools: {
     eyebrow: "Utilities & APIs",
-    title: "Developer tools *and APIs.*",
-    description: "Format JSON, inspect a webhook, or call the email and QR APIs with one workspace key.",
+    title: "Developer tools *and Email API.*",
+    description: "Format JSON, inspect a webhook, or send transactional email with one workspace key.",
   },
   principles: {
     eyebrow: "Principles",

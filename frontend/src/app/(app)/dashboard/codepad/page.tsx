@@ -11,7 +11,7 @@ export default function CodepadPage() {
     <Page>
       <PageHeader
         title="CodePad"
-        description="Write small projects in the browser — a static page, a Node.js server or a Python script. Run them, preview them, deploy them."
+        description="Write, run, and deploy code from your browser."
         actions={<NewPadButton />}
       />
       <PadsList />

@@ -8,7 +8,8 @@ import { cn } from "@/lib/utils"
 import { useInstances, type Instance } from "@/features/instances/instances"
 import { useCreateMigration } from "@/features/migrations/migrations"
 import { Page, PageHeader, PageSection } from "@/components/app-shell/page"
-import { Callout, notify } from "@/components/feedback"
+import { notify } from "@/components/feedback"
+import { ServerStack } from "@/features/infrastructure/components/resource-ui"
 import { Icon } from "@/components/shared/icon"
 import { Segmented } from "@/components/shared/segmented"
 import { SettingRow, SettingsTable, settingInputClass } from "@/components/shared/settings-table"
@@ -76,11 +77,11 @@ export default function NewMigrationPage() {
   }
 
   return (
-    <Page width="narrow">
+    <Page>
       <PageHeader
         back={{ label: "Migrations", href: "/dashboard/migrations" }}
         title="New migration"
-        description="Connect to your existing server over SSH. Discovery is read-only — nothing is copied until you review and approve the plan."
+        description="Connect the source server over SSH. Review the inventory before choosing what to move."
       />
 
       {instancesPending ? (
@@ -89,179 +90,199 @@ export default function NewMigrationPage() {
           <Skeleton className="h-52 rounded-2xl" />
         </div>
       ) : (
-        <form onSubmit={submit} className="grid gap-6">
-          <PageSection title="Source server" description="Where Deplogram should connect over SSH.">
-            <div className="rounded-2xl border border-border/70 bg-card p-1.5">
-              <SettingsTable>
-                <SettingRow label="Name" htmlFor="mig-name">
-                  <input
-                    id="mig-name"
-                    value={form.name}
-                    onChange={(e) => set("name", e.target.value)}
-                    placeholder="Old production server (optional)"
-                    maxLength={80}
-                    className={cn(settingInputClass, "font-sans")}
-                  />
-                </SettingRow>
-                <SettingRow label="Host" htmlFor="mig-host">
-                  <input
-                    id="mig-host"
-                    value={form.sourceHost}
-                    onChange={(e) => set("sourceHost", e.target.value)}
-                    placeholder="203.0.113.10"
-                    required
-                    autoComplete="off"
-                    spellCheck={false}
-                    className={settingInputClass}
-                  />
-                </SettingRow>
-                <SettingRow label="SSH port" htmlFor="mig-port">
-                  <input
-                    id="mig-port"
-                    value={form.sourcePort}
-                    onChange={(e) => set("sourcePort", e.target.value)}
-                    inputMode="numeric"
-                    placeholder="22"
-                    className={cn(settingInputClass, "max-w-28")}
-                  />
-                </SettingRow>
-                <SettingRow label="Username" htmlFor="mig-user">
-                  <input
-                    id="mig-user"
-                    value={form.username}
-                    onChange={(e) => set("username", e.target.value)}
-                    placeholder="root"
-                    required
-                    autoComplete="off"
-                    spellCheck={false}
-                    className={settingInputClass}
-                  />
-                </SettingRow>
-                <SettingRow label="Label" htmlFor="mig-label">
-                  <input
-                    id="mig-label"
-                    value={form.label}
-                    onChange={(e) => set("label", e.target.value)}
-                    placeholder="old.example.com (optional)"
-                    maxLength={200}
-                    className={settingInputClass}
-                  />
-                </SettingRow>
-              </SettingsTable>
-            </div>
-          </PageSection>
-
-          <PageSection title="Authentication" description="How Deplogram authenticates to the source server.">
-            <div className="rounded-2xl border border-border/70 bg-card p-1.5">
-              <SettingsTable>
-                <SettingRow label="Method">
-                  <Segmented
-                    label="SSH authentication method"
-                    value={authMethod}
-                    onChange={setAuthMethod}
-                    options={[
-                      { value: "ssh-key", label: "SSH key" },
-                      { value: "ssh-password", label: "Password" },
-                    ]}
-                  />
-                </SettingRow>
-
-                {authMethod === "ssh-key" ? (
-                  <>
-                    <SettingRow label="Private key" htmlFor="mig-private-key">
-                      <textarea
-                        id="mig-private-key"
-                        value={form.privateKey}
-                        onChange={(e) => set("privateKey", e.target.value)}
-                        placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                        rows={5}
-                        autoComplete="off"
-                        spellCheck={false}
-                        className="surface-sunken min-h-36 w-full resize-y rounded-xl px-3 py-2.5 font-mono text-xs outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
-                      />
-                    </SettingRow>
-                    <SettingRow label="Passphrase" htmlFor="mig-passphrase">
-                      <input
-                        id="mig-passphrase"
-                        type="password"
-                        value={form.passphrase}
-                        onChange={(e) => set("passphrase", e.target.value)}
-                        autoComplete="new-password"
-                        placeholder="Optional key passphrase"
-                        className={settingInputClass}
-                      />
-                    </SettingRow>
-                  </>
-                ) : (
-                  <SettingRow label="SSH password" htmlFor="mig-password">
-                    <div className="grid w-full gap-1">
-                      <input
-                        id="mig-password"
-                        type="password"
-                        value={form.password}
-                        onChange={(e) => set("password", e.target.value)}
-                        autoComplete="new-password"
-                        placeholder="Temporary SSH password"
-                        className={settingInputClass}
-                      />
-                      <p className="px-2 text-xs text-muted-foreground">
-                        Prefer a short-lived password or temporary user when an SSH key isn&apos;t available.
-                      </p>
-                    </div>
+        <form onSubmit={submit} className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_21rem]">
+          <div className="grid min-w-0 grid-cols-1 gap-6">
+            <PageSection title="Source server" description="Enter the connection details for your current server.">
+              <div className="rounded-2xl border border-border/70 bg-card p-1.5">
+                <SettingsTable>
+                  <SettingRow label="Name" htmlFor="mig-name">
+                    <input
+                      id="mig-name"
+                      value={form.name}
+                      onChange={(e) => set("name", e.target.value)}
+                      placeholder="Old production server (optional)"
+                      maxLength={80}
+                      className={cn(settingInputClass, "font-sans")}
+                    />
                   </SettingRow>
-                )}
-              </SettingsTable>
-            </div>
-          </PageSection>
+                  <SettingRow label="Host" htmlFor="mig-host">
+                    <input
+                      id="mig-host"
+                      value={form.sourceHost}
+                      onChange={(e) => set("sourceHost", e.target.value)}
+                      placeholder="203.0.113.10"
+                      required
+                      autoComplete="off"
+                      spellCheck={false}
+                      className={settingInputClass}
+                    />
+                  </SettingRow>
+                  <SettingRow label="SSH port" htmlFor="mig-port">
+                    <input
+                      id="mig-port"
+                      value={form.sourcePort}
+                      onChange={(e) => set("sourcePort", e.target.value)}
+                      inputMode="numeric"
+                      placeholder="22"
+                      className={cn(settingInputClass, "max-w-28")}
+                    />
+                  </SettingRow>
+                  <SettingRow label="Username" htmlFor="mig-user">
+                    <input
+                      id="mig-user"
+                      value={form.username}
+                      onChange={(e) => set("username", e.target.value)}
+                      placeholder="root"
+                      required
+                      autoComplete="off"
+                      spellCheck={false}
+                      className={settingInputClass}
+                    />
+                  </SettingRow>
+                  <SettingRow label="Label" htmlFor="mig-label">
+                    <input
+                      id="mig-label"
+                      value={form.label}
+                      onChange={(e) => set("label", e.target.value)}
+                      placeholder="old.example.com (optional)"
+                      maxLength={200}
+                      className={settingInputClass}
+                    />
+                  </SettingRow>
+                </SettingsTable>
+              </div>
+            </PageSection>
 
-          <PageSection title="Destination" description="Optional — you can also pick a running instance after discovery.">
-            <div className="rounded-2xl border border-border/70 bg-card p-1.5">
-              <SettingsTable>
-                <SettingRow label="Instance">
-                  <Select
-                    value={form.destinationInstanceId}
-                    onValueChange={(value) => set("destinationInstanceId", value ?? "")}
-                    disabled={createMigration.isPending}
-                  >
-                    <SelectTrigger size="sm" className="w-full max-w-sm">
-                      <SelectValue>
-                        {selectedDestination
-                          ? `${selectedDestination.hostname || selectedDestination.id} — ${selectedDestination.image || "instance"}`
-                          : "Choose during assessment"}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="">Choose during assessment</SelectItem>
-                      {runningInstances.map((instance) => (
-                        <SelectItem key={instance.id} value={instance.id}>
-                          {instance.hostname || instance.id} — {instance.image || "instance"}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </SettingRow>
-              </SettingsTable>
-            </div>
-          </PageSection>
+            <PageSection title="Authentication" description="Choose how Deplogram should sign in to the source server.">
+              <div className="rounded-2xl border border-border/70 bg-card p-1.5">
+                <SettingsTable>
+                  <SettingRow label="Method">
+                    <Segmented
+                      label="SSH authentication method"
+                      value={authMethod}
+                      onChange={setAuthMethod}
+                      options={[
+                        { value: "ssh-key", label: "SSH key" },
+                        { value: "ssh-password", label: "Password" },
+                      ]}
+                    />
+                  </SettingRow>
 
-          <Callout tone="info" icon="lock" title="Encrypted at rest, read-only discovery">
-            Credentials are encrypted, never shown again, and wiped when the migration finishes. We never modify DNS or stop your source server.
-          </Callout>
+                  {authMethod === "ssh-key" ? (
+                    <>
+                      <SettingRow label="Private key" htmlFor="mig-private-key">
+                        <textarea
+                          id="mig-private-key"
+                          value={form.privateKey}
+                          onChange={(e) => set("privateKey", e.target.value)}
+                          placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                          rows={5}
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="surface-sunken min-h-36 w-full resize-y rounded-xl px-3 py-2.5 font-mono text-xs outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+                        />
+                      </SettingRow>
+                      <SettingRow label="Passphrase" htmlFor="mig-passphrase">
+                        <input
+                          id="mig-passphrase"
+                          type="password"
+                          value={form.passphrase}
+                          onChange={(e) => set("passphrase", e.target.value)}
+                          autoComplete="new-password"
+                          placeholder="Optional key passphrase"
+                          className={settingInputClass}
+                        />
+                      </SettingRow>
+                    </>
+                  ) : (
+                    <SettingRow label="SSH password" htmlFor="mig-password">
+                      <div className="grid w-full gap-1">
+                        <input
+                          id="mig-password"
+                          type="password"
+                          value={form.password}
+                          onChange={(e) => set("password", e.target.value)}
+                          autoComplete="new-password"
+                          placeholder="Temporary SSH password"
+                          className={settingInputClass}
+                        />
+                        <p className="px-2 text-xs text-muted-foreground">
+                          Prefer a short-lived password or temporary user when an SSH key isn&apos;t available.
+                        </p>
+                      </div>
+                    </SettingRow>
+                  )}
+                </SettingsTable>
+              </div>
+            </PageSection>
 
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-
-          <div className="surface-sunken flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/60 px-4 py-3">
-            <Link href="/dashboard/migrations" className={buttonVariants({ variant: "ghost" })}>
-              Cancel
-            </Link>
-            <Button type="submit" loading={createMigration.isPending} disabled={createMigration.isPending}>
-              <Icon name="arrow-up-right" /> Create migration
-            </Button>
+            <PageSection title="Destination" description="Choose a running instance now or decide after discovery.">
+              <div className="rounded-2xl border border-border/70 bg-card p-1.5">
+                <SettingsTable>
+                  <SettingRow label="Instance">
+                    <Select
+                      value={form.destinationInstanceId}
+                      onValueChange={(value) => set("destinationInstanceId", value ?? "")}
+                      disabled={createMigration.isPending}
+                    >
+                      <SelectTrigger size="sm" className="w-full max-w-sm">
+                        <SelectValue>
+                          {selectedDestination
+                            ? `${selectedDestination.hostname || selectedDestination.id} — ${selectedDestination.image || "instance"}`
+                            : "Choose during assessment"}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="">Choose during assessment</SelectItem>
+                        {runningInstances.map((instance) => (
+                          <SelectItem key={instance.id} value={instance.id}>
+                            {instance.hostname || instance.id} — {instance.image || "instance"}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </SettingRow>
+                </SettingsTable>
+              </div>
+            </PageSection>
           </div>
+
+          <aside className="grid min-w-0 grid-cols-1 gap-4 overflow-hidden rounded-2xl border border-border/70 bg-card p-4 shadow-sm xl:sticky xl:top-6">
+            <div className="workspace-grid surface-band -mx-4 -mt-4 flex items-center justify-between border-b border-border/70 px-5 py-2">
+              <h2 className="text-base font-medium tracking-tight">Migration plan</h2>
+              <ServerStack className="w-24" />
+            </div>
+            <dl className="surface-raised grid gap-4 rounded-xl p-4 text-sm">
+              {[
+                ["Source", form.sourceHost.trim() || "Enter a host or IP"],
+                ["Authentication", authMethod === "ssh-key" ? "SSH key" : "Password"],
+                ["Destination", selectedDestination?.hostname || selectedDestination?.id || "Choose during assessment"],
+              ].map(([label, value]) => (
+                <div key={label} className="grid gap-0.5">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="font-medium [overflow-wrap:anywhere]">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="grid gap-1">
+              <h3 className="flex items-center gap-2 text-sm font-medium"><Icon name="lock" size="xs" className="text-brand-ink" /> Read-only discovery</h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">Discovery checks your server without changing files or DNS. You approve the transfer separately.</p>
+            </div>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+              <Link href="/dashboard/migrations" className={buttonVariants({ variant: "ghost" })}>
+                Cancel
+              </Link>
+              <Button type="submit" loading={createMigration.isPending} disabled={createMigration.isPending}>
+                <Icon name="arrow-up-right" /> Create migration
+              </Button>
+            </div>
+          </aside>
         </form>
       )}
     </Page>

@@ -9,8 +9,8 @@ export const metadata: Metadata = {
 
 export default function SecuritySettingsPage() {
   return (
-    <Page width="narrow">
-      <PageHeader title="Security" description="Your password, two-factor, and the devices signed in to your account." />
+    <Page width="narrow" className="pt-5 sm:pt-6">
+      <PageHeader title="Security" description="Your password, two-factor authentication, and active sessions." />
       <SecuritySettings />
     </Page>
   )

@@ -12,8 +12,8 @@ export default async function GitSettingsPage({ searchParams }: {
 }) {
   const { connected, error } = await searchParams
   return (
-    <Page width="narrow">
-      <PageHeader title="Git connections" description="The GitHub account your projects deploy from." />
+    <Page width="narrow" className="pt-5 sm:pt-6">
+      <PageHeader title="Git connections" description="Connect your GitHub account, manage installations, and sync repositories." />
       <GitSettings result={error ? "error" : connected === "1" ? "connected" : undefined} />
     </Page>
   )

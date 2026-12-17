@@ -5,27 +5,32 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 
 import { cn } from "@/lib/utils"
-import { formatBytes, formatRelativeTime, formatStorageBytes } from "@/lib/format"
-import { ApiError, API_URL } from "@/lib/api-client"
-import { useUsage } from "@/features/usage/usage"
+import { formatBytes, formatRelativeTime } from "@/lib/format"
+import { ApiError } from "@/lib/api-client"
 import {
+  defaultDirectionForSort,
+  downloadStorageFile,
   kindMeta,
   kindOf,
   linkExpiries,
+  matchesFilter,
+  resolveShareUrl,
   sortItems,
+  storageFilters,
   storageSorts,
   typeLabel,
   useCreateLink,
   useDeleteItems,
+  useMoveItems,
   useSetPublic,
   useStorageList,
   useStorageSearch,
   type LinkExpiry,
+  type SortDirection,
+  type StorageFilter,
   type StorageItem,
   type StorageSort,
 } from "@/features/storage/storage"
-import { chartColor, limitTone, type ChartColor } from "@/components/charts"
-import { useEntered } from "@/components/charts/meters"
 import { notify, useConfirm } from "@/components/feedback"
 import { useStorage } from "@/features/storage/components/storage-context"
 import { MoveDialog, NewFolderDialog, RenameDialog } from "@/features/storage/components/storage-dialogs"
@@ -35,7 +40,8 @@ import { FilePreview, previewKindOf } from "@/features/storage/components/file-p
 import { useRegisterCommands } from "@/components/command-palette/command-palette-provider"
 import type { CommandSource } from "@/components/command-palette/types"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { FolderShape } from "@/components/shared/folder-shape"
+import { FolderMark, StorageStack } from "./storage-art"
+import { StorageUsageBar } from "./storage-usage-bar"
 import { Icon } from "@/components/shared/icon"
 import { Segmented } from "@/components/shared/segmented"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -43,7 +49,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -58,17 +63,16 @@ import { ErrorState } from "@/components/app-shell/error-state"
 import { useLocalPreference } from "@/hooks/use-local-preference"
 
 /**
- * Storage: the workspace's private drive. Folders are pages (the path is in the URL, so a folder
- * can be bookmarked or shared with the team); search, sort and the selected file are URL params;
- * the layout (grid or list) is remembered on this device. Selecting a file opens its details
- * beside the list — or as a sheet on smaller screens — with its preview and a link that expires.
- * Drop files anywhere on the page to upload them here; tick items to move or delete several.
- * Keys: Delete, F2 (rename), ⌘A / Ctrl+A (select all), Esc. A folder can be made public; its
- * files then have permanent addresses instead of expiring links.
+ * Storage browser: private workspace drive with URL-synced path, search, filter, sort, and
+ * selected file; grid & list layouts; Shift+click range selection; internal drag-and-drop onto
+ * folders/breadcrumbs to move; OS file/folder drops and Ctrl+V paste uploads; lightbox preview
+ * navigation; and expiring/public sharing links.
  */
 
 const VIEWS = ["grid", "list"] as const
 const SORTS = storageSorts.map((s) => s.value)
+const FILTERS = storageFilters.map((f) => f.value)
+const DRAG_MIME = "application/x-deplogram-storage"
 
 export const folderHref = (path: string) => `/dashboard/storage${path ? `/${path.split("/").map(encodeURIComponent).join("/")}` : ""}`
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "")
@@ -83,6 +87,10 @@ export function StorageBrowser({ path }: { path: string }) {
   const q = params.get("q") ?? ""
   const sortParam = params.get("sort") as StorageSort | null
   const sort: StorageSort = sortParam && SORTS.includes(sortParam) ? sortParam : "name"
+  const dirParam = params.get("dir") as SortDirection | null
+  const dir: SortDirection = dirParam === "asc" || dirParam === "desc" ? dirParam : defaultDirectionForSort(sort)
+  const filterParam = params.get("kind") as StorageFilter | null
+  const filter: StorageFilter = filterParam && FILTERS.includes(filterParam) ? filterParam : "all"
   const selectedPath = params.get("file")
 
   const setParams = React.useCallback(
@@ -102,115 +110,254 @@ export function StorageBrowser({ path }: { path: string }) {
   const search = useStorageSearch(q)
   const searching = q.length > 0
   const source = searching ? search : list
-  const items = React.useMemo(() => sortItems(source.data?.items ?? [], sort), [source.data, sort])
-  const selected = selectedPath ? (items.find((i) => i.path === selectedPath) ?? null) : null
-  const select = (item: StorageItem | null) => setParams({ file: item?.path ?? null })
 
-  const { upload, pickFiles, setNewFolderOpen } = useStorage()
+  const allSorted = React.useMemo(() => sortItems(source.data?.items ?? [], sort, dir), [source.data, sort, dir])
+  const items = React.useMemo(() => (filter === "all" ? allSorted : allSorted.filter((i) => matchesFilter(i, filter))), [allSorted, filter])
+  const filesOnly = React.useMemo(() => items.filter((i) => i.kind === "file"), [items])
+
+  const selected = selectedPath ? (items.find((i) => i.path === selectedPath) ?? null) : null
+  const select = React.useCallback((item: StorageItem | null) => setParams({ file: item?.path ?? null }), [setParams])
+
+  const { upload, uploadDroppedItems, pickFiles, pickFolder, setNewFolderOpen } = useStorage()
   const confirm = useConfirm()
   const deleteItems = useDeleteItems()
+  const moveItems = useMoveItems()
+  const createLink = useCreateLink()
+
   const [checked, setChecked] = React.useState<ReadonlySet<string>>(new Set())
+  const lastToggledRef = React.useRef<string | null>(null)
   const [renaming, setRenaming] = React.useState<StorageItem | null>(null)
   const [moving, setMoving] = React.useState<StorageItem[] | null>(null)
-  // A new folder or search starts with nothing ticked.
-  React.useEffect(() => setChecked(new Set()), [path, q])
-  const toggle = (item: StorageItem) =>
-    setChecked((prev) => {
-      const next = new Set(prev)
-      if (next.has(item.path)) next.delete(item.path)
-      else next.add(item.path)
-      return next
-    })
-  const checkedItems = items.filter((i) => checked.has(i.path))
+  const [previewing, setPreviewing] = React.useState<StorageItem | null>(null)
+  const [dropTarget, setDropTarget] = React.useState<string | null>(null)
+  const [draggingExternal, setDraggingExternal] = React.useState(false)
+  const dragDepth = React.useRef(0)
 
-  const requestDelete = (targets: StorageItem[]) => {
-    const folders = targets.filter((t) => t.kind === "folder")
-    const bytes = targets.reduce((sum, t) => sum + t.size, 0)
-    const one = targets.length === 1 ? targets[0] : null
-    void confirm({
-      title: one ? `Delete “${one.name}”?` : `Delete ${targets.length} items?`,
-      description: [
-        folders.length ? (one ? "The folder is deleted with everything inside it." : "Folders are deleted with everything inside them.") : null,
-        `This frees ${formatBytes(bytes)} and can't be undone. Shared links stop working.`,
-      ]
-        .filter(Boolean)
-        .join(" "),
-      confirmLabel: one ? `Delete ${one.kind === "folder" ? "folder" : "file"}` : `Delete ${targets.length} items`,
-      tone: "destructive",
-      action: async () => {
-        await deleteItems.mutateAsync(targets.map((t) => t.path))
-        if (selected && targets.some((t) => t.path === selected.path)) select(null)
-        setChecked(new Set())
-        notify.success(one ? `“${one.name}” was deleted` : `${targets.length} items deleted`)
-      },
-    })
-  }
-  const itemMenu = (item: StorageItem) => (
-    <ItemMenu
-      item={item}
-      onDetails={() => select(item)}
-      onRename={() => setRenaming(item)}
-      onMove={() => setMoving([item])}
-      onDelete={() => requestDelete([item])}
-      onTogglePublic={() => togglePublic(item.path, !item.public)}
-    />
+  // Clear checked selections on folder or search change.
+  React.useEffect(() => {
+    setChecked(new Set())
+    lastToggledRef.current = null
+  }, [path, q])
+
+  const toggle = React.useCallback(
+    (item: StorageItem, shiftKey = false) => {
+      setChecked((prev) => {
+        const next = new Set(prev)
+        if (shiftKey && lastToggledRef.current) {
+          const a = items.findIndex((i) => i.path === lastToggledRef.current)
+          const b = items.findIndex((i) => i.path === item.path)
+          if (a !== -1 && b !== -1) {
+            const [start, end] = a < b ? [a, b] : [b, a]
+            const shouldSelect = !prev.has(item.path)
+            for (let idx = start; idx <= end; idx++) {
+              if (shouldSelect) next.add(items[idx].path)
+              else next.delete(items[idx].path)
+            }
+            return next
+          }
+        }
+        if (next.has(item.path)) next.delete(item.path)
+        else next.add(item.path)
+        lastToggledRef.current = item.path
+        return next
+      })
+    },
+    [items]
   )
 
-  // Drag files over the page to upload them into this folder.
-  const [dragging, setDragging] = React.useState(false)
-  const dragDepth = React.useRef(0)
-  const hasFiles = (event: React.DragEvent) => event.dataTransfer.types.includes("Files")
+  const checkedItems = React.useMemo(() => items.filter((i) => checked.has(i.path)), [items, checked])
+
+  const setSortColumn = (col: StorageSort) => {
+    if (sort === col) {
+      const nextDir = dir === "asc" ? "desc" : "asc"
+      setParams({ dir: nextDir === defaultDirectionForSort(col) ? null : nextDir })
+    } else {
+      setParams({ sort: col === "name" ? null : col, dir: null })
+    }
+  }
+
+  const requestDelete = React.useCallback(
+    (targets: StorageItem[]) => {
+      const folders = targets.filter((t) => t.kind === "folder")
+      const bytes = targets.reduce((sum, t) => sum + t.size, 0)
+      const one = targets.length === 1 ? targets[0] : null
+      void confirm({
+        title: one ? `Delete “${one.name}”?` : `Delete ${targets.length} items?`,
+        description: [
+          folders.length ? (one ? "The folder is deleted with everything inside it." : "Folders are deleted with everything inside them.") : null,
+          `This frees ${formatBytes(bytes)} and can't be undone. Shared links stop working.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        confirmLabel: one ? `Delete ${one.kind === "folder" ? "folder" : "file"}` : `Delete ${targets.length} items`,
+        tone: "destructive",
+        action: async () => {
+          await deleteItems.mutateAsync(targets.map((t) => t.path))
+          if (selected && targets.some((t) => t.path === selected.path)) select(null)
+          if (previewing && targets.some((t) => t.path === previewing.path)) setPreviewing(null)
+          setChecked(new Set())
+          notify.success(one ? `“${one.name}” was deleted` : `${targets.length} items deleted`)
+        },
+      })
+    },
+    [confirm, deleteItems, previewing, select, selected]
+  )
+
+  const quickCopyLink = React.useCallback(
+    async (item: StorageItem) => {
+      if (item.kind !== "file") return
+      if (item.publicUrl) {
+        const url = resolveShareUrl(item.publicUrl)
+        try {
+          await navigator.clipboard.writeText(url)
+          notify.success("Public URL copied", { description: "Permanent link copied to clipboard." })
+        } catch {
+          notify.error(new Error("Your browser blocked copying."), { title: "Couldn't copy" })
+        }
+        return
+      }
+      try {
+        const created = await createLink.mutateAsync({ path: item.path, expiresIn: "1d" })
+        const url = resolveShareUrl(created.url)
+        await navigator.clipboard.writeText(url)
+        notify.success("24h share link copied", { description: `Expires ${expiryFormat.format(new Date(created.expiresAt))}.` })
+      } catch (caught) {
+        notify.error(caught, { title: "Couldn't create link" })
+      }
+    },
+    [createLink]
+  )
+
+  const quickDownload = React.useCallback(async (item: StorageItem) => {
+    if (item.kind !== "file") return
+    try {
+      await downloadStorageFile(item)
+    } catch (caught) {
+      notify.error(caught, { title: "Couldn't download file" })
+    }
+  }, [])
+
+  // ── Public folders ──────────────────────────────────────────────────────────
+  const setPublic = useSetPublic()
+  const togglePublic = React.useCallback(
+    (folderPath: string, makePublic: boolean) => {
+      const name = folderPath.split("/").pop() || "Storage"
+      void confirm({
+        title: makePublic ? `Make “${name}” public?` : `Make “${name}” private?`,
+        description: makePublic
+          ? "Anyone with a file's address can open every file in this folder and its subfolders — including files added later. Addresses never expire."
+          : "Public addresses stop working right away. Share files with links that expire instead.",
+        confirmLabel: makePublic ? "Make public" : "Make private",
+        tone: makePublic ? "destructive" : "default",
+        icon: makePublic ? "network" : "shield",
+        action: async () => {
+          await setPublic.mutateAsync({ path: folderPath, public: makePublic })
+          notify.success(makePublic ? `“${name}” is public` : `“${name}” is private`)
+        },
+      })
+    },
+    [confirm, setPublic]
+  )
+
+  // ── Internal drag-and-drop move ─────────────────────────────────────────────
+  const startInternalDrag = (event: React.DragEvent, item: StorageItem) => {
+    const paths = checked.has(item.path) && checkedItems.length > 0 ? checkedItems.map((i) => i.path) : [item.path]
+    event.dataTransfer.setData(DRAG_MIME, JSON.stringify(paths))
+    event.dataTransfer.effectAllowed = "move"
+  }
+
+  const canDropInternalInto = (event: React.DragEvent, folderPath: string) => {
+    if (!event.dataTransfer.types.includes(DRAG_MIME)) return false
+    return true
+  }
+
+  const handleInternalDrop = async (event: React.DragEvent, targetFolder: string) => {
+    const raw = event.dataTransfer.getData(DRAG_MIME)
+    setDropTarget(null)
+    if (!raw) return
+    event.preventDefault()
+    event.stopPropagation()
+    let paths: string[] = []
+    try {
+      paths = JSON.parse(raw) as string[]
+    } catch {
+      return
+    }
+    const valid = paths.filter((p) => {
+      if (parentOf(p) === targetFolder) return false
+      if (targetFolder === p || targetFolder.startsWith(`${p}/`)) return false
+      return true
+    })
+    if (valid.length === 0) return
+    try {
+      const { moved } = await moveItems.mutateAsync({ paths: valid, to: targetFolder })
+      if (moved > 0) {
+        setChecked(new Set())
+        if (selected && valid.includes(selected.path)) select(null)
+        notify.success(
+          valid.length === 1 ? `Moved to ${targetFolder ? `/${targetFolder}` : "Storage"}` : `Moved ${moved} items to ${targetFolder ? `/${targetFolder}` : "Storage"}`
+        )
+      }
+    } catch (caught) {
+      notify.error(caught, { title: "Couldn't move items" })
+    }
+  }
+
+  // ── External OS file/folder drag-and-drop ───────────────────────────────────
+  const hasOsFiles = (event: React.DragEvent) => event.dataTransfer.types.includes("Files") && !event.dataTransfer.types.includes(DRAG_MIME)
   const dropProps = searching
     ? {}
     : {
         onDragEnter: (event: React.DragEvent) => {
-          if (!hasFiles(event)) return
+          if (!hasOsFiles(event)) return
           event.preventDefault()
           dragDepth.current++
-          setDragging(true)
+          setDraggingExternal(true)
         },
         onDragOver: (event: React.DragEvent) => {
-          if (hasFiles(event)) event.preventDefault()
+          if (hasOsFiles(event)) event.preventDefault()
         },
         onDragLeave: () => {
+          if (dragDepth.current === 0) return
           dragDepth.current = Math.max(0, dragDepth.current - 1)
-          if (dragDepth.current === 0) setDragging(false)
+          if (dragDepth.current === 0) setDraggingExternal(false)
         },
         onDrop: (event: React.DragEvent) => {
-          if (!hasFiles(event)) return
+          if (!hasOsFiles(event)) return
           event.preventDefault()
           dragDepth.current = 0
-          setDragging(false)
-          upload([...event.dataTransfer.files], path)
+          setDraggingExternal(false)
+          if (event.dataTransfer.items?.length) {
+            void uploadDroppedItems(event.dataTransfer.items, path)
+          } else {
+            upload([...event.dataTransfer.files], path)
+          }
         },
       }
-  const viewProps = { checked, onToggle: toggle, menu: itemMenu, anyChecked: checked.size > 0 }
 
-  // ── Public folders ──────────────────────────────────────────────────────────
-  const setPublic = useSetPublic()
-  const togglePublic = (folderPath: string, makePublic: boolean) => {
-    const name = folderPath.split("/").pop() || "Storage"
-    void confirm({
-      title: makePublic ? `Make “${name}” public?` : `Make “${name}” private?`,
-      description: makePublic
-        ? "Anyone with a file's address can open every file in this folder and its subfolders — including files added later. Addresses never expire."
-        : "Public addresses stop working right away. Share files with links that expire instead.",
-      confirmLabel: makePublic ? "Make public" : "Make private",
-      tone: makePublic ? "destructive" : "default",
-      icon: makePublic ? "network" : "shield",
-      action: async () => {
-        await setPublic.mutateAsync({ path: folderPath, public: makePublic })
-        notify.success(makePublic ? `“${name}” is public` : `“${name}” is private`)
-      },
-    })
-  }
+  // ── Paste files/screenshots directly into current folder ────────────────────
+  React.useEffect(() => {
+    if (searching) return
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest("input, textarea, select, [contenteditable=true], .monaco-editor")) return
+      if (document.querySelector('[data-slot="dialog-content"], [data-slot="sheet-content"]')) return
+      const files = [...(event.clipboardData?.files ?? [])]
+      if (files.length === 0) return
+      event.preventDefault()
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)
+      const renamed = files.map((file, idx) =>
+        file.name === "image.png" ? new File([file], `pasted-image-${stamp}${files.length > 1 ? `-${idx + 1}` : ""}.png`, { type: file.type }) : file
+      )
+      upload(renamed, path)
+    }
+    window.addEventListener("paste", onPaste)
+    return () => window.removeEventListener("paste", onPaste)
+  }, [path, searching, upload])
 
-  // ── Preview, large ──────────────────────────────────────────────────────────
-  const [previewing, setPreviewing] = React.useState<StorageItem | null>(null)
-
-  // ── Keyboard: Delete, F2, ⌘A / Ctrl+A, Esc (not while typing or in a dialog) ──
-  const keys = React.useRef({ checkedItems, selected, items, requestDelete, setRenaming, setChecked, select })
-  keys.current = { checkedItems, selected, items, requestDelete, setRenaming, setChecked, select }
+  // ── Keyboard shortcuts ──────────────────────────────────────────────────────
+  const keys = React.useRef({ checkedItems, selected, items, requestDelete, setRenaming, setChecked, select, setPreviewing })
+  keys.current = { checkedItems, selected, items, requestDelete, setRenaming, setChecked, select, setPreviewing }
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target instanceof Element ? event.target : null
@@ -227,6 +374,23 @@ export function StorageBrowser({ path }: { path: string }) {
       } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a" && k.items.length) {
         event.preventDefault()
         k.setChecked(new Set(k.items.map((i) => i.path)))
+      } else if (event.key === "Enter" && k.selected && k.selected.kind === "file" && !target?.closest("a, button")) {
+        event.preventDefault()
+        k.setPreviewing(k.selected)
+      } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && k.items.length) {
+        const selectable = k.items.filter((i) => i.kind === "file")
+        if (selectable.length === 0) return
+        event.preventDefault()
+        const idx = k.selected ? selectable.findIndex((i) => i.path === k.selected?.path) : -1
+        const nextIdx =
+          event.key === "ArrowDown"
+            ? idx < selectable.length - 1
+              ? idx + 1
+              : 0
+            : idx > 0
+              ? idx - 1
+              : selectable.length - 1
+        k.select(selectable[nextIdx])
       } else if (event.key === "Escape") {
         if (k.checkedItems.length) k.setChecked(new Set())
         else if (k.selected) k.select(null)
@@ -236,70 +400,182 @@ export function StorageBrowser({ path }: { path: string }) {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
-  // ── ⌘K: act on this folder ──────────────────────────────────────────────────
+  // ── ⌘K commands ─────────────────────────────────────────────────────────────
   const here = path ? `/${path}` : "Storage"
   const commands = React.useMemo<CommandSource>(
     () => ({
       commands: [
         { id: "storage-upload-here", label: `Upload files to ${here}`, group: "This folder", kind: "action", icon: "upload", keywords: ["storage", "add", "file"], perform: pickFiles },
+        { id: "storage-upload-folder-here", label: `Upload folder to ${here}`, group: "This folder", kind: "action", icon: "folder", keywords: ["storage", "directory", "folder"], perform: pickFolder },
         { id: "storage-new-folder-here", label: `New folder in ${here}`, group: "This folder", kind: "action", icon: "folder-plus", keywords: ["storage", "create"], perform: () => setNewFolderOpen(true) },
       ],
     }),
-    [here, pickFiles, setNewFolderOpen]
+    [here, pickFiles, pickFolder, setNewFolderOpen]
   )
   useRegisterCommands("storage-here", commands)
 
+  const itemMenu = (item: StorageItem) => (
+    <ItemMenu
+      item={item}
+      onDetails={() => select(item)}
+      onPreview={() => setPreviewing(item)}
+      onCopyLink={() => void quickCopyLink(item)}
+      onDownload={() => void quickDownload(item)}
+      onRename={() => setRenaming(item)}
+      onMove={() => setMoving([item])}
+      onDelete={() => requestDelete([item])}
+      onTogglePublic={() => togglePublic(item.path, !item.public)}
+    />
+  )
+
+  const viewProps = {
+    checked,
+    onToggle: toggle,
+    menu: itemMenu,
+    anyChecked: checked.size > 0,
+    onDragStartItem: startInternalDrag,
+    dropTarget,
+    setDropTarget,
+    canDropInternalInto,
+    onDropInternalInto: handleInternalDrop,
+    onPreview: setPreviewing,
+    onCopyLink: quickCopyLink,
+    onDownload: quickDownload,
+  }
+
+  // Visible category pills based on items present in current view.
+  const visibleFilters = React.useMemo(
+    () =>
+      storageFilters
+        .map((f) => ({
+          ...f,
+          count: f.value === "all" ? allSorted.length : allSorted.filter((item) => matchesFilter(item, f.value)).length,
+        }))
+        .filter((f) => f.value === "all" || f.value === filter || f.count > 0),
+    [allSorted, filter]
+  )
+
+  const changeFilter = (kind: string) => setParams({ kind: kind === "all" ? null : kind, file: null })
+  const allChecked = items.length > 0 && checkedItems.length === items.length
   const isMobile = useIsMobile()
 
   return (
-    <div className="grid gap-5">
-      <UsageStrip />
-
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <Breadcrumbs path={path} />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <SearchBox value={q} onChange={(value) => setParams({ q: value || null, file: null })} />
-          <SortMenu value={sort} onChange={(value) => setParams({ sort: value === "name" ? null : value })} />
-          <Segmented
-            label="Layout"
-            size="sm"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "grid", label: <LayoutLabel icon="grid" text="Grid" /> },
-              { value: "list", label: <LayoutLabel icon="list" text="List" /> },
-            ]}
+    <div className="relative grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_20rem]" {...dropProps}>
+      <div className="@container grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+        {/* Top toolbar: breadcrumbs + search, sort & layout */}
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+          <Breadcrumbs
+            path={path}
+            dropTarget={dropTarget}
+            setDropTarget={setDropTarget}
+            canDrop={canDropInternalInto}
+            onDropInto={handleInternalDrop}
+            isPublic={!searching && Boolean(list.data?.public)}
           />
-        </div>
-      </div>
-
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section aria-label={searching ? "Search results" : "Files"} className="relative min-w-0" {...dropProps}>
-          {dragging && (
-            <div className="pointer-events-none absolute -inset-2 z-20 grid place-items-center rounded-2xl border-2 border-dashed border-brand/60 bg-brand/5">
-              <p className="flex items-center gap-2 rounded-full bg-popover px-4 py-2 text-sm font-medium ring-1 ring-border">
-                <Icon name="upload" className="text-brand-ink" /> Drop to upload to {path ? `/${path}` : "Storage"}
-              </p>
+          {allSorted.length > 0 && (
+            <div className="@min-[690px]:hidden">
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button size="sm" variant="outline" />}>
+                  <span className="sr-only">Filter by type</span>
+                  {filter === "all" ? "All types" : visibleFilters.find((f) => f.value === filter)?.label}
+                  <Icon name="chevron-down" size="xs" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuRadioGroup value={filter} onValueChange={changeFilter}>
+                    <DropdownMenuLabel>File type</DropdownMenuLabel>
+                    {visibleFilters.map((f) => (
+                      <DropdownMenuRadioItem key={f.value} value={f.value} closeOnClick>
+                        {f.label} <span className="ml-auto text-xs text-muted-foreground">{f.count}</span>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           )}
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 @min-[690px]:w-auto">
+            <SearchBox value={q} onChange={(value) => setParams({ q: value || null, file: null })} />
+            <SortMenu value={sort} direction={dir} onChange={setSortColumn} />
+            <Segmented
+              label="Layout"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "grid", label: <LayoutLabel icon="grid" text="Grid" /> },
+                { value: "list", label: <LayoutLabel icon="list" text="List" /> },
+              ]}
+            />
+          </div>
+        </div>
+
+        {/* File type filters */}
+        {allSorted.length > 0 && (
+          <div className="hidden min-w-0 flex-wrap items-center gap-x-4 border-b border-border/75 @min-[690px]:flex" role="group" aria-label="Filter items by type">
+            {visibleFilters.map((f) => {
+              const active = filter === f.value
+              return (
+                <button
+                  key={f.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => changeFilter(f.value)}
+                  className={cn(
+                    "inline-flex h-10 shrink-0 items-center gap-1.5 border-b-2 text-[0.8125rem] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    active
+                      ? "border-brand text-foreground"
+                      : "border-transparent text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <span>{f.label}</span>
+                  <span className={cn("rounded-md px-1.5 py-px text-[0.6875rem] tabular-nums", active ? "bg-brand/10 text-brand-ink" : "bg-muted text-muted-foreground")}>
+                    {f.count}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        <section aria-label={searching ? "Search results" : "Files"} className="min-w-0">
+          {draggingExternal && (
+            <div className="pointer-events-none fixed inset-4 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-brand/70 bg-background/80 backdrop-blur-sm">
+              <div className="surface-raised grid justify-items-center gap-2 rounded-2xl px-6 py-5 text-center shadow-xl">
+                <span className="grid size-11 place-items-center rounded-full bg-brand/15 text-brand-ink">
+                  <Icon name="upload" size="md" />
+                </span>
+                <p className="text-sm font-medium">Drop files or folders to upload</p>
+                <p className="font-mono text-xs text-muted-foreground">Destination: {here}</p>
+              </div>
+            </div>
+          )}
+
           {!searching && list.data?.public && (
             <PublicNotice here={path} from={list.data.publicFrom} onMakePrivate={() => list.data?.publicFrom && togglePublic(list.data.publicFrom, false)} />
           )}
+
           {checkedItems.length > 0 && (
             <BulkBar
               count={checkedItems.length}
-              allChecked={checkedItems.length === items.length}
+              totalBytes={checkedItems.reduce((sum, i) => sum + i.size, 0)}
+              allChecked={allChecked}
               onAll={() => setChecked(new Set(items.map((i) => i.path)))}
               onClear={() => setChecked(new Set())}
               onMove={() => setMoving(checkedItems)}
               onDelete={() => requestDelete(checkedItems)}
             />
           )}
+
           {searching && (
-            <p className="mb-3 text-sm text-muted-foreground">
-              {search.data ? `${items.length} ${items.length === 1 ? "result" : "results"}` : "Searching"} for “{q}” across your storage
-            </p>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <p>
+                {search.data ? `${items.length} ${items.length === 1 ? "result" : "results"}` : "Searching"} for “{q}” across Storage
+              </p>
+              <button type="button" onClick={() => setParams({ q: null })} className="underline-offset-2 hover:text-foreground hover:underline">
+                Clear search
+              </button>
+            </div>
           )}
+
           {source.isPending ? (
             <BrowserSkeleton view={view} />
           ) : source.isError ? (
@@ -318,17 +594,28 @@ export function StorageBrowser({ path }: { path: string }) {
               <ErrorState title="This folder didn't load." onRetry={() => source.refetch()} retrying={source.isRefetching} />
             )
           ) : items.length === 0 ? (
-            searching ? (
-              <EmptyState variant="plain" size="compact" icon="search" title={`Nothing matches “${q}”.`} description="Try another name, or clear the search." />
+            searching || filter !== "all" ? (
+              <EmptyState
+                variant="plain"
+                size="compact"
+                icon="search"
+                title={searching ? `Nothing matches “${q}”.` : `No ${storageFilters.find((f) => f.value === filter)?.label.toLowerCase()} in this folder.`}
+                description={searching ? "Try another name, or clear the search." : "Switch back to All items or upload new files."}
+                actions={
+                  <Button variant="outline" size="sm" onClick={() => setParams({ q: null, kind: null })}>
+                    Reset filters
+                  </Button>
+                }
+              />
             ) : (
               <EmptyState
                 icon="folder"
                 title={path ? "This folder is empty." : "Nothing stored yet."}
-                description="Upload files, or drop them anywhere on this page."
+                description="Upload files, drop a folder here, or paste an image from your clipboard."
                 actions={
                   <>
                     <Button onClick={pickFiles}>
-                      <Icon name="upload" /> Upload
+                      <Icon name="upload" /> Upload files
                     </Button>
                     <Button variant="outline" onClick={() => setNewFolderOpen(true)}>
                       <Icon name="folder-plus" /> New folder
@@ -340,44 +627,85 @@ export function StorageBrowser({ path }: { path: string }) {
           ) : view === "grid" ? (
             <GridView items={items} selected={selected} onSelect={select} showFolder={searching} {...viewProps} />
           ) : (
-            <ListView items={items} selected={selected} onSelect={select} showFolder={searching} {...viewProps} />
+            <ListView
+              items={items}
+              selected={selected}
+              onSelect={select}
+              showFolder={searching}
+              sort={sort}
+              dir={dir}
+              onSort={setSortColumn}
+              allChecked={allChecked}
+              onToggleAll={() => setChecked(allChecked ? new Set() : new Set(items.map((i) => i.path)))}
+              {...viewProps}
+            />
           )}
         </section>
-
-        {/* Details: beside the files on wide screens, a sheet below that. */}
-        <aside aria-label="File details" className="sticky top-20 hidden lg:block">
-          {selected ? (
-            <FileDetails item={selected} onClose={() => select(null)} onRename={() => setRenaming(selected)} onMove={() => setMoving([selected])} onDelete={() => requestDelete([selected])} onPreview={() => setPreviewing(selected)} />
-          ) : (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-border/70 bg-muted/30 p-12 text-center text-sm text-muted-foreground">
-              <div className="size-16 rounded-full bg-card/50 flex items-center justify-center text-muted-foreground/40">
-                <Icon name="file" size="md" />
-              </div>
-              <p className="font-medium">Select a file to see its details and share it.</p>
-              <Button variant="outline" onClick={pickFiles} size="sm">
-                <Icon name="upload" className="mr-2" /> Upload a file
-              </Button>
-            </div>
-          )}
-        </aside>
-        <Sheet open={selected != null && !wide} onOpenChange={(open) => !open && select(null)}>
-          <SheetContent
-            side={isMobile ? "bottom" : "right"}
-            className={cn("overflow-y-auto p-4", isMobile ? "max-h-[88svh] rounded-t-2xl" : "w-full max-w-sm")}
-            showCloseButton={false}
-          >
-            <SheetTitle className="sr-only">{selected?.name ?? "File"}</SheetTitle>
-            {selected && <FileDetails item={selected} onClose={() => select(null)} onRename={() => setRenaming(selected)} onMove={() => setMoving([selected])} onDelete={() => requestDelete([selected])} onPreview={() => setPreviewing(selected)} />}
-          </SheetContent>
-        </Sheet>
       </div>
 
+      {/* Details inspector: sticky beside files on wide screens, sheet below lg */}
+      <aside aria-label="Details inspector" className="sticky top-20 hidden min-w-0 grid-cols-[minmax(0,1fr)] gap-4 lg:grid">
+        {selected && wide ? (
+          <FileDetails
+            key={selected.path}
+            item={selected}
+            onClose={() => select(null)}
+            onRename={() => setRenaming(selected)}
+            onMove={() => setMoving([selected])}
+            onDelete={() => requestDelete([selected])}
+            onPreview={() => setPreviewing(selected)}
+          />
+        ) : (
+          <FolderInspector
+            path={path}
+            items={allSorted}
+            isPublic={!searching && Boolean(list.data?.public)}
+            searching={searching}
+            onTogglePublic={() => togglePublic(path, true)}
+            onUpload={pickFiles}
+            onUploadFolder={pickFolder}
+          />
+        )}
+        {!selected && <StorageUsageBar />}
+      </aside>
+
+      <Sheet open={selected != null && !wide} onOpenChange={(open) => !open && select(null)}>
+        <SheetContent
+          side={isMobile ? "bottom" : "right"}
+          className={cn("overflow-y-auto p-0", isMobile ? "max-h-[88svh] rounded-t-2xl" : "w-full max-w-sm")}
+          showCloseButton={false}
+        >
+          <SheetTitle className="sr-only">{selected?.name ?? "File"}</SheetTitle>
+          {selected && !wide && (
+            <FileDetails
+              key={selected.path}
+              item={selected}
+              onClose={() => select(null)}
+              onRename={() => setRenaming(selected)}
+              onMove={() => setMoving([selected])}
+              onDelete={() => requestDelete([selected])}
+              onPreview={() => setPreviewing(selected)}
+            />
+          )}
+        </SheetContent>
+      </Sheet>
+
       <NewFolderDialog />
-      <PreviewDialog item={previewing} onClose={() => setPreviewing(null)} />
+      <PreviewDialog
+        item={previewing}
+        files={filesOnly}
+        onNavigate={(next) => {
+          setPreviewing(next)
+          select(next)
+        }}
+        onCopyLink={(file) => void quickCopyLink(file)}
+        onClose={() => setPreviewing(null)}
+      />
       <RenameDialog
         item={renaming}
         onClose={(renamed) => {
           if (renamed && selected && selected.path === renaming?.path) select(renamed)
+          if (renamed && previewing && previewing.path === renaming?.path) setPreviewing(renamed)
           setRenaming(null)
         }}
       />
@@ -395,7 +723,6 @@ export function StorageBrowser({ path }: { path: string }) {
   )
 }
 
-/** True at `lg` and up, where details sit beside the files instead of in a sheet. */
 function useWideScreen() {
   const [wide, setWide] = React.useState(false)
   React.useEffect(() => {
@@ -408,142 +735,109 @@ function useWideScreen() {
   return wide
 }
 
-// ── Header pieces ──────────────────────────────────────────────────────────────────
+// ── Toolbar pieces ─────────────────────────────────────────────────────────────────
 
-const hatch = "bg-[repeating-linear-gradient(135deg,color-mix(in_oklab,var(--foreground)_10%,transparent)_0_3px,transparent_3px_7px)]"
-
-/** Ruler marks use the same binary units as the storage allowance. */
-function rulerTicks(limit: number) {
-  const steps = [0.125, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 250, 500, 1024]
-  const step = (steps.find((s) => limit / (s * 1024 ** 3) <= 6) ?? limit / (5 * 1024 ** 3)) * 1024 ** 3
-  const ticks: number[] = []
-  for (let t = 0; t < limit - step / 2; t += step) ticks.push(t)
-  return [...ticks, limit]
-}
-
-/**
- * Storage as a capacity gauge: the figure first, then one track split by what fills it (greys,
- * strongest first), free space hatched, and a ruler under it so the bar reads as a measurement.
- * The used figure turns orange from 80% and red when full.
- */
-function UsageStrip() {
-  const { data } = useUsage()
-  const entered = useEntered()
-  const limit = data?.limits.find((l) => l.id === "object_storage")
-  if (!data) return <Skeleton className="h-[146px] rounded-xl" />
-  if (!limit) return <p className="text-sm text-muted-foreground">Object storage usage is unavailable.</p>
-
-  const tone = limitTone(limit.used / limit.limit)
-  const shades: ChartColor[] = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"]
-  const kinds = limit.used > 0 ? [{ kind: "Object storage", bytes: limit.used, color: shades[0] }] : []
-  const free = Math.max(0, limit.limit - limit.used)
-  const ticks = rulerTicks(limit.limit)
-
-  return (
-    <section aria-label="Storage used" className="rounded-xl border border-border/70 bg-card px-4 pt-4 pb-3.5 sm:px-5">
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-        <div className="grid gap-1">
-          <p className="text-[0.6875rem] font-medium tracking-[0.08em] text-muted-foreground uppercase">Storage</p>
-          <p className="flex flex-wrap items-baseline gap-x-2">
-            <span className={cn("font-mono text-2xl font-medium tracking-tight tabular-nums", tone.label !== "ok" && tone.text)}>{formatStorageBytes(limit.used, 2)}</span>
-            <span className="text-sm text-muted-foreground">used of {formatStorageBytes(limit.limit)}</span>
-          </p>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          <span className="font-mono text-foreground tabular-nums">{formatStorageBytes(free, 2)}</span> free
-          <span className="mx-2 text-border">|</span>
-          <Link href="/dashboard/usage" className="underline-offset-2 hover:text-foreground hover:underline">
-            Usage &amp; limits →
-          </Link>
-        </p>
-      </div>
-
-      <div role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={limit.limit} aria-valuenow={Math.min(limit.used, limit.limit)} aria-valuetext={`${formatStorageBytes(limit.used)} of ${formatStorageBytes(limit.limit)}`} className="mt-4">
-        {/* The track: one segment per kind, then the free space. */}
-        <div className="surface-sunken flex h-3.5 gap-[2px] rounded-full p-[3px]">
-          {kinds.map((k, i) => (
-            <span
-              key={k.kind}
-              title={`${k.kind}: ${formatStorageBytes(k.bytes)}`}
-              className="h-full origin-left rounded-full transition-transform duration-700 ease-out-expo motion-reduce:transition-none"
-              style={{ width: `${Math.min(1, k.bytes / limit.limit) * 100}%`, background: chartColor(k.color), transform: `scaleX(${entered ? 1 : 0})`, transitionDelay: `${i * 90}ms` }}
-            />
-          ))}
-          <span className={cn("h-full flex-1 rounded-full", hatch)} />
-        </div>
-        {/* The ruler. */}
-        <div aria-hidden className="relative mx-[3px] mt-1 h-5">
-          {ticks.map((t, i) => (
-            <span
-              key={t}
-              className={cn("absolute top-0 grid justify-items-center", i === 0 ? "justify-items-start" : i === ticks.length - 1 ? "-translate-x-full justify-items-end" : "-translate-x-1/2")}
-              style={{ left: `${(t / limit.limit) * 100}%` }}
-            >
-              <span className="h-1.5 w-px bg-foreground/20" />
-              <span className="font-mono text-[0.625rem] whitespace-nowrap text-muted-foreground tabular-nums">{t === 0 ? "0" : formatStorageBytes(t)}</span>
-            </span>
-          ))}
-        </div>
-      </div>
-
-      <ul className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
-        {kinds.map((k) => (
-          <li key={k.kind} className="flex items-center gap-1.5">
-            <span className="size-2 rounded-[3px]" style={{ background: chartColor(k.color) }} />
-            {k.kind}
-            <span className="font-mono text-foreground/85 tabular-nums">{formatStorageBytes(k.bytes)}</span>
-          </li>
-        ))}
-        <li className="flex items-center gap-1.5">
-          <span className={cn("size-2 rounded-[3px] ring-1 ring-foreground/15", hatch)} />
-          Free
-          <span className="font-mono text-foreground/85 tabular-nums">{formatStorageBytes(free)}</span>
-        </li>
-      </ul>
-    </section>
-  )
-}
-
-function Breadcrumbs({ path }: { path: string }) {
+function Breadcrumbs({
+  path,
+  dropTarget,
+  setDropTarget,
+  canDrop,
+  onDropInto,
+  isPublic,
+}: {
+  path: string
+  dropTarget: string | null
+  setDropTarget: (target: string | null) => void
+  canDrop: (e: React.DragEvent, target: string) => boolean
+  onDropInto: (e: React.DragEvent, target: string) => void
+  isPublic: boolean
+}) {
   const parts = path ? path.split("/") : []
+
+  const dropZoneProps = (targetPath: string, isCurrent: boolean) =>
+    isCurrent
+      ? {}
+      : {
+          onDragOver: (e: React.DragEvent) => {
+            if (!canDrop(e, targetPath)) return
+            e.preventDefault()
+            setDropTarget(targetPath)
+          },
+          onDragLeave: () => setDropTarget(null),
+          onDrop: (e: React.DragEvent) => void onDropInto(e, targetPath),
+        }
+
   return (
-    <nav aria-label="Folder" className="min-w-0">
-      <ol className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
-        <li>
-          {parts.length ? (
-            <Link href={folderHref("")} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground hover:bg-muted hover:text-foreground">
-              <Icon name="database" size="xs" /> Storage
-            </Link>
-          ) : (
-            <span aria-current="page" className="flex items-center gap-1.5 px-1.5 py-1 font-medium">
-              <Icon name="database" size="xs" /> Storage
-            </span>
-          )}
-        </li>
-        {parts.map((part, i) => {
-          const last = i === parts.length - 1
-          const href = folderHref(parts.slice(0, i + 1).join("/"))
-          return (
-            <li key={href} className="flex min-w-0 items-center gap-1">
-              <Icon name="chevron-right" size="xs" className="text-muted-foreground/60" />
-              {last ? (
-                <span aria-current="page" className="truncate px-1.5 py-1 font-medium">
-                  {part}
-                </span>
-              ) : (
-                <Link href={href} className="truncate rounded-md px-1.5 py-1 text-muted-foreground hover:bg-muted hover:text-foreground">
-                  {part}
-                </Link>
-              )}
-            </li>
-          )
-        })}
-      </ol>
-    </nav>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <nav aria-label="Folder" className="min-w-0">
+        <ol className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
+          <li>
+            {parts.length ? (
+              <Link
+                href={folderHref("")}
+                {...dropZoneProps("", false)}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                  dropTarget === "" && "bg-brand/15 text-brand-ink ring-2 ring-brand/60"
+                )}
+              >
+                <Icon name="database" size="xs" /> Storage
+              </Link>
+            ) : (
+              <span aria-current="page" className="flex items-center gap-2 py-1 text-lg font-semibold tracking-tight text-foreground">
+                <Icon name="folder" size="sm" className="text-brand-ink" /> My files
+              </span>
+            )}
+          </li>
+          {parts.map((part, i) => {
+            const last = i === parts.length - 1
+            const segPath = parts.slice(0, i + 1).join("/")
+            const href = folderHref(segPath)
+            return (
+              <li key={href} className="flex min-w-0 items-center gap-1">
+                <Icon name="chevron-right" size="xs" className="text-muted-foreground/60" />
+                {last ? (
+                  <span aria-current="page" className="flex items-center gap-1.5 truncate px-2 py-1 font-medium text-foreground">
+                    <span className="truncate">{part}</span>
+                    {isPublic && <PublicChip />}
+                  </span>
+                ) : (
+                  <Link
+                    href={href}
+                    {...dropZoneProps(segPath, false)}
+                    className={cn(
+                      "truncate rounded-full px-2.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                      dropTarget === segPath && "bg-brand/15 text-brand-ink ring-2 ring-brand/60"
+                    )}
+                  >
+                    {part}
+                  </Link>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      </nav>
+      {path && (
+        <button
+          type="button"
+          title="Copy folder path"
+          aria-label="Copy folder path"
+          onClick={() => {
+            void navigator.clipboard
+              .writeText(path)
+              .then(() => notify.success("Path copied", { description: path }))
+              .catch(() => {})
+          }}
+          className="hidden size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
+        >
+          <Icon name="copy" size="xs" />
+        </button>
+      )}
+    </div>
   )
 }
 
-/** Search across the whole drive. Typing waits a moment before it updates the URL. */
 function SearchBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [draft, setDraft] = React.useState(value)
   React.useEffect(() => setDraft(value), [value])
@@ -553,13 +847,13 @@ function SearchBox({ value, onChange }: { value: string; onChange: (value: strin
     return () => window.clearTimeout(id)
   }, [draft, value, onChange])
   return (
-    <label className="surface-sunken relative flex h-8 w-full items-center gap-2 rounded-full px-3 sm:w-56">
+    <label className="surface-sunken relative flex h-9 w-full items-center gap-2 rounded-full border border-input px-3.5 focus-within:ring-2 focus-within:ring-ring/50 @min-[350px]:w-auto @min-[350px]:min-w-32 @min-[350px]:flex-1 @min-[690px]:w-48">
       <Icon name="search" size="xs" className="shrink-0 text-muted-foreground" />
       <input
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => e.key === "Escape" && setDraft("")}
-        placeholder="Search all files"
+        placeholder="Search…"
         aria-label="Search all files"
         className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
       />
@@ -572,20 +866,33 @@ function SearchBox({ value, onChange }: { value: string; onChange: (value: strin
   )
 }
 
-function SortMenu({ value, onChange }: { value: StorageSort; onChange: (value: StorageSort) => void }) {
+function SortMenu({
+  value,
+  direction,
+  onChange,
+}: {
+  value: StorageSort
+  direction: SortDirection
+  onChange: (value: StorageSort) => void
+}) {
   const current = storageSorts.find((s) => s.value === value)
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
-        <Icon name="sort-desc" />
-        <span className="text-muted-foreground">Sort:</span> {current?.label}
+      <DropdownMenuTrigger render={<Button variant="outline" />}>
+        <Icon name={direction === "asc" ? "sort-asc" : "sort-desc"} />
+        <span className="sr-only">Sort by</span> {current?.label}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
-        <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChange(next as StorageSort)}>
-          <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuRadioGroup value={value}>
+          <DropdownMenuLabel>Sort by (click again to flip)</DropdownMenuLabel>
           {storageSorts.map((s) => (
-            <DropdownMenuRadioItem key={s.value} value={s.value}>
-              {s.label}
+            <DropdownMenuRadioItem key={s.value} value={s.value} closeOnClick onClick={() => onChange(s.value)}>
+              <span className="flex flex-1 items-center justify-between gap-2">
+                {s.label}
+                {s.value === value && (
+                  <span className="font-mono text-[0.625rem] text-muted-foreground uppercase">{direction}</span>
+                )}
+              </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -598,25 +905,30 @@ function LayoutLabel({ icon, text }: { icon: "grid" | "list"; text: string }) {
   return (
     <span className="flex items-center gap-1.5">
       <Icon name={icon} size="xs" />
-      {text}
+      <span className="sr-only @min-[740px]:not-sr-only">{text}</span>
     </span>
   )
 }
 
-// ── Items ──────────────────────────────────────────────────────────────────────────
+// ── Items: Grid & List ─────────────────────────────────────────────────────────────
 
 type ItemsProps = {
   items: StorageItem[]
   selected: StorageItem | null
   onSelect: (item: StorageItem) => void
-  /** Search results come from anywhere: show which folder each is in. */
   showFolder: boolean
   checked: ReadonlySet<string>
-  onToggle: (item: StorageItem) => void
-  /** The ⋯ menu for an item. */
+  onToggle: (item: StorageItem, shiftKey?: boolean) => void
   menu: (item: StorageItem) => React.ReactNode
-  /** Something is ticked: show every checkbox, not just on hover. */
   anyChecked: boolean
+  onDragStartItem: (e: React.DragEvent, item: StorageItem) => void
+  dropTarget: string | null
+  setDropTarget: (path: string | null) => void
+  canDropInternalInto: (e: React.DragEvent, target: string) => boolean
+  onDropInternalInto: (e: React.DragEvent, target: string) => Promise<void>
+  onPreview: (item: StorageItem) => void
+  onCopyLink: (item: StorageItem) => Promise<void>
+  onDownload: (item: StorageItem) => Promise<void>
 }
 
 const folderSummary = (item: StorageItem) => `${item.items ?? 0} ${item.items === 1 ? "item" : "items"} · ${formatBytes(item.size)}`
@@ -626,148 +938,302 @@ function FolderIn({ item }: { item: StorageItem }) {
   return <span className="truncate text-xs text-muted-foreground">in {parent ? `/${parent}` : "Storage"}</span>
 }
 
-function GridView({ items, selected, onSelect, showFolder, checked, onToggle, menu, anyChecked }: ItemsProps) {
+function GridView({
+  items,
+  selected,
+  onSelect,
+  showFolder,
+  checked,
+  onToggle,
+  menu,
+  anyChecked,
+  onDragStartItem,
+  dropTarget,
+  setDropTarget,
+  canDropInternalInto,
+  onDropInternalInto,
+  onPreview,
+  onCopyLink,
+}: ItemsProps) {
   const folders = items.filter((i) => i.kind === "folder")
   const files = items.filter((i) => i.kind === "file")
   return (
     <div className="grid gap-6">
       {folders.length > 0 && (
-        <ul aria-label="Folders" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {folders.map((folder) => (
-            <li key={folder.path}>
-              <FolderShape bodyClassName={cn("flex-row items-center gap-3 p-3.5", checked.has(folder.path) && "border-brand/60")}>
-                {/* The checkbox takes the icon's place on hover, or while anything is ticked. */}
-                <span className="surface-sunken relative flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground">
-                  <Icon name="folder" size="sm" className={cn("transition-opacity", anyChecked || checked.has(folder.path) ? "opacity-0" : "group-hover/folder:opacity-0")} />
-                  <span className="absolute inset-0 grid place-items-center">
-                    <ItemCheckbox item={folder} checked={checked.has(folder.path)} onToggle={onToggle} visible={anyChecked} />
-                  </span>
-                </span>
-                <Link href={folderHref(folder.path)} className="grid min-w-0 flex-1 outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-ring/60 focus-visible:after:ring-inset">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate text-sm font-medium">{folder.name}</span>
-                    {folder.public && <PublicChip />}
-                  </span>
-                  {showFolder ? <FolderIn item={folder} /> : <span className="truncate text-xs text-muted-foreground tabular-nums">{folderSummary(folder)}</span>}
-                </Link>
-                <span className="relative z-10 -mr-1.5">{menu(folder)}</span>
-              </FolderShape>
-            </li>
-          ))}
-        </ul>
-      )}
-      {files.length > 0 && (
-        <ul aria-label="Files" className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-          {files.map((file) => {
-            const kind = kindOf(file)
-            const active = selected?.path === file.path
-            const ticked = checked.has(file.path)
-            return (
-              <li key={file.path} className="group/tile relative">
-                <span className={cn("absolute top-3 left-3 z-10 flex rounded-md bg-background/85 p-1 backdrop-blur-sm", !anyChecked && !ticked && "opacity-0 group-hover/tile:opacity-100 focus-within:opacity-100")}>
-                  <ItemCheckbox item={file} checked={ticked} onToggle={onToggle} visible />
-                </span>
-                <span className="absolute top-2.5 right-2.5 z-10 rounded-md bg-background/85 opacity-0 backdrop-blur-sm group-hover/tile:opacity-100 focus-within:opacity-100 has-aria-expanded:opacity-100">
-                  {menu(file)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onSelect(file)}
-                  aria-pressed={active}
-                  className={cn(
-                    // A file ticket: the preview mounted in a sunken well, a perforated tear line, the stub.
-                    "group/file relative grid w-full overflow-hidden rounded-xl border bg-card p-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                    active || ticked
-                      ? "border-brand/60 ring-2 ring-brand/60 shadow-sm"
-                      : "border-border/70 hover:border-brand/30 hover:bg-muted/40"
-                  )}
+        <div className="grid gap-2.5">
+          <p className="text-sm font-medium">Folders <span className="ml-1 text-xs text-muted-foreground">{folders.length}</span></p>
+          <ul aria-label="Folders" className="grid gap-3 @min-[420px]:grid-cols-2 @min-[700px]:grid-cols-3">
+            {folders.map((folder) => {
+              const isDrop = dropTarget === folder.path
+              return (
+                <li
+                  key={folder.path}
+                  draggable
+                  onDragStart={(e) => onDragStartItem(e, folder)}
+                  onDragOver={(e) => {
+                    if (!canDropInternalInto(e, folder.path)) return
+                    e.preventDefault()
+                    setDropTarget(folder.path)
+                  }}
+                  onDragLeave={() => setDropTarget(null)}
+                  onDrop={(e) => void onDropInternalInto(e, folder.path)}
                 >
-                  {active && <span aria-hidden className="metal-brand absolute inset-x-0 top-0 z-10 h-[3px]" />}
-                  <span className="surface-sunken relative grid aspect-[16/10] place-items-center overflow-hidden rounded-lg">
-                    <Thumbnail
-                      src={file.thumbnailUrl}
-                      className="size-full object-cover transition-transform duration-500 ease-out-expo group-hover/file:scale-[1.04]"
-                      fallback={
-                        // No picture (or it won't load): the type set large over the dot grid.
-                        <>
-                          <span aria-hidden className="absolute inset-0 bg-dot-grid opacity-70 mask-fade-edges" />
-                          <span className="relative grid justify-items-center gap-1.5">
-                            <Icon name={kindMeta[kind].icon} size="md" className="text-muted-foreground/80" />
-                            <span className="font-mono text-2xl font-medium tracking-tight text-foreground/25 transition-colors group-hover/file:text-foreground/40">{typeLabel(file)}</span>
-                          </span>
-                        </>
-                      }
-                    />
-                  </span>
-                  {/* The tear line, notched where it meets the edges. */}
-                  <span aria-hidden className="relative my-2 block h-px">
-                    <span className="absolute inset-x-2.5 top-0 border-t border-dashed border-border transition-colors group-hover/file:border-foreground/25" />
-                    <span className={cn("absolute top-1/2 -left-[0.85rem] size-[0.85rem] -translate-y-1/2 rounded-full border bg-app-panel", active || ticked ? "border-brand/60" : "border-border/70")} />
-                    <span className={cn("absolute top-1/2 -right-[0.85rem] size-[0.85rem] -translate-y-1/2 rounded-full border bg-app-panel", active || ticked ? "border-brand/60" : "border-border/70")} />
-                  </span>
-                  <span className="grid gap-1 px-1.5 pb-1">
-                    <span className="truncate text-sm font-medium">{file.name}</span>
-                    {showFolder ? (
-                      <FolderIn item={file} />
-                    ) : (
-                      <span className="flex items-center justify-between gap-2 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
-                        <span className="truncate">
-                          {formatBytes(file.size)} · {typeLabel(file)}
-                        </span>
-                        <span className="shrink-0 font-sans">{formatRelativeTime(file.updatedAt)}</span>
-                      </span>
+                  <div
+                    className={cn(
+                      "group/folder relative flex items-center gap-3 rounded-xl border border-border/75 bg-card px-3.5 py-4 shadow-sm transition-colors hover:border-foreground/25",
+                      checked.has(folder.path) && "border-brand/60 ring-2 ring-brand/30",
+                      isDrop && "border-brand bg-brand/8 ring-2 ring-brand/60"
                     )}
+                  >
+                    <span className="relative flex size-9 shrink-0 items-center justify-center">
+                      <span className={cn("transition-opacity", anyChecked ? "opacity-0" : "group-hover/folder:opacity-0 group-focus-within/folder:opacity-0")}><FolderMark /></span>
+                      <span className="absolute inset-0 grid place-items-center">
+                        <ItemCheckbox item={folder} checked={checked.has(folder.path)} onToggle={onToggle} visible={anyChecked} />
+                      </span>
+                    </span>
+                    <Link
+                      href={folderHref(folder.path)}
+                      className="grid min-w-0 flex-1 outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-ring/60 focus-visible:after:ring-inset"
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-sm font-medium">{folder.name}</span>
+                        {folder.public && <PublicChip />}
+                      </span>
+                      {showFolder ? <FolderIn item={folder} /> : <span className="truncate text-xs text-muted-foreground tabular-nums">
+                        {folder.items ?? 0} {folder.items === 1 ? "item" : "items"}
+                        <span className="@min-[420px]:@max-[480px]:hidden"> · {formatBytes(folder.size)}</span>
+                      </span>}
+                    </Link>
+                    <span className="relative z-10 -mr-1.5">{menu(folder)}</span>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
+
+      {files.length > 0 && (
+        <div className="grid gap-2.5">
+          <p className="text-sm font-medium">Files <span className="ml-1 text-xs text-muted-foreground">{files.length}</span></p>
+          <ul aria-label="Files" className="grid grid-cols-2 gap-3 @min-[530px]:grid-cols-3 @min-[760px]:grid-cols-4 @min-[1050px]:grid-cols-5">
+            {files.map((file) => {
+              const kind = kindOf(file)
+              const active = selected?.path === file.path
+              const ticked = checked.has(file.path)
+              const canPreview = previewKindOf(file) !== "none"
+              return (
+                <li
+                  key={file.path}
+                  draggable
+                  onDragStart={(e) => onDragStartItem(e, file)}
+                  className="group/tile relative min-w-0"
+                >
+                  <span
+                    className={cn(
+                      "absolute top-1.5 left-1.5 z-10 flex rounded-lg bg-card/90 p-1 backdrop-blur-sm transition-opacity",
+                      !anyChecked && !ticked && "pointer-events-none opacity-0 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 focus-within:opacity-100 [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:opacity-100"
+                    )}
+                  >
+                    <ItemCheckbox item={file} checked={ticked} onToggle={onToggle} visible />
                   </span>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
+
+                  {/* Hover quick actions */}
+                  <span className="pointer-events-none absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-full border border-border/70 bg-card/95 p-0.5 opacity-0 backdrop-blur-md transition-opacity group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 has-aria-expanded:opacity-100 [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:[&>button:not(:last-child)]:hidden">
+                    {canPreview && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Preview ${file.name}`}
+                        title="Preview"
+                        onClick={() => onPreview(file)}
+                      >
+                        <Icon name="scan-search" size="xs" />
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Copy share link for ${file.name}`}
+                      title={file.publicUrl ? "Copy public link" : "Copy 24h share link"}
+                      onClick={() => void onCopyLink(file)}
+                    >
+                      <Icon name="link" size="xs" />
+                    </Button>
+                    {menu(file)}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelect(file)}
+                    onDoubleClick={() => {
+                      onSelect(file)
+                      onPreview(file)
+                    }}
+                    aria-pressed={active}
+                    className={cn(
+                      "group/file relative grid w-full min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden rounded-xl border bg-card text-left shadow-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                      active || ticked
+                        ? "border-brand/70 ring-2 ring-brand/40"
+                        : "border-border/70 hover:border-foreground/25"
+                    )}
+                  >
+                    <span className="workspace-grid surface-band relative grid aspect-[16/10] min-h-28 w-full place-items-center overflow-hidden border-b border-border/70">
+                      <Thumbnail
+                        src={file.thumbnailUrl}
+                        className="absolute inset-0 size-full object-cover transition-transform duration-500 ease-out-expo motion-safe:group-hover/file:scale-[1.03]"
+                        fallback={
+                          <span className="surface-raised relative flex h-16 w-13 flex-col items-center justify-center gap-1 rounded-md border border-foreground/10 shadow-md transition-transform motion-safe:group-hover/file:-translate-y-1">
+                            <span aria-hidden className="absolute top-0 right-0 size-3 rounded-bl-sm bg-foreground/10 [clip-path:polygon(0_0,100%_100%,0_100%)]" />
+                            <Icon name={kindMeta[kind].icon} size="sm" className="text-brand-ink" />
+                            <span className="max-w-full truncate px-1 text-[0.625rem] font-semibold tracking-wide text-muted-foreground">
+                              {typeLabel(file)}
+                            </span>
+                          </span>
+                        }
+                      />
+                      {file.public && (
+                        <span className="absolute right-2 bottom-2">
+                          <PublicChip />
+                        </span>
+                      )}
+                    </span>
+                    <span className="grid min-w-0 gap-1 px-3 py-3">
+                      <span className="truncate text-sm font-medium">{file.name}</span>
+                      {showFolder ? (
+                        <FolderIn item={file} />
+                      ) : (
+                        <span className="flex items-center justify-between gap-2 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                          <span className="truncate">{formatBytes(file.size)}</span>
+                          <span className="shrink-0 font-sans">{formatRelativeTime(file.updatedAt)}</span>
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
       )}
     </div>
   )
 }
 
-function ListView({ items, selected, onSelect, showFolder, checked, onToggle, menu, anyChecked }: ItemsProps) {
+function ListView({
+  items,
+  selected,
+  onSelect,
+  showFolder,
+  checked,
+  onToggle,
+  menu,
+  anyChecked,
+  sort,
+  dir,
+  onSort,
+  allChecked,
+  onToggleAll,
+  onDragStartItem,
+  dropTarget,
+  setDropTarget,
+  canDropInternalInto,
+  onDropInternalInto,
+  onPreview,
+  onCopyLink,
+  onDownload,
+}: ItemsProps & {
+  sort: StorageSort
+  dir: SortDirection
+  onSort: (col: StorageSort) => void
+  allChecked: boolean
+  onToggleAll: () => void
+}) {
+  const sortIcon = (col: StorageSort) => (sort === col ? <Icon name={dir === "asc" ? "sort-asc" : "sort-desc"} size="xs" /> : null)
+
   return (
-    <div className="overflow-hidden rounded-xl border border-border/70 bg-card">
-      <div className="surface-band hidden grid-cols-[minmax(0,1fr)_6rem_5rem_7rem] gap-4 border-b border-border/60 py-2 pr-12 pl-12 text-xs font-medium text-muted-foreground sm:grid">
-        <span>Name</span>
-        <span className="text-right">Size</span>
-        <span>Type</span>
-        <span>Modified</span>
+    <div className="overflow-hidden rounded-2xl border border-border/70 bg-card">
+      <div className="workspace-grid surface-band hidden items-center gap-3 border-b border-border/60 py-2.5 pr-4 pl-4 text-xs font-medium text-muted-foreground @min-[640px]:grid @min-[640px]:grid-cols-[auto_minmax(0,1fr)_5.5rem_4.5rem_6.5rem_6.5rem]">
+        <Checkbox checked={allChecked} onCheckedChange={onToggleAll} aria-label="Select all items" />
+        <button type="button" onClick={() => onSort("name")} className="flex items-center gap-1 text-left transition-colors hover:text-foreground">
+          Name {sortIcon("name")}
+        </button>
+        <button type="button" onClick={() => onSort("-size")} className="flex items-center justify-end gap-1 text-right transition-colors hover:text-foreground">
+          {sortIcon("-size")} Size
+        </button>
+        <button type="button" onClick={() => onSort("type")} className="flex items-center gap-1 text-left transition-colors hover:text-foreground">
+          Type {sortIcon("type")}
+        </button>
+        <button type="button" onClick={() => onSort("-updated")} className="flex items-center gap-1 text-left transition-colors hover:text-foreground">
+          Modified {sortIcon("-updated")}
+        </button>
+        <span className="text-right">Actions</span>
       </div>
       <ul className="divide-y divide-border/60">
         {items.map((item) => {
           const kind = kindOf(item)
           const active = selected?.path === item.path
+          const isDrop = item.kind === "folder" && dropTarget === item.path
+          const canPreview = item.kind === "file" && previewKindOf(item) !== "none"
+
           const content = (
             <>
               <span className="flex min-w-0 items-center gap-3">
-                <span className="surface-sunken flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md text-muted-foreground">
-                  <Thumbnail src={item.thumbnailUrl} className="size-full object-cover" fallback={<Icon name={kindMeta[kind].icon} size="xs" />} />
+                <span className="surface-raised flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg text-muted-foreground">
+                  <Thumbnail src={item.thumbnailUrl} className="size-full object-cover" fallback={item.kind === "folder" ? <span className="scale-65"><FolderMark /></span> : <Icon name={kindMeta[kind].icon} size="xs" />} />
                 </span>
                 <span className="grid min-w-0">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate text-sm font-medium">{item.name}</span>
-                    {item.kind === "folder" && item.public && <PublicChip />}
+                    {item.public && <PublicChip />}
                   </span>
-                  {showFolder ? <FolderIn item={item} /> : <span className="truncate text-xs text-muted-foreground sm:hidden">{item.kind === "folder" ? folderSummary(item) : formatBytes(item.size)}</span>}
+                  {showFolder ? (
+                    <FolderIn item={item} />
+                  ) : (
+                    <span className="truncate text-xs text-muted-foreground @min-[640px]:hidden">
+                      {item.kind === "folder" ? folderSummary(item) : `${formatBytes(item.size)} · ${formatRelativeTime(item.updatedAt)}`}
+                    </span>
+                  )}
                 </span>
               </span>
-              <span className="hidden text-right font-mono text-xs text-muted-foreground tabular-nums sm:block">{formatBytes(item.size)}</span>
-              <span className="hidden text-xs text-muted-foreground sm:block">{typeLabel(item)}</span>
-              <span className="hidden text-xs text-muted-foreground tabular-nums sm:block">{formatRelativeTime(item.updatedAt)}</span>
+              <span className="hidden text-right font-mono text-xs text-muted-foreground tabular-nums @min-[640px]:block">{formatBytes(item.size)}</span>
+              <span className="hidden text-xs text-muted-foreground @min-[640px]:block">{typeLabel(item)}</span>
+              <span className="hidden text-xs text-muted-foreground tabular-nums @min-[640px]:block" title={new Date(item.updatedAt).toLocaleString()}>
+                {formatRelativeTime(item.updatedAt)}
+              </span>
             </>
           )
+
           const rowClass = cn(
-            "grid w-full grid-cols-[minmax(0,1fr)] items-center gap-4 px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset sm:grid-cols-[minmax(0,1fr)_6rem_5rem_7rem]",
-            active ? "border-l-4 border-brand bg-brand/10" : "hover:bg-muted/50"
+            "grid w-full grid-cols-[minmax(0,1fr)] items-center gap-3 px-2 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset @min-[640px]:grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_6.5rem]"
           )
+
           return (
-            <li key={item.path} className={cn("group/row relative flex items-center", checked.has(item.path) && "bg-brand/5")}>
+            <li
+              key={item.path}
+              draggable
+              onDragStart={(e) => onDragStartItem(e, item)}
+              {...(item.kind === "folder"
+                ? {
+                    onDragOver: (e: React.DragEvent) => {
+                      if (!canDropInternalInto(e, item.path)) return
+                      e.preventDefault()
+                      setDropTarget(item.path)
+                    },
+                    onDragLeave: () => setDropTarget(null),
+                    onDrop: (e: React.DragEvent) => void onDropInternalInto(e, item.path),
+                  }
+                : {})}
+              className={cn(
+                "group/row relative flex items-center pr-3 pl-4 transition-colors",
+                active ? "bg-brand/10" : checked.has(item.path) ? "bg-brand/5" : "hover:bg-muted/40",
+                isDrop && "bg-brand/15 ring-2 ring-brand/60 ring-inset"
+              )}
+            >
               {active && <span aria-hidden className="metal-brand absolute inset-y-1.5 left-0 w-[3px] rounded-full" />}
-              <span className="flex shrink-0 pl-4">
+              <span className="flex shrink-0 pr-1.5">
                 <ItemCheckbox item={item} checked={checked.has(item.path)} onToggle={onToggle} visible={anyChecked} />
               </span>
               <div className="min-w-0 flex-1">
@@ -776,12 +1242,59 @@ function ListView({ items, selected, onSelect, showFolder, checked, onToggle, me
                     {content}
                   </Link>
                 ) : (
-                  <button type="button" aria-pressed={active} onClick={() => onSelect(item)} className={rowClass}>
+                  <button
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelect(item)}
+                    onDoubleClick={() => {
+                      onSelect(item)
+                      onPreview(item)
+                    }}
+                    className={rowClass}
+                  >
                     {content}
                   </button>
                 )}
               </div>
-              <span className="shrink-0 pr-2">{menu(item)}</span>
+              <span className="flex shrink-0 items-center justify-end gap-0.5 @min-[640px]:w-[6.5rem]">
+                {canPreview && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`Preview ${item.name}`}
+                    onClick={() => onPreview(item)}
+                    className="hidden opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 @min-[640px]:inline-flex"
+                  >
+                    <Icon name="scan-search" size="xs" />
+                  </Button>
+                )}
+                {item.kind === "file" && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Copy share link for ${item.name}`}
+                      onClick={() => void onCopyLink(item)}
+                      className="hidden opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 @min-[640px]:inline-flex"
+                    >
+                      <Icon name="link" size="xs" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Download ${item.name}`}
+                      onClick={() => void onDownload(item)}
+                      className="hidden opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 @min-[640px]:inline-flex"
+                    >
+                      <Icon name="download" size="xs" />
+                    </Button>
+                  </>
+                )}
+                {menu(item)}
+              </span>
             </li>
           )
         })}
@@ -790,30 +1303,51 @@ function ListView({ items, selected, onSelect, showFolder, checked, onToggle, me
   )
 }
 
-/** A thumbnail that falls back (to the type, an icon) when there's none or it won't load. */
 function Thumbnail({ src, className, fallback }: { src: string | null; className?: string; fallback: React.ReactNode }) {
   const [failed, setFailed] = React.useState(false)
   React.useEffect(() => setFailed(false), [src])
   if (!src || failed) return <>{fallback}</>
-  // eslint-disable-next-line @next/next/no-img-element -- generated or signed thumbnails, not optimisable
+  // eslint-disable-next-line @next/next/no-img-element -- generated or signed thumbnails
   return <img src={src} alt="" onError={() => setFailed(true)} className={className} />
 }
 
-function ItemCheckbox({ item, checked, onToggle, visible }: { item: StorageItem; checked: boolean; onToggle: (item: StorageItem) => void; visible: boolean }) {
+function ItemCheckbox({
+  item,
+  checked,
+  onToggle,
+  visible,
+}: {
+  item: StorageItem
+  checked: boolean
+  onToggle: (item: StorageItem, shiftKey?: boolean) => void
+  visible: boolean
+}) {
+  const shiftRef = React.useRef(false)
   return (
     <Checkbox
       checked={checked}
-      onCheckedChange={() => onToggle(item)}
+      onClick={(e) => {
+        shiftRef.current = e.shiftKey
+      }}
+      onCheckedChange={() => {
+        onToggle(item, shiftRef.current)
+        shiftRef.current = false
+      }}
       aria-label={`Select ${item.name}`}
-      className={cn("relative z-10", !visible && !checked && "opacity-0 group-hover/row:opacity-100 group-hover/folder:opacity-100 focus-visible:opacity-100")}
+      className={cn(
+        "relative z-10",
+        !visible && !checked && "opacity-0 group-hover/row:opacity-100 group-hover/folder:opacity-100 group-focus-within/folder:opacity-100 focus-visible:opacity-100"
+      )}
     />
   )
 }
 
-/** The ⋯ menu on every item. */
 function ItemMenu({
   item,
   onDetails,
+  onPreview,
+  onCopyLink,
+  onDownload,
   onRename,
   onMove,
   onDelete,
@@ -821,6 +1355,9 @@ function ItemMenu({
 }: {
   item: StorageItem
   onDetails: () => void
+  onPreview: () => void
+  onCopyLink: () => void
+  onDownload: () => void
   onRename: () => void
   onMove: () => void
   onDelete: () => void
@@ -828,19 +1365,33 @@ function ItemMenu({
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${item.name}`} />}>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={`Actions for ${item.name}`} />}>
         <Icon name="more" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
+      <DropdownMenuContent align="end" className="w-48">
         {item.kind === "folder" ? (
           <DropdownMenuItem render={<Link href={folderHref(item.path)} />}>
-            <Icon name="folder" /> Open
+            <Icon name="folder" /> Open folder
           </DropdownMenuItem>
         ) : (
-          <DropdownMenuItem onClick={onDetails}>
-            <Icon name="file" /> Details &amp; link
-          </DropdownMenuItem>
+          <>
+            {previewKindOf(item) !== "none" && (
+              <DropdownMenuItem onClick={onPreview}>
+                <Icon name="scan-search" /> Preview
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={onDetails}>
+              <Icon name="file" /> Details &amp; sharing
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onCopyLink}>
+              <Icon name="link" /> {item.publicUrl ? "Copy public URL" : "Copy 24h link"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onDownload}>
+              <Icon name="download" /> Download
+            </DropdownMenuItem>
+          </>
         )}
+        <DropdownMenuSeparator />
         <DropdownMenuItem onClick={onRename}>
           <Icon name="feather" /> Rename
           <DropdownMenuShortcut>F2</DropdownMenuShortcut>
@@ -863,9 +1414,9 @@ function ItemMenu({
   )
 }
 
-/** Shown while items are ticked: what you can do with all of them. */
 function BulkBar({
   count,
+  totalBytes,
   allChecked,
   onAll,
   onClear,
@@ -873,6 +1424,7 @@ function BulkBar({
   onDelete,
 }: {
   count: number
+  totalBytes: number
   allChecked: boolean
   onAll: () => void
   onClear: () => void
@@ -880,8 +1432,10 @@ function BulkBar({
   onDelete: () => void
 }) {
   return (
-    <div className="sticky top-16 z-10 mb-3 flex animate-in flex-wrap items-center gap-2 rounded-xl border border-brand/40 bg-popover px-3 py-2 duration-200 fade-in slide-in-from-top-1">
-      <span className="text-sm font-medium tabular-nums">{count} selected</span>
+    <div className="sticky top-16 z-20 mb-3 flex animate-in flex-wrap items-center gap-2.5 rounded-2xl border border-brand/40 bg-card px-4 py-2.5 shadow-lg duration-200 fade-in slide-in-from-top-1">
+      <span className="text-sm font-medium tabular-nums">
+        {count} selected <span className="font-mono text-xs font-normal text-muted-foreground">({formatBytes(totalBytes)})</span>
+      </span>
       {!allChecked && (
         <Button variant="ghost" size="xs" onClick={onAll}>
           Select all
@@ -902,21 +1456,20 @@ function BulkBar({
   )
 }
 
-// ── Details ────────────────────────────────────────────────────────────────────────
+// ── Inspector & Preview ────────────────────────────────────────────────────────────
 
 const expiryFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 
-/** In a public folder: say so plainly, and how to undo it. */
 function PublicNotice({ here, from, onMakePrivate }: { here: string; from: string | null; onMakePrivate: () => void }) {
   const self = from === here
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-success/25 bg-success/[0.06] px-3.5 py-2.5 text-sm">
+    <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-success/25 bg-success/[0.06] px-4 py-2.5 text-sm">
       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-success/15 text-success">
         <Icon name="network" size="sm" />
       </span>
       <p className="min-w-0 flex-1">
         <span className="font-medium">{self ? "This folder is public." : `Public because /${from} is public.`}</span>{" "}
-        <span className="text-muted-foreground">Anyone with a file&apos;s address can open it.</span>
+        <span className="text-muted-foreground">Anyone with a file’s URL can open it.</span>
       </p>
       {from && (
         <Button variant="outline" size="sm" onClick={onMakePrivate}>
@@ -927,21 +1480,161 @@ function PublicNotice({ here, from, onMakePrivate }: { here: string; from: strin
   )
 }
 
-/** The large preview, for reading a file properly. */
-function PreviewDialog({ item, onClose }: { item: StorageItem | null; onClose: () => void }) {
+/** Current folder summary and upload target. */
+function FolderInspector({
+  path,
+  items,
+  isPublic,
+  searching,
+  onTogglePublic,
+  onUpload,
+  onUploadFolder,
+}: {
+  path: string
+  items: StorageItem[]
+  isPublic: boolean
+  searching: boolean
+  onTogglePublic: () => void
+  onUpload: () => void
+  onUploadFolder: () => void
+}) {
+  const folders = items.filter((i) => i.kind === "folder").length
+  const files = items.filter((i) => i.kind === "file").length
+  const totalBytes = items.reduce((sum, i) => sum + i.size, 0)
+  const folderName = path ? path.split("/").pop()! : "Storage overview"
+
+  return (
+    <section aria-label="Folder details" className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
+      <div className="surface-band flex items-center justify-between gap-2 border-b border-border/65 px-4 py-3">
+        <h2 className="flex min-w-0 items-center gap-2 text-sm font-medium">
+          <Icon name={searching ? "search" : "folder"} size="xs" />
+          <span className="truncate">{searching ? "Search results" : folderName}</span>
+        </h2>
+        {path && !searching && (
+          <span className={cn("inline-flex items-center gap-1 text-xs", isPublic ? "text-success" : "text-muted-foreground")}>
+            <Icon name={isPublic ? "network" : "lock"} size="xs" />
+            {isPublic ? "Public" : "Private"}
+          </span>
+        )}
+      </div>
+      <dl className="grid grid-cols-3 divide-x divide-border/70 py-4 text-center">
+        {[
+          ["Folders", folders],
+          ["Files", files],
+          ["Total size", formatBytes(totalBytes)],
+        ].map(([label, value]) => (
+          <div key={label} className="flex flex-col-reverse gap-1">
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="text-base font-semibold tracking-tight tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {!searching && (
+        <div className="grid gap-2 px-4 pb-4">
+          <div className="workspace-grid surface-sunken grid justify-items-center gap-1 rounded-xl border border-dashed border-foreground/15 px-3 py-4 text-center transition-colors hover:border-brand/60">
+            <button type="button" onClick={onUpload} className="group flex w-full flex-col items-center gap-2 rounded-lg text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
+              <StorageStack className="h-20" />
+              <span>Drop files here or <span className="text-brand-ink group-hover:underline">browse</span></span>
+            </button>
+            <button type="button" onClick={onUploadFolder} className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+              Upload a folder
+            </button>
+          </div>
+          {path && !isPublic && (
+            <Button variant="outline" size="sm" onClick={onTogglePublic}>
+              <Icon name="network" /> Make folder public
+            </Button>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** Lightbox preview modal with Previous/Next stepping, download, and sharing actions. */
+function PreviewDialog({
+  item,
+  files,
+  onNavigate,
+  onCopyLink,
+  onClose,
+}: {
+  item: StorageItem | null
+  files: StorageItem[]
+  onNavigate: (item: StorageItem) => void
+  onCopyLink: (item: StorageItem) => void
+  onClose: () => void
+}) {
+  const [downloading, setDownloading] = React.useState(false)
+  const index = item ? files.findIndex((f) => f.path === item.path) : -1
+  const prev = index > 0 ? files[index - 1] : null
+  const next = index >= 0 && index < files.length - 1 ? files[index + 1] : null
+
+  React.useEffect(() => {
+    if (!item) return
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target instanceof Element ? e.target : null
+      if (target?.closest("input, textarea, .monaco-editor")) return
+      if (e.key === "ArrowLeft" && prev) {
+        e.preventDefault()
+        onNavigate(prev)
+      } else if (e.key === "ArrowRight" && next) {
+        e.preventDefault()
+        onNavigate(next)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [item, prev, next, onNavigate])
+
+  const handleDownload = async () => {
+    if (!item) return
+    setDownloading(true)
+    try {
+      await downloadStorageFile(item)
+    } catch (caught) {
+      notify.error(caught, { title: "Couldn't download file" })
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   return (
     <Dialog open={item != null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="gap-4 sm:max-w-[700px] md:max-w-[900px] overflow-y-auto max-h-[85vh]">
+      <DialogContent className="max-h-[90vh] gap-4 overflow-y-auto sm:max-w-[740px] md:max-w-[940px]">
         {item && (
           <>
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <Icon name={kindMeta[kindOf(item)].icon} size="sm" className="text-muted-foreground" />
-                <span className="truncate">{item.name}</span>
-              </DialogTitle>
-              <DialogDescription className="font-mono text-xs">
-                {formatBytes(item.size)} · {item.contentType ?? typeLabel(item)} · {parentOf(item.path) ? `/${parentOf(item.path)}` : "Storage"}
-              </DialogDescription>
+            <DialogHeader className="flex-row flex-wrap items-start justify-between gap-3 pr-8">
+              <div className="grid min-w-0 gap-1">
+                <DialogTitle className="flex items-center gap-2">
+                  <Icon name={kindMeta[kindOf(item)].icon} size="sm" className="shrink-0 text-muted-foreground" />
+                  <span className="truncate">{item.name}</span>
+                </DialogTitle>
+                <DialogDescription className="font-mono text-xs">
+                  {formatBytes(item.size)} · {item.contentType ?? typeLabel(item)} · {parentOf(item.path) ? `/${parentOf(item.path)}` : "Storage"}
+                </DialogDescription>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {files.length > 1 && index >= 0 && (
+                  <div className="mr-1 flex items-center gap-1">
+                    <Button variant="outline" size="icon-sm" disabled={!prev} aria-label="Previous file" onClick={() => prev && onNavigate(prev)}>
+                      <Icon name="arrow-left" size="xs" />
+                    </Button>
+                    <span className="px-1 font-mono text-xs text-muted-foreground tabular-nums">
+                      {index + 1} / {files.length}
+                    </span>
+                    <Button variant="outline" size="icon-sm" disabled={!next} aria-label="Next file" onClick={() => next && onNavigate(next)}>
+                      <Icon name="arrow-right" size="xs" />
+                    </Button>
+                  </div>
+                )}
+                <Button variant="outline" size="sm" onClick={() => onCopyLink(item)}>
+                  <Icon name="link" /> {item.publicUrl ? "Copy URL" : "Share 24h"}
+                </Button>
+                <Button variant="outline" size="sm" loading={downloading} onClick={() => void handleDownload()}>
+                  {!downloading && <Icon name="download" />} Download
+                </Button>
+              </div>
             </DialogHeader>
             <FilePreview item={item} size="large" />
           </>
@@ -953,35 +1646,49 @@ function PreviewDialog({ item, onClose }: { item: StorageItem | null; onClose: (
 
 function PublicChip() {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-1.5 py-px text-[0.625rem] font-medium text-success">
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[0.625rem] font-medium text-success">
       <Icon name="network" className="size-2.5!" /> Public
     </span>
   )
 }
 
-/** A public file's permanent address, and copying it. */
 function PublicAddress({ url }: { url: string }) {
+  const fullUrl = resolveShareUrl(url)
+  const copy = () => {
+    void navigator.clipboard
+      .writeText(fullUrl)
+      .then(() => notify.success("Address copied", { description: "Permanent URL works for anyone until the folder is made private." }))
+      .catch(() => notify.error(new Error("Your browser blocked copying."), { title: "Couldn't copy" }))
+  }
   return (
-    <div className="grid gap-2">
-      <Button
-        className="w-full"
-        onClick={() =>
-          void navigator.clipboard
-            .writeText(new URL(url, window.location.origin).href)
-            .then(() => notify.success("Address copied", { description: "It works for anyone, until the folder is made private." }))
-            .catch(() => notify.error(new Error("Your browser blocked copying."), { title: "Couldn't copy" }))
-        }
-      >
-        <Icon name="copy" /> Copy address
+    <div className="surface-raised grid gap-2 rounded-xl p-3">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-success">Public permanent URL</span>
+        <a
+          href={fullUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+        >
+          Open <Icon name="external-link" className="size-3!" />
+        </a>
+      </div>
+      <div className="surface-sunken flex items-center gap-1.5 rounded-lg py-1 pr-1 pl-2.5">
+        <p className="min-w-0 flex-1 truncate font-mono text-xs" title={fullUrl}>
+          {fullUrl}
+        </p>
+        <Button variant="ghost" size="icon-xs" aria-label="Copy public URL" onClick={copy}>
+          <Icon name="copy" size="xs" />
+        </Button>
+      </div>
+      <Button className="w-full" onClick={copy}>
+        <Icon name="copy" /> Copy public URL
       </Button>
-      <p className="surface-sunken truncate rounded-lg px-2.5 py-2 font-mono text-xs" title={url}>
-        {url}
-      </p>
     </div>
   )
 }
 
-/** One file: preview, facts, and the two ways out — a link that expires, or a download. */
+/** Selected file inspector: preview, expiring or public share controls, metadata, and actions. */
 function FileDetails({
   item,
   onClose,
@@ -999,13 +1706,14 @@ function FileDetails({
 }) {
   const kind = kindOf(item)
   const createLink = useCreateLink()
+  const [expiry, setExpiry] = React.useState<LinkExpiry>("1d")
   const [link, setLink] = React.useState<{ url: string; expiresAt: string } | null>(null)
-  React.useEffect(() => setLink(null), [item.path])
+  const [downloading, setDownloading] = React.useState(false)
 
   const share = async (expiresIn: LinkExpiry) => {
     try {
       const created = await createLink.mutateAsync({ path: item.path, expiresIn })
-      const url = new URL(created.url, API_URL || window.location.origin).href
+      const url = resolveShareUrl(created.url)
       setLink({ ...created, url })
       await navigator.clipboard.writeText(url)
       notify.success("Link copied", { description: `Works until ${expiryFormat.format(new Date(created.expiresAt))}.` })
@@ -1013,100 +1721,146 @@ function FileDetails({
       notify.error(caught, { title: "Couldn't create a link" })
     }
   }
+
   const download = async () => {
+    setDownloading(true)
     try {
-      const res = await fetch(`${API_URL}/v1/storage/download?path=${encodeURIComponent(item.path)}`, {
-        credentials: "include",
-      })
-      if (!res.ok) throw new Error(`Download failed (${res.status})`)
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement("a")
-      a.href = url
-      a.download = item.name
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
+      await downloadStorageFile(item)
     } catch (caught) {
       notify.error(caught, { title: "Couldn't start the download" })
+    } finally {
+      setDownloading(false)
     }
   }
 
   const facts: [string, React.ReactNode][] = [
-    ["Size", <span key="s" className="font-mono">{formatBytes(item.size)}</span>],
+    [
+      "Size",
+      <span key="s" className="font-mono" title={`${item.size.toLocaleString()} bytes`}>
+        {formatBytes(item.size)}
+      </span>,
+    ],
     ["Type", item.contentType ?? typeLabel(item)],
-    ["Modified", formatRelativeTime(item.updatedAt)],
-    ["Added", formatRelativeTime(item.createdAt)],
-    ["Folder", parentOf(item.path) ? `/${parentOf(item.path)}` : "Storage"],
+    [
+      "Path",
+      <button
+        key="p"
+        type="button"
+        title="Copy storage path"
+        onClick={() => void navigator.clipboard.writeText(item.path).then(() => notify.success("Path copied")).catch(() => {})}
+        className="inline-flex max-w-full items-center gap-1 truncate font-mono text-xs hover:text-brand-ink"
+      >
+        <span className="truncate">{item.path}</span>
+        <Icon name="copy" className="size-3 shrink-0 text-muted-foreground" />
+      </button>,
+    ],
+    ["Modified", <span key="m" title={new Date(item.updatedAt).toLocaleString()}>{formatRelativeTime(item.updatedAt)}</span>],
+    ["Added", <span key="a" title={new Date(item.createdAt).toLocaleString()}>{formatRelativeTime(item.createdAt)}</span>],
   ]
 
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 rounded-xl border border-border/70 bg-card p-4">
-      <div className="flex items-start gap-3">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
+      <div className="workspace-grid surface-band -mx-4 -mt-4 flex items-center gap-2.5 rounded-t-2xl border-b border-border/65 p-4">
+        <span className="surface-raised grid size-9 shrink-0 place-items-center rounded-lg text-brand-ink">
+          <Icon name={kindMeta[kind].icon} size="xs" />
+        </span>
         <div className="grid min-w-0 flex-1 gap-0.5">
           <p className="text-sm font-medium break-all">{item.name}</p>
           {item.public ? (
             <p className="flex items-center gap-1.5 text-xs text-success">
-              <Icon name="network" size="xs" /> Public
+              <Icon name="network" size="xs" /> Public access
             </p>
           ) : (
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Icon name="shield" size="xs" /> Private
+              <Icon name="lock" size="xs" /> Private file
             </p>
           )}
         </div>
-        <Button variant="ghost" size="icon-sm" aria-label="Close details" onClick={onClose} className="-mt-1 -mr-1">
+        <Button variant="ghost" size="icon-xs" aria-label="Close details" onClick={onClose} className="-mt-0.5 -mr-1">
           <Icon name="x" />
         </Button>
       </div>
 
-      <div className="relative min-w-0">
+      <div className="grid min-w-0 gap-2">
         <FilePreview item={item} />
         {previewKindOf(item) !== "none" && (
-          <Button variant="outline" size="xs" onClick={onPreview} className="absolute top-2 right-2 bg-background/85 backdrop-blur-sm">
-            <Icon name="scan-search" /> Open
+          <Button variant="outline" size="xs" onClick={onPreview} className="w-full">
+            <Icon name="scan-search" /> Expand preview
           </Button>
         )}
       </div>
 
-      <dl className="grid gap-2 text-sm">
+      {/* Share section */}
+      {item.publicUrl ? (
+        <PublicAddress url={item.publicUrl} />
+      ) : (
+        <div className="surface-band grid gap-2.5 rounded-xl border border-border/70 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium">Share link</span>
+            <Segmented
+              label="Link expiration"
+              size="sm"
+              value={expiry}
+              onChange={setExpiry}
+              options={linkExpiries.map((e) => ({ value: e.value, label: e.shortLabel }))}
+            />
+          </div>
+          <Button className="w-full" loading={createLink.isPending} onClick={() => void share(expiry)}>
+            {!createLink.isPending && <Icon name="link" />}
+            Copy {linkExpiries.find((e) => e.value === expiry)?.label} link
+          </Button>
+          {link && (
+            <div className="surface-sunken grid gap-1.5 rounded-lg p-2.5">
+              <div className="flex items-center gap-1.5">
+                <p className="min-w-0 flex-1 truncate font-mono text-xs" title={link.url}>
+                  {link.url}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Copy link again"
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(link.url)
+                      .then(() => notify.success("Link copied"))
+                      .catch(() => {})
+                  }
+                >
+                  <Icon name="copy" size="xs" />
+                </Button>
+                <a
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Open shared link"
+                  className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
+                >
+                  <Icon name="external-link" size="xs" />
+                </a>
+              </div>
+              <p className="text-[0.6875rem] text-muted-foreground">
+                Expires {expiryFormat.format(new Date(link.expiresAt))}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      <dl className="grid gap-2 border-y border-border/70 py-3 text-xs">
         {facts.map(([label, value]) => (
           <div key={label} className="flex items-baseline justify-between gap-4">
-            <dt className="text-muted-foreground">{label}</dt>
+            <dt className="shrink-0 text-muted-foreground">{label}</dt>
             <dd className="min-w-0 truncate text-right">{value}</dd>
           </div>
         ))}
       </dl>
 
-      <div className="grid gap-2">
-        {item.publicUrl ? (
-          <PublicAddress url={`${API_URL}${item.publicUrl}`} />
-        ) : (
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button className="w-full" loading={createLink.isPending} />}>
-            {!createLink.isPending && <Icon name="link" />}
-            Copy link
-            <Icon name="chevron-down" size="xs" className="ml-auto" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>The link stops working after</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {linkExpiries.map((e) => (
-                <DropdownMenuItem key={e.value} onClick={() => void share(e.value)}>
-                  <Icon name="clock" /> {e.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        )}
-        <Button variant="outline" className="w-full" onClick={() => void download()} disabled={createLink.isPending}>
-          <Icon name="download" />
+      <div className="grid gap-2 pt-1">
+        <Button variant="outline" className="w-full" loading={downloading} onClick={() => void download()} disabled={createLink.isPending}>
+          {!downloading && <Icon name="download" />}
           Download
         </Button>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5 [&_button]:px-1">
           <Button variant="ghost" size="sm" onClick={onRename}>
             <Icon name="feather" /> Rename
           </Button>
@@ -1118,15 +1872,6 @@ function FileDetails({
           </Button>
         </div>
       </div>
-
-      {link && (
-        <div className="surface-sunken grid gap-1.5 rounded-lg p-2.5">
-          <p className="truncate font-mono text-xs" title={link.url}>
-            {link.url}
-          </p>
-          <p className="text-xs text-muted-foreground">Copied · works until {expiryFormat.format(new Date(link.expiresAt))}</p>
-        </div>
-      )}
     </div>
   )
 }
@@ -1134,10 +1879,10 @@ function FileDetails({
 function BrowserSkeleton({ view }: { view: "grid" | "list" }) {
   if (view === "list") {
     return (
-      <div className="grid gap-px overflow-hidden rounded-xl border border-border/70 bg-card" aria-busy="true">
+      <div className="grid gap-px overflow-hidden rounded-2xl border border-border/70 bg-card" aria-busy="true">
         {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="flex items-center gap-3 px-4 py-2.5">
-            <Skeleton className="size-8 rounded-md" />
+          <div key={i} className="flex items-center gap-3 px-4 py-3">
+            <Skeleton className="size-8 rounded-lg" />
             <Skeleton className="h-3.5 w-48" />
           </div>
         ))}
@@ -1145,7 +1890,7 @@ function BrowserSkeleton({ view }: { view: "grid" | "list" }) {
     )
   }
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4" aria-busy="true">
+    <div className="grid grid-cols-2 gap-3 @min-[530px]:grid-cols-3 @min-[760px]:grid-cols-4 @min-[1050px]:grid-cols-5" aria-busy="true">
       {Array.from({ length: 8 }, (_, i) => (
         <Skeleton key={i} className="aspect-[4/3] rounded-xl" />
       ))}

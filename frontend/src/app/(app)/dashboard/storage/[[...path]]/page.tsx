@@ -14,8 +14,12 @@ export default async function StoragePage({ params }: PageProps<"/dashboard/stor
   const folder = (path ?? []).map((part) => decodeURIComponent(part)).join("/")
   return (
     <Page width="wide">
-      <PageHeader title="Storage" description="Private files for your projects. Share one with a link that expires." actions={<StorageHeaderActions />} />
-      <StorageUsageBar />
+      <PageHeader
+        title="Storage"
+        description="Organize project files and control who can access them."
+        actions={<StorageHeaderActions />}
+      />
+      <StorageUsageBar compact />
       {/* Search, sort and the selected file live in the URL. */}
       <Suspense>
         <StorageBrowser path={folder} />

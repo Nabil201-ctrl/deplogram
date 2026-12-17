@@ -27,18 +27,22 @@ export const activityEventSchema = z.object({
   id: z.string(),
   at: z.string(),
   type: activityTypeSchema,
-  actor: z.object({ name: z.string() }),
+  actor: z.object({ name: z.string().default("system") }),
   /** Null once the project is deleted (the event keeps its name). */
-  project: z.object({ id: z.string().nullable(), name: z.string() }).nullable(),
+  project: z.object({ id: z.string().nullable().default(null), name: z.string() }).nullable().default(null),
   deployment: z
     .object({ id: z.string(), sha: z.string(), message: z.string(), branch: z.string(), state: deploymentStateSchema, trigger: z.string() })
-    .nullable(),
+    .nullable()
+    .default(null),
   /** A short, already-written detail: "added SENTRY_DSN, removed REDIS_URL", "build failed after 18s". */
-  detail: z.string().nullable(),
+  detail: z.string().nullable().default(null),
 })
 export type ActivityEvent = z.infer<typeof activityEventSchema>
 
-export const activityPageSchema = z.object({ items: z.array(activityEventSchema), nextCursor: z.string().nullable() })
+export const activityPageSchema = z.object({
+  items: z.array(activityEventSchema),
+  nextCursor: z.string().nullable().default(null),
+})
 
 /** Filter groups for the `type` param. */
 export type ActivityFilter = "all" | "deploys" | "changes" | "failures"

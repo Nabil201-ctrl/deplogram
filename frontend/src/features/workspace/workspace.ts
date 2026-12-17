@@ -19,10 +19,10 @@ export const planLabel: Record<Plan, string> = {
 
 export const workspaceSchema = z.object({
   id: z.string(),
-  /** "Your Galley" for a personal workspace — the name only, no slogan (brief §3). */
+  /** Workspace name supplied by the API. */
   name: z.string(),
-  kind: z.enum(["personal", "team"]),
-  plan: planSchema,
+  kind: z.enum(["personal", "team"]).catch("personal"),
+  plan: planSchema.catch("free"),
 })
 
 export type Workspace = z.infer<typeof workspaceSchema>
@@ -58,10 +58,10 @@ export function workspaceDisplayName(
   viewer?: { id?: string; name?: string | null; email?: string | null } | null,
 ): string {
   const raw = workspace?.name?.trim()
-  if (raw && !isGeneratedIdName(raw, viewer?.id)) return raw
+  if (raw && !(workspace?.kind === "personal" && raw === "Your Galley") && !isGeneratedIdName(raw, viewer?.id)) return raw
   const viewerName = viewer?.name?.trim()
   if (viewerName) return viewerName
   const emailPrefix = viewer?.email?.split("@")[0]?.trim()
   if (emailPrefix) return emailPrefix
-  return "Your Galley"
+  return "Workspace"
 }

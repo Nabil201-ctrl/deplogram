@@ -13,10 +13,10 @@ export const metadata: Metadata = {
 
 export default function NewDeploymentPage() {
   return (
-    <Page width="default" className="max-w-4xl">
+    <Page width="default" className="max-w-5xl">
       <PageHeader
         title="New deployment"
-        description="Import a GitHub repository or start directly in CodePad."
+        description="Choose a GitHub repository, review the build settings, and deploy."
         actions={
           <Link href="/dashboard/codepad" className={buttonVariants({ variant: "outline", size: "sm" })}>
             <Icon name="code" size="xs" />

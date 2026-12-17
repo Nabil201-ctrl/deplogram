@@ -56,14 +56,14 @@ function DetailSkeleton() {
 export function DeploymentDetail({ deploymentId }: { deploymentId: string }) {
   const { data: deployment, error, isPending, refetch } = useDeployment(deploymentId)
   const metrics = useProjectMetrics(deployment?.projectId ?? "", "24h", deploymentId)
-  const traffic = metrics.data?.summary
+  const traffic = metrics.data?.traffic?.available === false ? undefined : metrics.data?.summary
   const logs = useDeploymentLogs(deploymentId)
   const { startRedeploy, startRollback } = useDeploymentActions()
 
   // Arriving from "View build logs" (…#logs): bring the log into view once it's rendered.
   React.useEffect(() => {
-    if (deployment && window.location.hash === "#logs") document.getElementById("logs")?.scrollIntoView({ behavior: "smooth", block: "start" })
-  }, [deployment])
+    if (deployment?.id && window.location.hash === "#logs") document.getElementById("logs")?.scrollIntoView({ block: "start" })
+  }, [deployment?.id])
 
   if (isPending) return <DetailSkeleton />
   if (error && !deployment) {
@@ -88,7 +88,7 @@ export function DeploymentDetail({ deploymentId }: { deploymentId: string }) {
   const canRollBack = deployment.state === "RUNNING" && !deployment.live
 
   return (
-    <div className="grid gap-6">
+    <div className="grid min-w-0 grid-cols-1 gap-6">
       <PageHeader
         back={{ label: "Deployments", href: "/dashboard/deployments" }}
         title={deployment.commit.message}
@@ -105,6 +105,10 @@ export function DeploymentDetail({ deploymentId }: { deploymentId: string }) {
         }
         actions={
           <>
+            <a href="#logs" className={cn(buttonVariants({ variant: "outline" }), "lg:hidden")}>
+              <Icon name="code" />
+              View logs
+            </a>
             {deployment.url && (
               <a href={`https://${deployment.url}`} target="_blank" rel="noreferrer" className={cn(buttonVariants({ variant: "outline" }))}>
                 Visit
@@ -126,7 +130,7 @@ export function DeploymentDetail({ deploymentId }: { deploymentId: string }) {
       />
 
       <DeploymentPipeline deployment={deployment} steps={logs.data?.steps}>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-4 @min-[50rem]:grid-cols-4">
           <Meta icon="folder" label="Project">
             <Link href={`/dashboard/projects/${deployment.projectId}`} className="hover:underline">
               {deployment.projectName}
@@ -144,37 +148,39 @@ export function DeploymentDetail({ deploymentId }: { deploymentId: string }) {
         </dl>
       </DeploymentPipeline>
 
-      <section className="grid gap-3" aria-label="Deployment traffic">
-        <h2 className="text-base font-medium">Recorded deployment traffic · last 24 hours</h2>
-        {traffic && traffic.requests > 0 ? (
-          <dl className="grid grid-cols-3 gap-4">
-            <Meta icon="activity" label="Requests">{traffic.requests.toLocaleString()}</Meta>
-            <Meta icon="clock" label="p95 latency">{traffic.p95} ms</Meta>
-            <Meta icon="activity" label="5xx responses">{metrics.data?.statuses.serverError}</Meta>
-          </dl>
-        ) : metrics.isError ? <ErrorState size="compact" title="Deployment traffic didn't load." onRetry={() => metrics.refetch()} /> :
-          <p className="text-sm text-muted-foreground">{metrics.isPending ? "Loading deployment traffic…" : "No requests recorded by the runtime proxy in this period."}</p>}
-      </section>
-
-      <section id="logs" aria-labelledby="logs-title" className="grid scroll-mt-20 gap-3">
+      <section id="logs" aria-labelledby="logs-title" className="grid min-w-0 grid-cols-1 scroll-mt-20 gap-3">
         <div className="flex items-end justify-between gap-4">
-          <h2 id="logs-title" className="text-base font-medium tracking-tight">
+          <h2 id="logs-title" className="flex items-center gap-2 text-base font-medium tracking-tight">
+            <Icon name="code" size="sm" className="text-muted-foreground" />
             {deployment.trigger === "rollback" ? "Deploy log" : "Build log"}
           </h2>
-          {logs.data && <span className="text-xs text-muted-foreground tabular-nums">{logs.data.lines.length} lines</span>}
+          {logs.data && <span className="text-xs text-muted-foreground tabular-nums">{logs.data.lines.length.toLocaleString()} {logs.data.lines.length === 1 ? "line" : "lines"}</span>}
         </div>
         {logs.error && !logs.data ? (
           <ErrorState size="compact" title="The log didn't load." onRetry={() => logs.refetch()} />
         ) : (
           <LogViewer
+            key={deployment.id}
             loading={logs.isPending}
             lines={logs.data?.lines.map((l) => ({ n: l.n, at: l.at, text: l.text, stream: l.stream, group: l.step })) ?? []}
             groups={logs.data?.steps}
-            live={!logs.data?.done}
+            live={logs.data?.done === false}
             liveLabel={label}
             fileName={`${deployment.projectName}-${deployment.id}`}
           />
         )}
+      </section>
+
+      <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-5" aria-label="Deployment traffic">
+        <h2 className="flex items-center justify-between gap-2 text-base font-medium tracking-tight">Deployment traffic <span className="text-xs font-normal text-muted-foreground">Last 24 hours</span></h2>
+        {traffic && traffic.requests > 0 ? (
+          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <Meta icon="activity" label="Requests">{traffic.requests.toLocaleString()}</Meta>
+            <Meta icon="clock" label="p95 latency">{traffic.p95} ms</Meta>
+            <Meta icon="activity" label="5xx responses">{metrics.data?.statuses.serverError}</Meta>
+          </dl>
+        ) : metrics.isError ? <ErrorState size="compact" title="Deployment traffic didn't load." onRetry={() => metrics.refetch()} /> :
+          <p className="text-sm text-muted-foreground">{metrics.isPending ? "Loading deployment traffic…" : !traffic ? "Traffic data is unavailable for this deployment." : "No requests recorded in the last 24 hours."}</p>}
       </section>
     </div>
   )

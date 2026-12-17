@@ -1,7 +1,6 @@
 import type { FeatureItem } from "@/content/types"
 
-// Source: Product & Technical Brief §1, §8 — six utilities and four APIs (reduced from 12 + 8).
-// TODO: the brief fixes the counts, not the exact list. Confirm these picks with the product team.
+// Source: Product & Technical Brief §1, §8 — six utilities and the Email API.
 
 /** Six utilities — browser tools for the small jobs between commits. */
 export const utilities: readonly (FeatureItem & { sample: string })[] = [
@@ -22,25 +21,8 @@ export type ApiItem = FeatureItem & {
   response: string
 }
 
-/** Four APIs. Endpoints, requests and responses stay technical (brief §3). Illustrative, not final. */
+/** Email API. Endpoint, request and response stay technical (brief §3). Illustrative, not final. */
 export const apis: readonly ApiItem[] = [
-  {
-    id: "otp",
-    title: "OTP",
-    description: "Send and verify one-time codes without standing up an auth service.",
-    icon: "fingerprint",
-    method: "POST",
-    endpoint: "/v1/otp/send",
-    request: `{
-  "to": "+2348012345678",
-  "channel": "sms"
-}`,
-    response: `{
-  "id": "otp_8Kd2…",
-  "status": "sent",
-  "expires_in": 300
-}`,
-  },
   {
     id: "email",
     title: "Email",
@@ -56,38 +38,6 @@ export const apis: readonly ApiItem[] = [
     response: `{
   "id": "em_2Qp9…",
   "status": "queued"
-}`,
-  },
-  {
-    id: "images",
-    title: "Image transform",
-    description: "Resize, compress and convert images on the way in or on the fly.",
-    icon: "image",
-    method: "POST",
-    endpoint: "/v1/images/transform",
-    request: `{
-  "source": "storage://uploads/product.png",
-  "width": 640,
-  "format": "webp"
-}`,
-    response: `{
-  "url": "https://cdn.dpl.app/i/7fa1.webp",
-  "bytes": 48213
-}`,
-  },
-  {
-    id: "qr",
-    title: "QR codes",
-    description: "Generate QR codes as PNG or SVG for tickets, payments and sign-ins.",
-    icon: "qr-code",
-    method: "POST",
-    endpoint: "/v1/qr",
-    request: `{
-  "data": "https://orders-api.dpl.app/orders/1042",
-  "format": "svg"
-}`,
-    response: `{
-  "url": "https://cdn.dpl.app/q/order-1042.svg"
 }`,
   },
 ]

@@ -31,8 +31,9 @@ export function AppHeader() {
   const scopeRoot = scope?.title ? resolveHref(scope.match, params) : null
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 bg-app-frame px-3 sm:px-4">
+    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1 bg-app-frame px-2 sm:gap-3 sm:px-5">
       <SidebarTrigger className="shrink-0" />
+      <span aria-hidden className="hidden h-4 w-px bg-border sm:block" />
 
       <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
         <ol className="flex min-w-0 items-center gap-0.5">

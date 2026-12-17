@@ -77,7 +77,7 @@ export const termsOfService: LegalDocument = {
       type: "ul",
       items: [
         "Don't deploy content or services that are illegal, harmful or infringe others' rights.",
-        "Don't use the service to send unsolicited messages, including through the Email and OTP APIs.",
+        "Don't use the service to send unsolicited messages, including through the Email API.",
         "Don't attempt to disrupt, probe or overload the platform or other customers' deployments.",
       ],
     },

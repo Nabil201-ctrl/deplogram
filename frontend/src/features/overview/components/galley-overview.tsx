@@ -1,386 +1,334 @@
 "use client"
 
 import * as React from "react"
+import Image from "next/image"
 import Link from "next/link"
 
 import { cn } from "@/lib/utils"
-import { formatBytes, formatCompact, formatNumber, formatRelativeTime, shortSha } from "@/lib/format"
-import { runtimes } from "@/content/runtimes"
+import { formatBytes, formatCompact, formatNumber } from "@/lib/format"
+import { ProjectCollection, ProjectViewToggle, useProjectView } from "@/features/projects/components/project-collection"
 import { useViewer } from "@/features/auth/session"
 import { useGitConnection } from "@/features/deploy/deploy"
 import { useConnectGitHub } from "@/features/account/git"
-import { useProjects, useWorkspaceTraffic, type ProjectSummary } from "@/features/projects/projects"
+import { useProjects, useWorkspaceTraffic, type ProjectSummary, type Traffic } from "@/features/projects/projects"
 import { useUsage } from "@/features/usage/usage"
 import { useRecentActivity } from "@/features/activity/activity"
 import { ActivityItem } from "@/features/activity/components/activity-item"
-import { SignalBars } from "@/features/projects/components/live-signal"
 import { deploymentStatusMeta } from "@/features/deployments/components/deployment-status"
 import { TrafficMap } from "@/features/overview/components/traffic-map"
 import type { WorldMapData } from "@/features/overview/world-map"
-import { Icon, type IconName } from "@/components/shared/icon"
+import { DeploymentWave } from "@/components/marketing/deployment-wave"
+import { Icon } from "@/components/shared/icon"
 import { StatusDot } from "@/components/shared/status-dot"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { UsageMeter } from "@/components/charts"
-import { EmptyState } from "@/components/app-shell/empty-state"
+import { TickMeter } from "@/components/charts"
+import { ErrorState } from "@/components/app-shell/error-state"
 import { notify } from "@/components/feedback"
 
-const working = ["QUEUED", "BUILDING", "BUILT", "DEPLOYING"]
-const failed = ["BUILD_FAILED", "DEPLOY_FAILED", "CRASHED"]
-
-// "Welcome" in the languages of home, taking turns.
 const welcomes = [
-  { word: "Welcome back", language: "English" },
-  { word: "Ẹ káàbọ̀", language: "Yoruba" },
-  { word: "Nnọọ", language: "Igbo" },
-  { word: "Sannu", language: "Hausa" },
-] as const
+  { word: "Welcome back", language: "English", lang: "en" },
+  { word: "Ẹ káàbọ̀", language: "Yoruba", lang: "yo" },
+  { word: "Nnọọ", language: "Igbo", lang: "ig" },
+  { word: "Sannu", language: "Hausa", lang: "ha" },
+]
 
-function Greeting({ projects }: { projects?: ProjectSummary[] }) {
+function Welcome({ projects }: { projects?: ProjectSummary[] }) {
   const { data: viewer } = useViewer()
-  // Cycle through the languages, one every few seconds.
+  const first = viewer?.name?.trim().split(/\s+/)[0]
+  // One greeting per day, stable throughout the visit.
   const [index, setIndex] = React.useState(0)
-  React.useEffect(() => {
-    const id = window.setInterval(() => setIndex((i) => (i + 1) % welcomes.length), 3500)
-    return () => window.clearInterval(id)
-  }, [])
-  const welcome = welcomes[index]
-  const first = viewer?.name?.split(" ")[0]
-  const live = projects?.filter((p) => p.url).length ?? 0
-  const deploying = projects?.filter((p) => working.includes(p.state)).length ?? 0
-  const attention = projects?.filter((p) => failed.includes(p.state)).length ?? 0
+  React.useEffect(() => setIndex(Math.floor(Date.now() / 86400000) % welcomes.length), [])
+  const { word, language, lang } = welcomes[index]
+  const empty = projects?.length === 0
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4">
-      <div className="grid gap-1.5">
-        <h1 className="flex flex-wrap items-baseline gap-x-3 text-2xl font-semibold tracking-[-0.02em] sm:text-[1.75rem]">
-          <span key={welcome.word} title={`“Welcome” in ${welcome.language}`} className="animate-in duration-500 fade-in slide-in-from-bottom-1 ease-out-expo">
-            {welcome.word}
-            {first ? `, ${first}` : ""}!
-          </span>
-          {welcome.language !== "English" && <span key={welcome.language} className="animate-in font-mono text-xs font-normal text-muted-foreground duration-500 fade-in">{welcome.language} for welcome</span>}
-        </h1>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
-          {projects === undefined ? (
-            <Skeleton className="h-3.5 w-56" />
-          ) : (
-            <>
-              <span className="flex items-center gap-1.5">
-                <span className="size-1.5 rounded-full bg-success" />
-                {live} live
-              </span>
-              {deploying > 0 && (
-                <span className="flex items-center gap-1.5 text-brand-ink">
-                  <span className="size-1.5 animate-pulse-dot rounded-full bg-brand" />
-                  {deploying} deploying
-                </span>
-              )}
-              {attention > 0 && (
-                <span className="flex items-center gap-1.5 text-destructive">
-                  <span className="size-1.5 rounded-full bg-destructive" />
-                  {attention} need{attention === 1 ? "s" : ""} attention
-                </span>
-              )}
-            </>
-          )}
-        </div>
+    <header className={cn("workspace-grid flex flex-wrap items-center justify-between gap-4 overflow-hidden px-5 py-7 sm:px-7 sm:py-9", empty ? "rounded-xl" : "rounded-t-2xl border-b")}>
+      <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 -z-1 w-[68%] bg-[radial-gradient(ellipse_at_60%_120%,var(--brand),transparent_65%)] opacity-10" />
+      <div className="pointer-events-none absolute inset-y-0 right-0 -z-1 w-[46%] opacity-40 sm:right-[15%] lg:opacity-65 [&>canvas]:h-full">
+        <DeploymentWave />
       </div>
-      <Link href="/dashboard/new" className={cn(buttonVariants())}>
-        <Icon name="plus" />
-        New deployment
-      </Link>
+      <div className="grid min-w-0 gap-1">
+        <h1 className="text-[1.65rem] leading-tight font-medium tracking-[-0.05em] [overflow-wrap:anywhere] sm:text-[2rem]">
+          <span lang={lang} title={`Welcome in ${language}`}>{word}</span>{first && `, ${first}`}<span className="text-brand-ink">.</span>
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          {empty ? "Let’s get your first project online." : projects ? `${projects.length} ${projects.length === 1 ? "project" : "projects"} in your workspace` : "Workspace overview"}
+        </p>
+      </div>
+      {!empty && (
+        <Link href="/dashboard/new" className={buttonVariants()}>
+          <Icon name="plus" /> New deployment
+        </Link>
+      )}
     </header>
   )
 }
 
-/** One figure in the strip, with a large faint icon behind it. */
-function Figure({ label, value, unit, icon, children }: { label: string; value: React.ReactNode; unit?: string; icon: IconName; children?: React.ReactNode }) {
+const moreClass = "inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+const panelClass = "min-w-0 rounded-2xl border border-border/70 bg-card"
+
+function SectionTitle({ title, href, link }: { title: string; href: string; link: string }) {
   return (
-    <div className="relative grid content-start gap-1.5 overflow-hidden p-4 sm:p-5">
-      <Icon name={icon} aria-hidden className="pointer-events-none absolute -right-3 -bottom-4 size-24! rotate-[-10deg] text-foreground/[0.05]" />
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="font-mono text-2xl tracking-tight tabular-nums">
-        {value}
-        {unit && <span className="ml-1.5 text-sm text-muted-foreground">{unit}</span>}
-      </span>
-      {children}
+    <div className="flex items-center justify-between gap-2 border-b px-5 py-4">
+      <h2 className="text-base font-medium tracking-tight">{title}</h2>
+      <Link href={href} className={moreClass}>{link}<Icon name="arrow-right" size="xs" /></Link>
     </div>
   )
 }
 
-function Figures({ projects }: { projects?: ProjectSummary[] }) {
-  const { data: usage } = useUsage()
-  const limit = (id: string) => usage?.limits.find((l) => l.id === id)
-  const live = limit("active_deployments")
-  const minutes = limit("build_minutes")
-  const bandwidth = limit("bandwidth")
-  const requests = usage?.requests.reduce((a, d) => a + d.requests, 0)
-  const loading = <Skeleton className="h-7 w-20" />
+function Figures() {
+  const { data, isPending, isError, refetch, isRefetching } = useUsage()
+  if (isError && !data) return <ErrorState title="Usage unavailable" size="compact" onRetry={() => refetch()} retrying={isRefetching} />
+  const requests = data?.periodRequests ?? data?.requests.reduce((a, d) => a + d.requests, 0)
+  const days = data?.requests.slice(-30) ?? []
+  const peak = Math.max(1, ...days.map(d => d.requests))
+  const metrics = [
+    { id: "active_deployments", label: "Live deployments", icon: "rocket" },
+    { id: "build_minutes", label: "Build minutes", icon: "hammer" },
+    { id: "bandwidth", label: "Bandwidth", icon: "network" },
+    { id: "requests", label: "Requests this period", icon: "activity" },
+  ] as const
   return (
-    <section aria-label="Workspace figures" className="grid grid-cols-2 divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card lg:grid-cols-4 lg:divide-x max-lg:[&>*:nth-child(-n+2)]:border-b max-lg:[&>*:nth-child(odd)]:border-r">
-      <Figure label="Projects" icon="folder" value={projects ? projects.length : loading} unit={live ? `${live.used} of ${live.limit} live` : undefined}>
-        {live && <UsageMeter used={live.used} limit={live.limit} label="Live deployments" className="mt-2" />}
-      </Figure>
-      <Figure label="Requests · 30d" icon="activity" value={requests !== undefined ? formatCompact(requests) : loading} />
-      <Figure label="Build minutes" icon="hammer" value={minutes ? formatNumber(minutes.used) : loading} unit={minutes ? `/ ${minutes.limit}` : undefined}>
-        {minutes && <UsageMeter used={minutes.used} limit={minutes.limit} label="Build minutes" className="mt-2" />}
-      </Figure>
-      <Figure label="Bandwidth" icon="network" value={bandwidth ? formatBytes(bandwidth.used) : loading} unit={bandwidth ? `/ ${formatBytes(bandwidth.limit)}` : undefined}>
-        {bandwidth && <UsageMeter used={bandwidth.used} limit={bandwidth.limit} label="Bandwidth" className="mt-2" />}
-      </Figure>
-    </section>
-  )
-}
-
-function LivePanel({ map }: { map: WorldMapData }) {
-  const { data: traffic } = useWorkspaceTraffic()
-  const events = React.useMemo(() => traffic?.requests.map((r) => ({ at: r.at, error: r.error })) ?? [], [traffic])
-  const cities = new Set(traffic?.requests.map((r) => r.city)).size
-  const live = (traffic?.liveProjects ?? 0) > 0
-  return (
-    <section className="relative flex flex-col overflow-hidden rounded-2xl border border-border/70 bg-card">
-      <header className="flex items-center justify-between gap-3 px-5 pt-4">
-        <h2 className="flex items-center gap-2 text-sm font-medium">
-          <StatusDot tone={live ? "success" : "muted"} motion={live ? "live" : "still"} size="sm" />
-          Live across your projects
-        </h2>
-        <span className="font-mono text-xs text-muted-foreground">
-          {traffic?.liveProjects ?? "–"} live · {cities} {cities === 1 ? "city" : "cities"}
-        </span>
-      </header>
-      <div className="flex flex-1 items-center px-5 pt-3 pb-3">
-        <TrafficMap map={map} traffic={traffic} className="w-full" />
-      </div>
-      <div className="surface-sunken mt-auto border-t border-border/50">
-        <SignalBars events={events} live={live} height={96} label="Requests · last 60s" />
-      </div>
-    </section>
-  )
-}
-
-function Attention({ projects }: { projects?: ProjectSummary[] }) {
-  const items = (projects ?? []).filter((p) => working.includes(p.state) || failed.includes(p.state))
-  return (
-    <section className="grid content-start gap-2.5 rounded-2xl border border-border/70 bg-card p-4">
-      <h2 className="text-sm font-medium">Right now</h2>
-      {projects === undefined ? (
-        <Skeleton className="h-14 rounded-xl" />
-      ) : items.length === 0 ? (
-        <p className="surface-sunken flex items-center gap-2.5 rounded-xl px-3.5 py-3 text-sm text-muted-foreground">
-          <Icon name="check" size="sm" className="text-success" />
-          All quiet — nothing deploying, nothing failing.
-        </p>
-      ) : (
-        <ul className="grid gap-2">
-          {items.map((p) => {
-            const isWorking = working.includes(p.state)
-            const { label, tone } = deploymentStatusMeta(p.state)
-            return (
-              <li key={p.id}>
-                <Link
-                  href={p.latest ? `/dashboard/projects/${p.id}/deployments/${p.latest.id}` : `/dashboard/projects/${p.id}`}
-                  className={cn("surface-raised flex items-center gap-3 rounded-xl px-3.5 py-2.5 transition-colors", isWorking ? "border-brand/35" : "border-destructive/35")}
-                >
-                  <StatusDot tone={tone} motion={isWorking ? "progress" : p.state === "CRASHED" ? "alert" : "still"} />
-                  <span className="grid min-w-0 flex-1">
-                    <span className="truncate text-sm font-medium">{p.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">{p.latest?.message}</span>
-                  </span>
-                  <span className={cn("shrink-0 text-xs", isWorking ? "text-brand-ink" : "text-destructive")}>{label}</span>
-                </Link>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-    </section>
-  )
-}
-
-function RecentActivity() {
-  const { data, isPending } = useRecentActivity(6)
-  return (
-    <section className="flex flex-col rounded-2xl border border-border/70 bg-card p-4">
-      <div className="flex items-end justify-between">
-        <h2 className="text-sm font-medium">Activity</h2>
-        <Link href="/dashboard/activity" className="text-xs text-muted-foreground hover:text-foreground">
-          All activity →
-        </Link>
-      </div>
-      {isPending ? (
-        <div className="mt-3 grid gap-3">
-          {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton key={i} className="h-9" />
-          ))}
-        </div>
-      ) : (
-        <ol className="relative mt-1 before:absolute before:top-4 before:bottom-4 before:left-4 before:w-px before:bg-border/80">
-          {data?.items.map((event) => (
-            <ActivityItem key={event.id} event={event} compact />
-          ))}
-        </ol>
-      )}
-    </section>
-  )
-}
-
-/** A project tile with its own heartbeat: the last 30 seconds of its requests. */
-function ProjectTile({ project, beats }: { project: ProjectSummary; beats: number[] }) {
-  const runtime = runtimes.find((r) => r.id === project.runtime)
-  const isWorking = working.includes(project.state)
-  const isFailed = failed.includes(project.state)
-  const peak = Math.max(2, ...beats)
-  return (
-    <Link
-      href={`/dashboard/projects/${project.id}`}
-      className="surface-raised group flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl p-3.5 transition-transform duration-300 ease-out-expo hover:-translate-y-0.5"
-    >
-      <span className="flex min-w-0 items-center gap-2.5">
-        <span className="surface-sunken flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground">
-          <Icon name={runtime?.icon ?? "package"} size="sm" />
-        </span>
-        <span className="grid min-w-0 flex-1">
-          <span className="truncate text-sm font-medium">{project.name}</span>
-          <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">{project.url ?? "not live"}</span>
-        </span>
-        <StatusDot tone={isFailed ? "danger" : isWorking ? "progress" : project.url ? "success" : "muted"} motion={isWorking ? "progress" : project.url && !isFailed ? "live" : "still"} size="sm" />
-      </span>
-      {/* Heartbeat. */}
-      <span aria-hidden className="flex h-7 w-full min-w-0 items-end gap-[2px]">
-        {beats.map((n, i) => (
-          <span
-            key={i}
-            className={cn("flex-1 rounded-t-[2px] transition-[height] duration-500", i === beats.length - 1 && n ? "bg-brand" : "bg-foreground/25")}
-            style={{ height: `${n ? Math.max(15, (n / peak) * 100) : 6}%`, opacity: n ? 1 : 0.4 }}
-          />
-        ))}
-      </span>
-      <span className="flex min-w-0 items-center justify-between gap-2 text-[0.6875rem] text-muted-foreground">
-        <span className="min-w-0 truncate" title={project.latest?.sha}>
-          {project.latest ? `${shortSha(project.latest.sha)} · ${formatRelativeTime(project.latest.createdAt)}` : "no deployments"}
-        </span>
-        <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">{beats.reduce((a, b) => a + b, 0)} req/30s</span>
-      </span>
-    </Link>
-  )
-}
-
-function Projects({ projects }: { projects?: ProjectSummary[] }) {
-  const { data: traffic } = useWorkspaceTraffic()
-  const [second, setSecond] = React.useState(() => Math.floor(Date.now() / 1000))
-  React.useEffect(() => {
-    const id = window.setInterval(() => setSecond(Math.floor(Date.now() / 1000)), 1000)
-    return () => window.clearInterval(id)
-  }, [])
-  const beatsFor = (projectId: string) => {
-    const beats = Array.from({ length: 30 }, () => 0)
-    for (const r of traffic?.requests ?? []) {
-      if (r.projectId !== projectId) continue
-      const age = second - Math.floor(new Date(r.at).getTime() / 1000)
-      if (age >= 0 && age < 30) beats[29 - age]++
-    }
-    return beats
-  }
-
-  return (
-    <section className="grid gap-3">
-      <div className="flex items-end justify-between">
-        <h2 className="text-sm font-medium">Projects</h2>
-        <Link href="/dashboard/projects" className="text-xs text-muted-foreground hover:text-foreground">
-          All projects →
-        </Link>
-      </div>
-      {projects === undefined ? (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton key={i} className="h-32 rounded-xl" />
-          ))}
-        </div>
-      ) : projects.length === 0 ? (
-        <EmptyState
-          icon="rocket"
-          title="Nothing on the counter yet."
-          description="Connect a GitHub repository, pick a runtime and get a live URL."
-          actions={
-            <Link href="/dashboard/new" className={cn(buttonVariants())}>
-              Deploy your first project
-              <Icon name="arrow-right" />
-            </Link>
-          }
-        />
-      ) : (
-        <div className="grid gap-3 rounded-2xl border border-border/70 bg-card p-3 sm:grid-cols-2 xl:grid-cols-4">
-          {projects.map((p) => (
-            <ProjectTile key={p.id} project={p} beats={beatsFor(p.id)} />
-          ))}
-          <Link
-            href="/dashboard/new"
-            className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 text-sm text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
-          >
-            <Icon name="plus" />
-            New deployment
+    <section aria-label="Workspace usage" className="grid grid-cols-2 lg:grid-cols-4">
+      {metrics.map(({ id, label, icon }) => {
+        const metric = data?.limits.find(l => l.id === id)
+        const format = metric?.unit === "bytes" ? formatBytes : formatNumber
+        const value = metric ? format(metric.used) : id === "requests" && requests != null ? formatCompact(requests) : "—"
+        return (
+          <Link key={id} href="/dashboard/usage" className="group grid min-w-0 content-start gap-2 px-4 py-5 transition-colors hover:bg-muted/50 odd:border-r sm:px-6 lg:not-last:border-r max-lg:[&:nth-child(-n+2)]:border-b">
+            <span className="flex items-center gap-2 text-xs text-muted-foreground sm:text-sm">
+              <Icon name={icon} className="group-hover:text-brand-ink max-[370px]:hidden" />{label}
+            </span>
+            {isPending ? <Skeleton className="h-7 w-20" /> : (
+              <span className="flex flex-wrap items-baseline gap-x-1.5 font-heading text-xl leading-7 font-medium tracking-tight tabular-nums sm:text-2xl">
+                {value}
+                {metric && metric.limit > 0 && <span className="font-sans text-xs font-normal tracking-normal text-muted-foreground">/ {format(metric.limit)}</span>}
+              </span>
+            )}
+            {metric && metric.limit > 0 && (
+              <TickMeter label={label} value={Math.max(0, Math.min(1, metric.used / metric.limit))} height={14} ticks={32} color="brand" showLabel={false} />
+            )}
+            {id === "requests" && days.length > 0 && (
+              <span aria-hidden className="flex h-3.5 items-end gap-0.5">
+                {days.map(day => <span key={day.date} className="flex-1 bg-brand/65 last:bg-brand" style={{ height: Math.max(1, 14 * day.requests / peak) }} />)}
+              </span>
+            )}
           </Link>
-        </div>
+        )
+      })}
+    </section>
+  )
+}
+
+function Attention({ projects }: { projects: ProjectSummary[] }) {
+  const [expanded, setExpanded] = React.useState(false)
+  const failed = projects.filter(p => deploymentStatusMeta(p.state).tone === "danger")
+  const active = projects.filter(p => p.state === "QUEUED" || deploymentStatusMeta(p.state).tone === "progress")
+  const items = [...failed, ...active]
+  if (!items.length) return null
+
+  return (
+    <section aria-label="Deployment updates" className="divide-y border-b">
+      {(expanded ? items : items.slice(0, 2)).map(p => {
+        const { label, tone } = deploymentStatusMeta(p.state)
+        const error = tone === "danger"
+        return (
+          <Link key={p.id} href={p.latest ? `/dashboard/projects/${p.id}/deployments/${p.latest.id}` : `/dashboard/projects/${p.id}`}
+            className={cn("flex min-w-0 items-center gap-3 px-4 py-3 text-sm transition-colors sm:px-6",
+              error ? "bg-destructive/5 hover:bg-destructive/10" : "bg-brand/4 hover:bg-brand/10")}>
+            {error ? <Icon name="circle-alert" className="text-destructive" /> : (
+              <span aria-hidden className="flex gap-0.5">
+                {[0, 1, 2].map(i => <span key={i} className={cn("size-1 bg-brand", p.state !== "QUEUED" && "motion-safe:animate-pulse")} style={{ animationDelay: `${i * 200}ms` }} />)}
+              </span>
+            )}
+            <span className="flex min-w-0 flex-1 flex-col gap-x-3 sm:flex-row sm:items-baseline">
+              <span className={cn("shrink-0 font-medium", error ? "text-destructive" : "text-brand-ink")}>{label}</span>
+              <span className="truncate font-medium" title={p.name}>{p.name}</span>
+              <span className="hidden truncate text-muted-foreground lg:inline">{p.latest?.message}</span>
+            </span>
+            <span className="flex shrink-0 items-center gap-2 text-xs">
+              <span className="max-[360px]:sr-only">{p.latest ? "View deployment" : "View project"}</span>
+              <Icon name="arrow-right" size="xs" />
+            </span>
+          </Link>
+        )
+      })}
+      {items.length > 2 && (
+        <button type="button" className="w-full py-2 text-xs text-muted-foreground hover:bg-muted" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show fewer updates" : `Show ${items.length - 2} more`}
+        </button>
       )}
     </section>
   )
 }
 
-function GitConnectBanner() {
+const RecentActivity = React.memo(function RecentActivity() {
+  const { data, isPending, isError, refetch, isRefetching } = useRecentActivity(5)
+  return (
+    <section className={panelClass}>
+      <SectionTitle title="Recent activity" href="/dashboard/activity" link="All activity" />
+      {isPending ? (
+        <div className="grid gap-4 p-5">
+          {[0, 1, 2].map(i => <Skeleton key={i} className="h-10" />)}
+        </div>
+      ) : isError && !data ? (
+        <ErrorState title="Activity unavailable" size="compact" onRetry={() => refetch()} retrying={isRefetching} />
+      ) : data?.items.length ? (
+        <ol className="relative grid grid-cols-1 gap-1 px-5 py-2 before:absolute before:top-8 before:bottom-8 before:left-9 before:w-px before:bg-border">
+          {data.items.map(event => <ActivityItem key={event.id} event={event} compact />)}
+        </ol>
+      ) : <p className="p-5 text-sm text-muted-foreground">Deployments and project changes will appear here.</p>}
+    </section>
+  )
+})
+
+function Projects({ projects, history }: { projects: ProjectSummary[]; history: Map<string, number[]> }) {
+  const layout = useProjectView()
+  return (
+    <section className={cn(panelClass, "flex flex-col")}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+        <h2 className="text-base font-medium tracking-tight">Recent projects</h2>
+        <div className="flex items-center gap-3">
+          <ProjectViewToggle {...layout} />
+          <Link className={moreClass} href="/dashboard/projects">All projects <Icon name="arrow-right" size="xs" /></Link>
+        </div>
+      </div>
+      <div className={cn(projects.length >= 3 && "grid flex-1 grid-cols-1", layout.view === "cards" && "p-3")}>
+        <ProjectCollection projects={projects} view={layout.view} history={history} />
+      </div>
+    </section>
+  )
+}
+
+// Bin one traffic snapshot once for the chart and all visible project sparklines.
+function trafficHistory(traffic: Traffic | undefined, projects: ProjectSummary[], now: number) {
+  const totals = Array.from({ length: 60 }, () => ({ count: 0, errors: 0 }))
+  const requests: Traffic["requests"] = []
+  const history = new Map<string, number[]>()
+  if (traffic) {
+    for (const p of projects) history.set(p.id, Array(30).fill(0))
+    for (const request of traffic.requests) {
+      const age = Math.floor(now / 1000) - Math.floor(Date.parse(request.at) / 1000)
+      if (!(age >= 0 && age < 60)) continue
+      requests.push(request)
+      const bucket = totals[59 - age]
+      bucket.count++
+      if (request.error) bucket.errors++
+      const beats = history.get(request.projectId)
+      if (beats && age < 30) beats[29 - age]++
+    }
+  }
+  return { history, totals, minute: traffic && { ...traffic, requests } }
+}
+
+function WorkspaceFeed({ projects, map }: { projects: ProjectSummary[]; map: WorldMapData }) {
+  const { data, dataUpdatedAt, isPending, isError, refetch, isRefetching } = useWorkspaceTraffic()
+  const recent = React.useMemo(() => [...projects].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 4), [projects])
+  const { history, totals, minute } = React.useMemo(() => trafficHistory(isError ? undefined : data, recent, dataUpdatedAt), [data, dataUpdatedAt, isError, recent])
+  const cityCount = new Set(minute?.requests.map(r => r.city).filter(Boolean)).size
+  const count = totals.reduce((sum, s) => sum + s.count, 0)
+  const errors = totals.reduce((sum, s) => sum + s.errors, 0)
+  const peak = Math.max(1, ...totals.map(s => s.count))
+
+  return (
+    <div className="@container/feed grid grid-cols-1 gap-5">
+      <div className="grid grid-cols-1 gap-5 @min-[62rem]/feed:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+        <Projects projects={recent} history={history} />
+        <section className={cn(panelClass, "flex flex-col overflow-hidden")}>
+          <div className="flex min-h-[61px] flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+            <h2 className="flex items-center gap-2 text-base font-medium tracking-tight">
+              <StatusDot tone={minute?.liveProjects ? "success" : "muted"} motion={minute?.liveProjects ? "live" : "still"} size="sm" />
+              Live traffic
+            </h2>
+            {minute && <span className="text-xs text-muted-foreground">{minute.liveProjects} live · {cityCount} {cityCount === 1 ? "city" : "cities"}</span>}
+          </div>
+          {isPending ? <Skeleton className="m-5 h-28" /> : isError ? (
+            <ErrorState title="Traffic unavailable" size="compact" onRetry={() => refetch()} retrying={isRefetching} />
+          ) : (
+            <>
+              <TrafficMap map={map} traffic={minute} className="mx-auto my-auto w-full max-w-[34rem] px-4 py-3" />
+              <div className="surface-sunken border-t px-4 pt-3 pb-2">
+                <div className="mb-2 flex items-center justify-between text-xs tabular-nums">
+                  <span>{formatNumber(count)} requests</span>
+                  <span className={errors ? "text-destructive" : "text-muted-foreground"}>{formatNumber(errors)} errors</span>
+                </div>
+                <div className="relative flex h-14 items-end gap-[2px] bg-[linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] bg-[size:100%_50%]">
+                  {count === 0 && <p className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">No requests in the last minute</p>}
+                  {totals.map(({ count, errors }, i) => (
+                    <span key={i} title={`${60-i}s ago · ${count} requests · ${errors} errors`} className="flex flex-1 flex-col bg-brand/80 [mask-image:repeating-linear-gradient(to_top,black_0_5px,transparent_5px_7px)]"
+                      style={{ height: count ? Math.max(1, Math.round(count / peak * 8)) * 7 : 2, opacity: count ? 1 : 0.2 }}>
+                      {errors > 0 && <span className="min-h-[7px] bg-destructive" style={{ height: `${100 * errors / count}%` }} />}
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-2 flex justify-between font-mono text-[0.6875rem] text-muted-foreground"><span>−60s</span><span>−30s</span><span>Now</span></div>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+      <RecentActivity />
+    </div>
+  )
+}
+
+function GitSetup({ empty }: { empty: boolean }) {
   const connection = useGitConnection()
   const connect = useConnectGitHub()
-  if (connection.isPending || connection.data?.connected) return null
+  const connected = connection.data?.connected
+  if (!empty && connected !== false) return null
 
   return (
-    <div className="surface-raised flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border/80 p-4 sm:px-5">
-      <div className="flex items-center gap-3.5">
-        <div className="surface-sunken flex size-10 items-center justify-center rounded-xl text-foreground">
-          <Icon name="github" size="sm" />
-        </div>
-        <div className="grid gap-0.5">
-          <p className="text-sm font-medium">Connect your GitHub account</p>
-          <p className="text-xs text-muted-foreground">Link your repositories to import code, build applications, and deploy automatically on git push.</p>
+    <section className={cn(panelClass, "flex flex-wrap items-center justify-between gap-4 p-5", empty && "workspace-grid flex-col justify-center px-6 py-14 text-center sm:py-20")}>
+      <div className={cn("flex items-center gap-4", empty && "flex-col")}>
+        {empty ? (
+          <div aria-hidden className="flex items-center">
+            <span className="grid size-14 place-items-center rounded-xl border bg-app-panel"><Icon name="github" size="lg" /></span>
+            <span className="h-1 w-14 bg-[repeating-linear-gradient(90deg,var(--brand)_0_4px,transparent_4px_7px)] motion-safe:animate-[cable-flow_2s_linear_infinite]" />
+            <Image src="/brand/deplogram-mascot.png" alt="" width={448} height={475} unoptimized className="w-24" />
+          </div>
+        ) : (
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-app-panel"><Icon name="github" size="md" /></span>
+        )}
+        <div className="grid gap-1.5">
+          <h2 className={cn("font-medium tracking-tight", empty && "text-2xl")}>{empty ? "Deploy from GitHub" : "Connect GitHub"}</h2>
+          <p className="max-w-md text-sm text-pretty text-muted-foreground">
+            {empty ? "Choose a repository and branch. Deplogram detects your runtime, builds your app and gives you an HTTPS URL." : "Import a repository and deploy automatically on push."}
+          </p>
         </div>
       </div>
-      <div className="flex items-center gap-2.5">
-        <Link href="/dashboard/settings/git" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
-          Settings
-        </Link>
-        <Button
-          size="sm"
-          loading={connect.isPending}
-          onClick={() =>
-            connect.mutate(undefined, {
-              onError: (error) => notify.error(error, { title: "Couldn't reach GitHub" }),
-            })
-          }
-        >
-          <Icon name="github" /> Connect GitHub
-        </Button>
+      <div className="flex flex-wrap justify-center gap-2">
+        {connection.isPending ? <Skeleton className="h-9 w-36 rounded-full" /> : connected === false ? (
+          <Button loading={connect.isPending} variant={empty ? "default" : "outline"}
+            onClick={() => connect.mutate(undefined, { onError: error => notify.error(error, { title: "Couldn’t reach GitHub" }) })}>
+            Connect GitHub <Icon name="arrow-up-right" />
+          </Button>
+        ) : (
+          <Link href="/dashboard/new" className={buttonVariants()}>New deployment <Icon name="arrow-right" /></Link>
+        )}
+        <Link href="/dashboard/settings/git" className={buttonVariants({ variant: "ghost" })}>Git settings</Link>
       </div>
-    </div>
+    </section>
   )
 }
 
-/**
- * The Galley at a glance: a welcome, the workspace in four figures, live traffic across every
- * project (on a map and as a signal), what needs attention, recent activity, and each project
- * with its own heartbeat.
- */
 export function GalleyOverview({ map }: { map: WorldMapData }) {
-  const { data: projects } = useProjects()
+  const { data: projects, isPending, refetch, isRefetching } = useProjects()
   return (
-    <div className="grid gap-5">
-      <Greeting projects={projects} />
-      <GitConnectBanner />
-      <Figures projects={projects} />
-      <Projects projects={projects} />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-        <LivePanel map={map} />
-        <div className="grid content-start gap-4">
-          <Attention projects={projects} />
-          <RecentActivity />
-        </div>
+    <div className="grid grid-cols-1 gap-5">
+      <div className={panelClass}>
+        <Welcome projects={projects} />
+        {projects && projects.length > 0 && <Attention projects={projects} />}
+        {projects?.length !== 0 && <Figures />}
       </div>
+      {isPending ? <Skeleton className="h-64 rounded-xl" /> : !projects ? (
+        <ErrorState title="Couldn’t load projects" onRetry={() => refetch()} retrying={isRefetching} />
+      ) : (
+        <>
+          <GitSetup empty={!projects.length} />
+          {projects.length > 0 && <WorkspaceFeed projects={projects} map={map} />}
+        </>
+      )}
     </div>
   )
 }

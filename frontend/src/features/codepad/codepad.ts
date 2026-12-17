@@ -11,30 +11,32 @@ import { projectKeys } from "@/features/projects/projects"
  * that can be run, previewed and deployed as a real project. The backend serves these endpoints
  * under /v1.
  *
- *   GET    /v1/pads                      → PadSummary[]
- *   POST   /v1/pads  { name, template }  → Pad
- *   GET    /v1/pads/:id                  → Pad
- *   PATCH  /v1/pads/:id  { name }        → Pad
- *   DELETE /v1/pads/:id                  → 204
- *   PUT    /v1/pads/:id/files  { path, content }   → PadFile (create or save)
- *   POST   /v1/pads/:id/files/rename  { from, to } → Pad
- *   DELETE /v1/pads/:id/files?path=…               → Pad
- *   POST   /v1/pads/:id/runs             → { id }
- *   POST   /v1/pads/:id/deploy           → { project, deployment }  (first time: creates the project)
- *   GET    /v1/runs/:id/logs?after=n     → { lines, done, exitCode }
+ *   GET    /v1/pads                              → PadSummary[]
+ *   POST   /v1/pads  { name, template }          → Pad
+ *   GET    /v1/pads/:id                          → Pad
+ *   PATCH  /v1/pads/:id  { name }                → Pad
+ *   DELETE /v1/pads/:id                          → 204
+ *   PUT    /v1/pads/:id/files  { path, content } → PadFile (create or save)
+ *   POST   /v1/pads/:id/files/rename { from, to } → Pad
+ *   DELETE /v1/pads/:id/files?path=…             → Pad
+ *   POST   /v1/pads/:id/runs                     → { id }
+ *   POST   /v1/pads/:id/runs/:runId/stop         → 204
+ *   POST   /v1/pads/:id/deploy                   → { project, deployment }
+ *   GET    /v1/runs/:id/logs?after=n             → { lines, done, exitCode }
  */
 
 export const padTemplates = [
-  { id: "static", runtime: "static", label: "Static site", description: "HTML, CSS and JavaScript, with a live preview." },
-  { id: "node", runtime: "node", label: "Node.js", description: "A small HTTP server on Node 22. Uses package.json." },
-  { id: "python", runtime: "python", label: "Python", description: "A Python 3.12 script." },
-  { id: "java", runtime: "java", label: "Java", description: "A Java program (Main.java)." },
-  { id: "go", runtime: "go", label: "Go", description: "A Go program (main.go)." },
-  { id: "php", runtime: "php", label: "PHP", description: "A PHP page (index.php)." },
-  { id: "ruby", runtime: "ruby", label: "Ruby", description: "A Ruby script (main.rb)." },
-  { id: "rust", runtime: "rust", label: "Rust", description: "A Rust program (main.rs)." },
+  { id: "static", runtime: "static", label: "Static site", description: "HTML, CSS and JavaScript, with a live preview.", available: true },
+  { id: "node", runtime: "node", label: "Node.js", description: "A small HTTP server on Node 22. Uses package.json.", available: true },
+  { id: "python", runtime: "python", label: "Python", description: "A Python 3.12 script.", available: true },
+  { id: "java", runtime: "java", label: "Java", description: "Java 21 runtime (coming soon).", available: false },
+  { id: "go", runtime: "go", label: "Go", description: "Go runtime (coming soon).", available: false },
+  { id: "php", runtime: "php", label: "PHP", description: "PHP runtime (coming soon).", available: false },
+  { id: "ruby", runtime: "ruby", label: "Ruby", description: "Ruby runtime (coming soon).", available: false },
+  { id: "rust", runtime: "rust", label: "Rust", description: "Rust toolchain (coming soon).", available: false },
 ] as const
 export type PadTemplate = (typeof padTemplates)[number]["id"]
+export type CreatablePadTemplate = Extract<(typeof padTemplates)[number], { available: true }>["id"]
 
 export const padFileSchema = z.object({
   path: z.string(),
@@ -110,7 +112,7 @@ export function usePad(id: string) {
 export function useCreatePad() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { name: string; template: PadTemplate }) => apiFetch("/v1/pads", { method: "POST", json: input, schema: padSchema }),
+    mutationFn: (input: { name: string; template: CreatablePadTemplate }) => apiFetch("/v1/pads", { method: "POST", json: input, schema: padSchema }),
     onSuccess: (pad) => {
       queryClient.setQueryData(padKeys.detail(pad.id), pad)
       void queryClient.invalidateQueries({ queryKey: padKeys.list() })
@@ -140,11 +142,23 @@ export function useDeletePad() {
   })
 }
 
-/** Create or save one file. The editor keeps its own buffers, so the cache isn't touched here. */
+/** Create or save one file, keeping the cached pad detail up to date for back/forward navigation. */
 export function useSaveFile(padId: string) {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (file: { path: string; content: string }) =>
       apiFetch(`/v1/pads/${padId}/files`, { method: "PUT", json: file, schema: padFileSchema }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData<Pad>(padKeys.detail(padId), (old) => {
+        if (!old) return old
+        const exists = old.files.some((f) => f.path === saved.path)
+        const files = exists
+          ? old.files.map((f) => (f.path === saved.path ? saved : f))
+          : [...old.files, saved].sort((a, b) => a.path.localeCompare(b.path))
+        return { ...old, updatedAt: saved.updatedAt, files }
+      })
+      void queryClient.invalidateQueries({ queryKey: padKeys.list() })
+    },
   })
 }
 
@@ -153,7 +167,10 @@ export function useRenameFile(padId: string) {
   return useMutation({
     mutationFn: (input: { from: string; to: string }) =>
       apiFetch(`/v1/pads/${padId}/files/rename`, { method: "POST", json: input, schema: padSchema }),
-    onSuccess: (pad) => queryClient.setQueryData(padKeys.detail(padId), pad),
+    onSuccess: (pad) => {
+      queryClient.setQueryData(padKeys.detail(padId), pad)
+      void queryClient.invalidateQueries({ queryKey: padKeys.list() })
+    },
   })
 }
 
@@ -162,7 +179,10 @@ export function useDeleteFile(padId: string) {
   return useMutation({
     mutationFn: (path: string) =>
       apiFetch(`/v1/pads/${padId}/files?path=${encodeURIComponent(path)}`, { method: "DELETE", schema: padSchema }),
-    onSuccess: (pad) => queryClient.setQueryData(padKeys.detail(padId), pad),
+    onSuccess: (pad) => {
+      queryClient.setQueryData(padKeys.detail(padId), pad)
+      void queryClient.invalidateQueries({ queryKey: padKeys.list() })
+    },
   })
 }
 
@@ -173,11 +193,18 @@ export function useRunPad(padId: string) {
   })
 }
 
-/** Stop a running pad run. */
+/** Stop a running pad run and settle the cached log poll immediately. */
 export function useStopRunPad(padId: string, runId: string | null) {
+  const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: () =>
-      apiFetch(`/v1/pads/${padId}/runs/${runId}/stop`, { method: "POST", schema: z.null() }),
+    mutationFn: () => apiFetch(`/v1/pads/${padId}/runs/${runId}/stop`, { method: "POST", schema: z.null() }),
+    onSuccess: () => {
+      if (!runId) return
+      queryClient.setQueryData<RunLogs>(padKeys.run(runId), (prev) =>
+        prev ? { ...prev, done: true, exitCode: prev.exitCode ?? 130 } : prev
+      )
+      void queryClient.invalidateQueries({ queryKey: padKeys.run(runId) })
+    },
   })
 }
 
@@ -190,7 +217,6 @@ export function useDeployPad(padId: string) {
   return useMutation({
     mutationFn: () => apiFetch(`/v1/pads/${padId}/deploy`, { method: "POST", schema: createProjectResultSchema }),
     onSuccess: ({ project, deployment }) => {
-      // The deployment page opens next: give it the deployment now instead of a loading state.
       queryClient.setQueryData(deploymentQuery(deployment.id).queryKey, deployment)
       queryClient.setQueryData<Pad>(padKeys.detail(padId), (pad) => (pad ? { ...pad, projectId: project.id } : pad))
       return Promise.all([
@@ -246,20 +272,18 @@ export const terminalOutputSchema = z.object({
   active: z.boolean().optional(),
   done: z.boolean().optional(),
   exitCode: z.number().nullable().optional(),
-}).transform(({ lines, active, done }) => ({
+}).transform(({ lines, active, done, exitCode }) => ({
   lines,
-  // The API reports whether the shell has exited; the UI uses active.
   active: active ?? !done,
+  exitCode: exitCode ?? null,
 }))
 export type TerminalOutput = z.infer<typeof terminalOutputSchema>
 
-/** Send a shell command to run in the pad's working directory. */
-export function useTerminalCommand(padId: string, termId: string | null) {
+/** Send a shell command to run in the pad's working directory; creates a fresh session if needed. */
+export function useTerminalCommand(padId: string, termId: string | null, active = true) {
   return useMutation({
     mutationFn: async (command: string): Promise<{ id: string }> => {
-      // Start the shell first, then send the first command to that session.
-      // The start endpoint creates a session; it does not execute a command body.
-      let sessionId = termId
+      let sessionId = termId && active ? termId : null
       if (!sessionId) {
         const session = await apiFetch(`/v1/pads/${padId}/terminal`, {
           method: "POST",
@@ -268,15 +292,24 @@ export function useTerminalCommand(padId: string, termId: string | null) {
         sessionId = session.id
       }
 
-      await apiFetch(`/v1/pads/${padId}/terminal/${sessionId}/input`, {
+      await apiFetch(`/v1/pads/terminal/${encodeURIComponent(sessionId)}/input`, {
         method: "POST",
-        json: { input: command + "\n" },
+        json: { input: `${command}\n` },
         schema: z.null(),
       })
 
       return { id: sessionId }
     },
   })
+}
+
+export async function closeTerminalSession(sessionId: string) {
+  try {
+    await apiFetch(`/v1/pads/terminal/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+      schema: z.null(),
+    })
+  } catch {}
 }
 
 /** Poll a terminal session's output lines after a cursor. */
@@ -290,7 +323,7 @@ export function useTerminalOutput(padId: string, termId: string | null) {
       const previous = queryClient.getQueryData<TerminalOutput>(queryKey)
       const after = previous?.lines.at(-1)?.n ?? 0
       const next = await apiFetch(
-        `/v1/pads/${padId}/terminal/${termId}/output?after=${after}`,
+        `/v1/pads/terminal/${encodeURIComponent(termId!)}/logs?after=${after}`,
         { schema: terminalOutputSchema },
       )
       return { ...next, lines: after ? [...previous!.lines, ...next.lines] : next.lines }

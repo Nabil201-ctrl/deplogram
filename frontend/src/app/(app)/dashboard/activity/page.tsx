@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 export default function ActivityPage() {
   return (
     <Page>
-      <PageHeader title="Activity" description="Everything that happened in your Galley — deployments, variables and settings — newest first." />
+      <PageHeader title="Activity" description="Track deployments and changes to environment variables and project settings." />
       <ActivityFeed />
     </Page>
   )

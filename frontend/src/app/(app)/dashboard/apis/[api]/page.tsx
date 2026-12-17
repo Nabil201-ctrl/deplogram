@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { ApiNav } from "@/features/apis/components/api-nav"
 import { notFound } from "next/navigation"
 
 import { apiCatalog, apiIds, type ApiId } from "@/features/apis/apis"
@@ -22,7 +23,9 @@ export default async function ApiPage({ params }: PageProps<"/dashboard/apis/[ap
   const info = apiCatalog[api]
   return (
     <Page width="wide">
-      <PageHeader title={info.name} description={info.description} />
+      <PageHeader title={`${info.name} API`} description="Compose a message, preview it, and copy the request for your app.">
+        <ApiNav active={api} />
+      </PageHeader>
       <ApiDetail api={api} />
     </Page>
   )

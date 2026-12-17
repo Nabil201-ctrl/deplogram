@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { CrumbTrigger } from "@/components/app-shell/header/crumb"
 
 function PlanBadge({ plan }: { plan: string }) {
-  return <span className="metal-brand rounded-full px-2 py-0.5 text-[0.6875rem] leading-none font-medium text-brand-foreground">{plan}</span>
+  return <span className="rounded-md border bg-muted/50 px-1.5 py-0.5 text-[0.6875rem] leading-tight text-muted-foreground">{plan}</span>
 }
 
 /** First breadcrumb segment: the workspace and its plan. Teams come after the MVP. */
@@ -30,15 +30,15 @@ export function WorkspaceSwitcher() {
     <li className="min-w-0">
       <DropdownMenu>
         <CrumbTrigger label={`Workspace: ${name}`}>
-          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-linear-to-br from-brand to-amber-400 text-[0.625rem] font-semibold text-white">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-brand/10 font-mono text-xs font-semibold text-brand-ink">
             {name.replace(/^your\s+/i, "").charAt(0).toUpperCase()}
           </span>
           {isPending ? (
             <Skeleton className="h-4 w-20" />
           ) : (
             <>
-              <span className="hidden truncate sm:inline">{name}</span>
-              {workspace && <PlanBadge plan={planLabel[workspace.plan]} />}
+              <span className="hidden truncate lg:inline">{name}</span>
+              {workspace && <span className="hidden shrink-0 xl:inline"><PlanBadge plan={planLabel[workspace.plan]} /></span>}
             </>
           )}
         </CrumbTrigger>

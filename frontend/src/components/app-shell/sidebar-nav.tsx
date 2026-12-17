@@ -58,11 +58,10 @@ function NavEntry({ item }: { item: ResolvedNavItem }) {
         isActive={item.active}
         tooltip={item.label}
         aria-current={item.active ? "page" : undefined}
-        className="relative"
+        className="relative h-10 gap-3 px-3 text-muted-foreground data-active:bg-brand/8 data-active:text-foreground md:h-8.5"
         aria-disabled={item.soon || undefined}
       >
-        {/* The active item's metallic edge. */}
-        {item.active && <span aria-hidden className="metal-brand pointer-events-none absolute inset-y-2 left-0 w-[3px] rounded-full group-data-[collapsible=icon]:inset-y-2.5" />}
+        {item.active && <span aria-hidden className="absolute left-0 h-[3px] w-[3px] bg-brand shadow-[0_-5px_var(--brand),0_5px_var(--brand)]" />}
         {item.icon && <Icon name={item.icon} filled={item.active} className={cn(item.active && "text-brand-ink")} />}
         <span>{item.label}</span>
         {item.external && <Icon name="arrow-up-right" size="xs" className="ml-auto text-muted-foreground" />}
@@ -106,7 +105,7 @@ function NavEntry({ item }: { item: ResolvedNavItem }) {
 export function SidebarNav({ sections, className }: { sections: readonly ResolvedNavSection[]; className?: string }) {
   return sections.map((section) => (
     <SidebarGroup key={section.id} className={className}>
-      {section.label && <SidebarGroupLabel>{section.label}</SidebarGroupLabel>}
+      {section.label && <SidebarGroupLabel className="h-7 px-3 font-mono text-[0.65rem] tracking-widest text-muted-foreground uppercase">{section.label}</SidebarGroupLabel>}
       <SidebarGroupContent>
         <SidebarMenu>
           {section.items.map((item) => (

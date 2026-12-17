@@ -1,9 +1,13 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 
 import { cn } from "@/lib/utils"
 import { Icon } from "@/components/shared/icon"
+import { utilityList, type UtilityId } from "@/features/utilities/utilities"
+import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 
 /**
  * The parts every utility is built from, so the six read as one set: panes (a well with a
@@ -14,6 +18,24 @@ import { Icon } from "@/components/shared/icon"
 export { Pane } from "@/components/shared/pane"
 export { CopyButton } from "@/components/shared/copy-button"
 
+export function UtilitySwitcher({ current }: { current: UtilityId }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+        <Icon name="grid" /> Switch tool <Icon name="chevron-down" size="xs" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-52">
+        {utilityList.map((tool) => (
+          <DropdownMenuItem key={tool.id} render={<Link href={`/dashboard/utilities/${tool.id}`} />}>
+            <Icon name={tool.icon} /> {tool.title}
+            {current === tool.id && <Icon name="check" className="ml-auto text-brand-ink" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 /** Under the panes: valid / invalid, and the facts found. */
 export function StatusLine({ tone, children, className }: { tone: "idle" | "ok" | "error" | "warn"; children: React.ReactNode; className?: string }) {
   return (
@@ -21,12 +43,13 @@ export function StatusLine({ tone, children, className }: { tone: "idle" | "ok" 
       role={tone === "error" ? "alert" : "status"}
       aria-live="polite"
       className={cn(
-        "surface-sunken flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3.5 py-2 font-mono text-xs",
-        tone === "error" && "text-destructive",
-        tone === "warn" && "text-brand-ink",
+        "flex min-h-11 min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-border/65 bg-card px-4 py-2 text-xs [overflow-wrap:anywhere]",
+        tone === "error" && "border-destructive/30 bg-destructive/5 text-destructive",
+        tone === "warn" && "border-brand/30 bg-brand/5 text-brand-ink",
         tone === "idle" && "text-muted-foreground"
       )}
     >
+      {tone === "idle" && <span aria-hidden className="h-1 w-7 bg-[repeating-linear-gradient(90deg,var(--brand)_0_4px,transparent_4px_7px)] motion-safe:animate-[cable-flow_3s_linear_infinite]" />}
       {tone === "ok" && <Icon name="check" size="xs" className="text-success" />}
       {tone === "error" && <Icon name="circle-x" size="xs" />}
       {tone === "warn" && <Icon name="circle-alert" size="xs" />}
@@ -81,7 +104,7 @@ export function CodeArea({
       spellCheck={false}
       rows={rows}
       className={cn(
-        "block size-full min-h-40 resize-none bg-transparent px-3.5 py-3 font-mono text-[0.8125rem] leading-relaxed outline-none placeholder:text-muted-foreground/50",
+        "block size-full min-h-40 resize-none bg-transparent px-3.5 py-3 font-mono text-[0.8125rem] leading-relaxed outline-none placeholder:text-muted-foreground/75",
         className
       )}
     />

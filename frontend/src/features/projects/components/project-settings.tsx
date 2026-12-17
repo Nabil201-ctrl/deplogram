@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { useController, useWatch } from "react-hook-form"
 import { z } from "zod"
 
+import { runtimes } from "@/content/runtimes"
 import { cn } from "@/lib/utils"
 import { formatRelativeTime } from "@/lib/format"
 import { siteConfig } from "@/lib/site"
@@ -13,15 +14,14 @@ import { useBranches, useNameAvailability, useRepositories } from "@/features/de
 import { projectNameSchema } from "@/features/deploy/components/schema"
 import { useDeployment } from "@/features/deployments/deployments"
 import { useDeploymentActions } from "@/features/deployments/components/use-deployment-actions"
-import { DirectoryBrowser } from "@/features/projects/components/directory-browser"
 import { CustomDomainManager } from "@/features/projects/components/custom-domain-manager"
 import { ProjectGate } from "@/features/projects/components/project-gate"
 import { PageHeader } from "@/components/app-shell/page"
-import { Icon } from "@/components/shared/icon"
+import { CopyButton } from "@/components/shared/copy-button"
+import { Icon, type IconName } from "@/components/shared/icon"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Separator } from "@/components/ui/separator"
 import { SettingRow, SettingsTable, settingInputClass } from "@/components/shared/settings-table"
 import { notify, useConfirm } from "@/components/feedback"
 import { Form, FormRootError, UnsavedChangesGuard, useZodForm } from "@/components/forms"
@@ -81,7 +81,7 @@ function BranchPicker({ control, repository }: { control: ReturnType<typeof useZ
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button type="button" className={cn(settingInputClass, "flex items-center gap-2 text-left")}>
+          <button type="button" aria-label={`Deployment branch: ${field.value}`} className={cn(settingInputClass, "flex items-center gap-2 text-left")}>
             <Icon name="git-branch" size="xs" className="text-muted-foreground" />
             <span className="flex-1 truncate">{field.value}</span>
             <Icon name="chevrons-up-down" size="xs" className="text-muted-foreground" />
@@ -89,10 +89,12 @@ function BranchPicker({ control, repository }: { control: ReturnType<typeof useZ
         }
       />
       <DropdownMenuContent align="start" className="w-64">
-        {branches.isPending ? (
+        {repos.isPending || (repoId && branches.isPending) ? (
           <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading branches…</p>
+        ) : !branches.data?.length ? (
+          <p className="px-2 py-1.5 text-sm text-muted-foreground">No branches available. Check your GitHub connection.</p>
         ) : (
-          branches.data?.map((b) => (
+          branches.data.map((b) => (
             <DropdownMenuItem key={b.name} onClick={() => field.onChange(b.name)}>
               <Icon name="git-branch" />
               <span className="grid min-w-0">
@@ -108,12 +110,49 @@ function BranchPicker({ control, repository }: { control: ReturnType<typeof useZ
   )
 }
 
-function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+const sections = [
+  { id: "general", title: "General", icon: "settings" },
+  { id: "build", title: "Build & start", icon: "hammer" },
+  { id: "domains", title: "Custom domains", icon: "network" },
+  { id: "delete", title: "Delete project", icon: "trash" },
+] as const
+
+function SettingsNav({ project }: { project: Project }) {
+  const runtime = runtimes.find((item) => item.id === project.runtime)
   return (
-    <section className="grid gap-2.5">
-      <div className="grid gap-0.5">
-        <h2 className="text-sm font-medium">{title}</h2>
-        {description && <p className="text-xs text-muted-foreground">{description}</p>}
+    <aside className="grid min-w-0 gap-3 self-start xl:sticky xl:top-20">
+      <div className="workspace-grid hidden min-w-0 gap-3 rounded-2xl border border-border/70 bg-card p-5 xl:grid">
+        <span className="surface-raised grid size-10 place-items-center rounded-xl">
+          <Icon name={runtime?.icon ?? "package"} />
+        </span>
+        <div className="grid min-w-0">
+          <p className="truncate font-medium" title={project.name}>{project.name}</p>
+          <p className="truncate text-sm text-muted-foreground">{runtime?.name ?? project.runtime}</p>
+        </div>
+      </div>
+      <nav aria-label="Project settings" className="grid grid-cols-2 gap-1 rounded-2xl border border-border/70 bg-card p-2 sm:grid-cols-4 xl:grid-cols-1">
+        {sections.map(({ id, title, icon }) => (
+          <a key={id} href={`#${id}`} className="flex items-center gap-2 rounded-lg px-2 py-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:text-sm xl:px-3">
+            <Icon name={icon} size="xs" />
+            {title}
+          </a>
+        ))}
+      </nav>
+    </aside>
+  )
+}
+
+function Section({ id, title, icon, description, children }: { id: string; title: string; icon: IconName; description: string; children: React.ReactNode }) {
+  return (
+    <section id={id} className="grid min-w-0 scroll-mt-20 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 target:border-brand/40 sm:p-5">
+      <div className="flex items-start gap-3">
+        <span className="surface-raised grid size-9 shrink-0 place-items-center rounded-xl text-brand-ink">
+          <Icon name={icon} size="sm" />
+        </span>
+        <div className="grid gap-0.5">
+          <h2 className="text-base font-medium tracking-tight">{title}</h2>
+          <p className="text-sm text-muted-foreground">{description}</p>
+        </div>
       </div>
       {children}
     </section>
@@ -169,92 +208,97 @@ function SettingsForm({ project }: { project: Project }) {
   }
 
   return (
-    <Form form={form} onSubmit={onSubmit} className="gap-6">
-      <Section title="General">
-        <SettingsTable>
-          <SettingRow label="Project name" htmlFor="set-name" error={formState.errors.name?.message} aside={<NameStatus control={control} current={project.name} />}>
-            <span className="flex min-w-0 flex-1 items-center">
-              <input id="set-name" {...register("name")} aria-invalid={Boolean(formState.errors.name)} autoComplete="off" spellCheck={false} className={cn(settingInputClass, "rounded-r-none")} />
-              <span className="surface-band flex h-8 items-center rounded-r-md px-2 font-mono text-[0.8125rem] text-muted-foreground">.{siteConfig.deployDomain}</span>
-            </span>
-          </SettingRow>
-          <SettingRow label="Repository">
-            <span className="flex items-center gap-2 px-2 font-mono text-[0.8125rem]">
-              <Icon name="github" size="xs" className="text-muted-foreground" />
-              {project.repository}
-            </span>
-          </SettingRow>
-          <SettingRow label="Branch" error={formState.errors.branch?.message}>
-            <BranchPicker control={control} repository={project.repository} />
-          </SettingRow>
-          <SettingRow label="Created">
-            <span className="px-2 text-sm text-muted-foreground">{formatRelativeTime(project.createdAt)}</span>
-          </SettingRow>
-        </SettingsTable>
-      </Section>
-
-      <Section title="Build & start" description="Used from the next deployment. To change the runtime, deploy the repository as a new project.">
-        <SettingsTable>
-          <SettingRow label="Runtime">
-            <span className="px-2 font-mono text-[0.8125rem] text-muted-foreground">{project.config.runtimeVersion}</span>
-          </SettingRow>
-          <SettingRow label="Install" htmlFor="set-install">
-            <input id="set-install" {...register("installCommand")} spellCheck={false} placeholder="npm ci" className={settingInputClass} />
-          </SettingRow>
-          <SettingRow label="Build" htmlFor="set-build" error={formState.errors.buildCommand?.message}>
-            <input id="set-build" {...register("buildCommand")} spellCheck={false} placeholder="nothing to build" className={settingInputClass} />
-          </SettingRow>
-          {isStatic ? (
-            <SettingRow label="Serve">
-              <span className="px-2 text-sm text-muted-foreground">Build output as static files — no start command or port.</span>
+    <div className="grid min-w-0 grid-cols-1 gap-5">
+      <Form form={form} onSubmit={onSubmit} className="grid min-w-0 grid-cols-1 gap-5">
+        <Section {...sections[0]} description="Set the project name and choose the branch to deploy.">
+          <SettingsTable>
+            <SettingRow label="Project name" htmlFor="set-name" error={formState.errors.name?.message} aside={<NameStatus control={control} current={project.name} />}>
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="flex min-w-0 flex-1 items-center">
+                  <input id="set-name" {...register("name")} aria-invalid={Boolean(formState.errors.name)} autoComplete="off" spellCheck={false} className={cn(settingInputClass, "rounded-r-none")} />
+                  <span className="surface-band hidden h-8 items-center rounded-r-md px-2.5 text-[0.8125rem] sm:flex text-muted-foreground">.{siteConfig.deployDomain}</span>
+                </span>
+                {project.url && <CopyButton value={project.url} label="Copy URL" />}
+              </span>
             </SettingRow>
-          ) : (
-            <>
-              <SettingRow label="Start" htmlFor="set-start" error={formState.errors.startCommand?.message}>
-                <input id="set-start" {...register("startCommand")} spellCheck={false} placeholder="npm start" className={settingInputClass} />
-              </SettingRow>
-              <SettingRow label="Port" htmlFor="set-port" error={formState.errors.port?.message}>
-                <input id="set-port" {...register("port")} aria-invalid={Boolean(formState.errors.port)} inputMode="numeric" className={cn(settingInputClass, "max-w-28")} />
-              </SettingRow>
-            </>
-          )}
-          <SettingRow label="Output directory" htmlFor="set-output">
-            <input id="set-output" {...register("outputDirectory")} spellCheck={false} placeholder="dist" className={settingInputClass} />
-          </SettingRow>
-          <SettingRow label="Root directory" htmlFor="set-root">
-            <input id="set-root" {...register("rootDirectory")} spellCheck={false} placeholder="./" className={settingInputClass} />
-          </SettingRow>
-        </SettingsTable>
-      </Section>
+            <SettingRow label="Repository">
+              <span className="flex min-w-0 items-center gap-2 px-2 text-sm">
+                <Icon name="github" size="xs" className="text-muted-foreground" />
+                <span className="truncate" title={project.repository}>{project.repository}</span>
+              </span>
+            </SettingRow>
+            <SettingRow label="Branch" error={formState.errors.branch?.message}>
+              <BranchPicker control={control} repository={project.repository} />
+            </SettingRow>
+            <SettingRow label="Created">
+              <span className="px-2 text-sm text-muted-foreground">{formatRelativeTime(project.createdAt)}</span>
+            </SettingRow>
+          </SettingsTable>
+        </Section>
 
-      <Section title="Danger zone">
-        <div className="surface-raised flex flex-wrap items-center gap-4 rounded-xl border-destructive/30 px-4 py-3.5">
-          <div className="grid min-w-0 flex-1 gap-0.5">
-            <p className="text-sm font-medium">Delete this project</p>
-            <p className="text-xs text-muted-foreground">Takes it offline and deletes its deployments, logs and variables.</p>
-          </div>
-          <Button type="button" variant="destructive" onClick={deleteProject}>
-            Delete project…
-          </Button>
-        </div>
-      </Section>
+        <Section {...sections[1]} description="Changes apply on the next deployment. A different runtime requires a new project.">
+          <SettingsTable>
+            <SettingRow label="Runtime">
+              <span className="px-2 font-mono text-[0.8125rem] text-muted-foreground">{project.config.runtimeVersion}</span>
+            </SettingRow>
+            <SettingRow label="Install" htmlFor="set-install">
+              <input id="set-install" {...register("installCommand")} spellCheck={false} placeholder="npm ci" className={settingInputClass} />
+            </SettingRow>
+            <SettingRow label="Build" htmlFor="set-build" error={formState.errors.buildCommand?.message}>
+              <input id="set-build" {...register("buildCommand")} spellCheck={false} placeholder="No build command" className={settingInputClass} />
+            </SettingRow>
+            {isStatic ? (
+              <SettingRow label="Serve">
+                <span className="px-2 text-sm text-muted-foreground">Static files served from the output directory.</span>
+              </SettingRow>
+            ) : (
+              <>
+                <SettingRow label="Start" htmlFor="set-start" error={formState.errors.startCommand?.message}>
+                  <input id="set-start" {...register("startCommand")} spellCheck={false} placeholder="npm start" className={settingInputClass} />
+                </SettingRow>
+                <SettingRow label="Port" htmlFor="set-port" error={formState.errors.port?.message}>
+                  <input id="set-port" {...register("port")} aria-invalid={Boolean(formState.errors.port)} inputMode="numeric" className={cn(settingInputClass, "max-w-28")} />
+                </SettingRow>
+              </>
+            )}
+            <SettingRow label="Output directory" htmlFor="set-output">
+              <input id="set-output" {...register("outputDirectory")} spellCheck={false} placeholder="dist" className={settingInputClass} />
+            </SettingRow>
+            <SettingRow label="Root directory" htmlFor="set-root">
+              <input id="set-root" {...register("rootDirectory")} spellCheck={false} placeholder="./" className={settingInputClass} />
+            </SettingRow>
+          </SettingsTable>
+        </Section>
 
-      {formState.isDirty && (
-        <div className="surface-sunken sticky bottom-3 z-10 grid animate-in gap-2 rounded-xl border border-border/60 px-4 py-3 duration-300 fade-in slide-in-from-bottom-2">
-          <FormRootError />
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="min-w-0 flex-1 text-sm text-muted-foreground">Unsaved changes</p>
-            <Button type="button" variant="ghost" onClick={() => form.reset(valuesFrom(project))} disabled={formState.isSubmitting}>
-              Discard
-            </Button>
-            <Button type="submit" loading={formState.isSubmitting}>
-              Save changes
-            </Button>
+        {formState.isDirty && (
+          <div className="surface-raised sticky bottom-3 z-10 grid animate-in gap-2 rounded-2xl border border-brand/40 px-4 py-3 shadow-lg duration-300 fade-in slide-in-from-bottom-2">
+            <FormRootError />
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="min-w-0 flex-1 text-sm text-muted-foreground">Unsaved project changes</p>
+              <Button type="button" variant="ghost" onClick={() => form.reset(valuesFrom(project))} disabled={formState.isSubmitting}>
+                Discard
+              </Button>
+              <Button type="submit" loading={formState.isSubmitting}>
+                Save changes
+              </Button>
+            </div>
           </div>
+        )}
+        <UnsavedChangesGuard when={formState.isDirty && !formState.isSubmitting} />
+      </Form>
+
+      <CustomDomainManager project={{ id: project.id, url: project.url, customDomains: project.config.customDomains ?? project.customDomains }} />
+      <section id="delete" className="flex scroll-mt-20 flex-wrap items-center justify-between gap-4 rounded-2xl border border-destructive/30 bg-card p-4 target:border-destructive sm:p-5">
+        <div className="grid max-w-md gap-1">
+          <h2 className="text-base font-medium tracking-tight">Delete project</h2>
+          <p className="text-sm text-muted-foreground">Permanently remove this project, its deployments, logs and environment variables.</p>
         </div>
-      )}
-      <UnsavedChangesGuard when={formState.isDirty && !formState.isSubmitting} />
-    </Form>
+        <Button type="button" variant="destructive" onClick={deleteProject} disabled={formState.isSubmitting}>
+          <Icon name="trash" size="xs" />
+          Delete project…
+        </Button>
+      </section>
+    </div>
   )
 }
 
@@ -264,11 +308,12 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
   return (
     <ProjectGate query={query}>
       {(project) => (
-        <div className="grid max-w-3xl gap-4">
-          <PageHeader title="Settings" description={`How ${project.name} is built, started and named.`} />
-          <SettingsForm project={project} />
-          <Separator />
-          <CustomDomainManager project={{ id: project.id, url: project.url, customDomains: project.config?.customDomains ?? [] }} />
+        <div className="grid grid-cols-1 gap-6">
+          <PageHeader title="Project settings" description={`Manage the source, build commands and domains for ${project.name}.`} />
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-[13rem_minmax(0,1fr)]">
+            <SettingsNav project={project} />
+            <SettingsForm key={project.id} project={project} />
+          </div>
         </div>
       )}
     </ProjectGate>

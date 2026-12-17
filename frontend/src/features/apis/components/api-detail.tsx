@@ -3,20 +3,19 @@
 import type * as React from "react"
 
 import type { ApiId } from "@/features/apis/apis"
-import { ApiUsageStrip, RecentRequests } from "@/features/apis/components/api-parts"
-import { EmailTry, ImageTry, OtpTry, QrTry } from "@/features/apis/components/api-try"
+import { RecentRequests } from "@/features/apis/components/api-parts"
+import { EmailTry } from "@/features/apis/components/api-try"
 import { PageSection } from "@/components/app-shell/page"
 
-const tries: Record<ApiId, React.ComponentType> = { otp: OtpTry, email: EmailTry, images: ImageTry, qr: QrTry }
+const tries: Record<ApiId, React.ComponentType> = { email: EmailTry }
 
-/** One API: this period's usage, try it (with the code beside it), and its latest requests. */
+/** Request builder and recent activity for one API. */
 export function ApiDetail({ api }: { api: ApiId }) {
   const Try = tries[api]
   return (
     <>
-      <ApiUsageStrip api={api} />
       <Try />
-      <PageSection title="Recent requests" description="From every key, newest first.">
+      <PageSection title="Recent requests" description="Latest requests across all keys.">
         <RecentRequests api={api} />
       </PageSection>
     </>

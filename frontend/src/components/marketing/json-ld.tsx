@@ -42,7 +42,7 @@ export function JsonLd({ faq }: { faq?: readonly FaqItem[] }) {
         "CodePad online code editor",
         "File storage",
         "Six developer utilities",
-        "OTP, email, image transform and QR code APIs",
+        "Transactional Email API",
       ],
     },
   ]

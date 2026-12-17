@@ -9,8 +9,8 @@ export const metadata: Metadata = {
 
 export default function DeleteAccountPage() {
   return (
-    <Page width="narrow">
-      <PageHeader title="Delete account" description="Remove your account and everything in it." />
+    <Page width="narrow" className="pt-5 sm:pt-6">
+      <PageHeader title="Delete account" description="Review what will be erased and permanently close your account." />
       <DeleteAccount />
     </Page>
   )

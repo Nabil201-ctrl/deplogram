@@ -1,5 +1,6 @@
 import { Suspense } from "react"
 import type { Metadata } from "next"
+import { ApiNav } from "@/features/apis/components/api-nav"
 
 import { Page, PageHeader, PageSection } from "@/components/app-shell/page"
 import { Callout } from "@/components/feedback"
@@ -9,21 +10,22 @@ export const metadata: Metadata = { title: "API keys" }
 
 export default function ApiKeysPage() {
   return (
-    <Page>
+    <Page width="wide">
       <PageHeader
         title="API keys"
-        description="Keys let your code call the APIs. Send one as a Bearer token: Authorization: Bearer dpl_live_…"
+        description="Manage the keys your applications use to access the Email API."
         actions={
           <Suspense>
             <NewApiKeyButton />
           </Suspense>
         }
-      />
+      >
+        <ApiNav active="keys" />
+      </PageHeader>
       <ApiKeysTable />
       <PageSection>
         <Callout tone="info" icon="lock" title="Keep live keys on your server">
-          Put them in your project&apos;s environment, never in a browser or mobile app — anyone with a key can spend your limits. If one leaks, revoke it here and create
-          another.
+          Store keys in server environment variables. If a key is exposed, revoke it and create a replacement.
         </Callout>
       </PageSection>
     </Page>

@@ -101,14 +101,17 @@ function compatibilityStyle(value: string): { text: string; tone: StatusTone } {
 }
 
 function PhaseRail({ status }: { status: Migration["status"] }) {
-  const current = phaseIndex(status)
+  const current = status === "FAILED" ? -1 : phaseIndex(status)
   return (
-    <ol className="surface-sunken grid grid-cols-5 gap-1 border-t border-border/50 px-6 py-3 sm:px-8">
+    <ol aria-label="Migration steps" className="surface-band grid grid-cols-5 border-t border-border/60">
       {PHASES.map((phase, index) => {
         const done = index < current
         const active = index === current && status !== "COMPLETED"
         return (
-          <li key={phase.id} className="flex min-w-0 items-center gap-2 text-xs">
+          <li key={phase.id} aria-current={active ? "step" : undefined} className={cn(
+            "flex min-w-0 flex-col items-center gap-2 border-r border-border/60 px-0.5 py-4 text-[0.6875rem] last:border-r-0 sm:flex-row sm:justify-center sm:text-sm",
+            active && "workspace-grid bg-brand/5 shadow-[inset_0_2px_var(--brand)]"
+          )}>
             <span
               className={cn(
                 "flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-[0.6875rem] tabular-nums",
@@ -228,7 +231,7 @@ export default function MigrationDetailPage() {
 
   return (
     <Page width="wide">
-      <div className="grid gap-6">
+      <div className="grid min-w-0 grid-cols-1 gap-5">
         <div className="flex items-center">
           <Link
             href="/dashboard/migrations"
@@ -238,19 +241,15 @@ export default function MigrationDetailPage() {
           </Link>
         </div>
 
-        {/* Stage hero */}
-        <section className="relative overflow-hidden rounded-3xl border border-border/70 bg-card">
-          <div aria-hidden className="pointer-events-none absolute inset-0 bg-dot-grid opacity-40 mask-fade-edges" />
-          <div aria-hidden className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-foreground/25 to-transparent" />
-
-          <div className="relative grid gap-5 p-6 sm:p-8">
+        <section className="workspace-grid overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
+          <div className="grid grid-cols-1 gap-5 p-4 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="grid min-w-0 gap-1.5">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-                  <h1 className="truncate text-2xl font-semibold tracking-[-0.02em] sm:text-[1.75rem]">
+                  <h1 className="truncate text-2xl font-medium tracking-[-0.045em] sm:text-[1.75rem]">
                     {migration.name || migration.source.label || migration.source.host}
                   </h1>
-                  <p className="surface-sunken flex items-center gap-2 rounded-full py-1 pr-3 pl-2.5 text-xs">
+                  <p className="surface-sunken flex flex-wrap items-center gap-2 rounded-xl py-1 pr-3 pl-2.5 text-xs">
                     <StatusDot tone={statusTone(migration.status)} motion={statusMotion(migration.status)} />
                     <span className="font-medium">{label(migration.status)}</span>
                     <span className="text-muted-foreground">· {label(migration.stage)}</span>
@@ -267,13 +266,10 @@ export default function MigrationDetailPage() {
                 <span className="font-mono font-medium tabular-nums text-foreground">{progress}%</span>
               </div>
             </div>
-
-            <div className="surface-sunken h-2 overflow-hidden rounded-full">
+            <div role="progressbar" aria-label="Migration progress" aria-valuenow={Math.round(progress)} className="surface-sunken h-3 overflow-hidden [mask-image:repeating-linear-gradient(to_right,black_0_5px,transparent_5px_8px)]">
               <div
-                className={cn(
-                  "h-full rounded-full transition-all duration-500",
-                  migration.status === "FAILED" ? "bg-destructive" : migration.status === "COMPLETED" ? "bg-success" : "bg-brand",
-                )}
+                className={cn("h-full motion-safe:transition-[width] motion-safe:duration-500",
+                  migration.status === "FAILED" ? "bg-destructive" : migration.status === "COMPLETED" ? "bg-success" : "bg-brand")}
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -346,9 +342,9 @@ export default function MigrationDetailPage() {
 
         {/* Step 1: Discovery */}
         {migration.status === "DRAFT" && (
-          <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-5">
+          <section className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-6">
             <div className="grid gap-1">
-              <h2 className="text-sm font-medium">1. Read-only discovery</h2>
+              <h2 className="text-base font-medium tracking-tight">1. Read-only discovery</h2>
               <p className="text-sm text-muted-foreground">
                 We connect over SSH and inventory applications, runtimes, databases, containers, proxy config, and open ports. Nothing is copied or changed.
                 {migration.source.hostKeyFingerprint ? " Host key is confirmed." : " First run captures the host key for you to confirm."}
@@ -370,9 +366,9 @@ export default function MigrationDetailPage() {
 
         {/* Step 2: Destination */}
         {["DISCOVERED", "ASSESSED", "AWAITING_APPROVAL"].includes(migration.status) && (
-          <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-5">
+          <section className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-6">
             <div className="grid gap-1">
-              <h2 className="text-sm font-medium">2. Choose a destination</h2>
+              <h2 className="text-base font-medium tracking-tight">2. Choose a destination</h2>
               <p className="text-sm text-muted-foreground">
                 Pick a running instance to assess what can migrate automatically and what needs manual work.
                 {migration.status !== "DISCOVERED" ? " You can switch destinations and re-assess anytime." : ""}
@@ -422,7 +418,7 @@ export default function MigrationDetailPage() {
 
         {/* AI Review */}
         {manifest?.aiInsights?.summary && (
-          <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-5">
+          <section className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-6">
             <div className="grid gap-1">
               <h2 className="flex items-center gap-2 text-sm font-medium">
                 <Icon name="sparkles" size="xs" className="text-brand-ink" /> AI review
@@ -466,9 +462,9 @@ export default function MigrationDetailPage() {
 
         {/* Inventory */}
         {manifest && (
-          <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-5">
+          <section className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-6">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-sm font-medium">Discovered inventory</h2>
+              <h2 className="text-base font-medium tracking-tight">Discovered inventory</h2>
               <p className="font-mono text-xs text-muted-foreground tabular-nums">
                 {manifest.applications.length} app{manifest.applications.length === 1 ? "" : "s"} · {manifest.databases.length} database{manifest.databases.length === 1 ? "" : "s"} · {manifest.networking.domains.length} domain{manifest.networking.domains.length === 1 ? "" : "s"}
               </p>
@@ -540,9 +536,9 @@ export default function MigrationDetailPage() {
 
         {/* Step 3: Compatibility & Approval */}
         {report && (
-          <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-5">
+          <section className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-6">
             <div className="grid gap-1">
-              <h2 className="text-sm font-medium">3. Review compatibility</h2>
+              <h2 className="text-base font-medium tracking-tight">3. Review compatibility</h2>
               <p className="text-sm text-muted-foreground">
                 {report.ready ? "Everything selected can be migrated automatically." : "Some items need manual work before they can be migrated."}
               </p>
@@ -697,9 +693,9 @@ export default function MigrationDetailPage() {
 
         {/* Step 4: Verification */}
         {migration.status === "AWAITING_VERIFICATION" && (
-          <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-5">
+          <section className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-6">
             <div className="grid gap-1">
-              <h2 className="text-sm font-medium">4. Verify the destination</h2>
+              <h2 className="text-base font-medium tracking-tight">4. Verify the destination</h2>
               <p className="text-sm text-muted-foreground">Open the destination app and verify your important flows before cutting over.</p>
             </div>
             <label className="flex cursor-pointer items-start gap-2.5 text-sm text-muted-foreground">
@@ -727,9 +723,9 @@ export default function MigrationDetailPage() {
 
         {/* Step 5: Cutover */}
         {migration.status === "CUTOVER_PENDING" && (
-          <section className="grid gap-4 rounded-2xl border border-border/70 bg-card p-5">
+          <section className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-6">
             <div className="grid gap-1">
-              <h2 className="text-sm font-medium">5. Cut over</h2>
+              <h2 className="text-base font-medium tracking-tight">5. Cut over</h2>
               <p className="text-sm text-muted-foreground">Deplogram never changes DNS automatically. Update your DNS records, then confirm here.</p>
             </div>
             {manifest?.networking.domains.length ? (
@@ -773,12 +769,16 @@ export default function MigrationDetailPage() {
 
         {/* Activity log */}
         <section className="grid gap-3 rounded-2xl border border-border/70 bg-card p-4">
-          <div className="flex items-baseline justify-between gap-2 px-1">
-            <h2 className="text-sm font-medium">Activity log</h2>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+            <h2 className="text-base font-medium tracking-tight">Activity log</h2>
             <span className="text-xs text-muted-foreground">Credentials redacted · auto-refreshes</span>
           </div>
           <div className="surface-sunken max-h-80 overflow-y-auto rounded-xl p-3 font-mono text-xs">
-            {(logsQuery.data ?? []).length === 0 ? (
+            {logsQuery.isPending ? (
+              <p role="status" className="py-4 text-center text-muted-foreground">Loading activity…</p>
+            ) : logsQuery.error && !logsQuery.data ? (
+              <ErrorState title="Activity didn’t load." onRetry={() => void logsQuery.refetch()} />
+            ) : (logsQuery.data ?? []).length === 0 ? (
               <p className="py-4 text-center font-sans text-sm text-muted-foreground">No activity yet.</p>
             ) : (
               <div className="grid gap-1.5">
@@ -797,7 +797,7 @@ export default function MigrationDetailPage() {
                     >
                       {entry.level}
                     </span>
-                    <span className="min-w-0 flex-1 break-words text-foreground">{entry.message}</span>
+                    <span className="min-w-0 basis-full text-foreground [overflow-wrap:anywhere] sm:flex-1">{entry.message}</span>
                   </div>
                 ))}
               </div>

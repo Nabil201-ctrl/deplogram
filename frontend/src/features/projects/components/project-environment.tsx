@@ -8,6 +8,7 @@ import { useProject, useProjectEnv, useSaveProjectEnv, type EnvVarRecord, type P
 import { useDeployment } from "@/features/deployments/deployments"
 import { useDeploymentActions } from "@/features/deployments/components/use-deployment-actions"
 import { ProjectGate } from "@/features/projects/components/project-gate"
+import { ErrorState } from "@/components/app-shell/error-state"
 import { PageHeader } from "@/components/app-shell/page"
 import { Icon } from "@/components/shared/icon"
 import { Button } from "@/components/ui/button"
@@ -43,9 +44,8 @@ const tag: Record<Exclude<RowState, "saved">, { label: string; className: string
 }
 
 const input =
-  "h-8 w-full min-w-0 rounded-md bg-transparent px-2.5 font-mono text-[0.8rem] outline-none ring-1 ring-border/60 transition-[box-shadow,background-color] placeholder:text-muted-foreground/45 hover:ring-border focus:surface-sunken focus:ring-ring/50 aria-invalid:ring-destructive/60"
+  "surface-sunken h-10 w-full min-w-0 rounded-lg px-3.5 text-sm outline-none ring-1 ring-border/60 transition-[box-shadow,background-color] placeholder:text-muted-foreground hover:ring-border focus:surface-sunken focus:ring-ring/50 aria-invalid:ring-destructive/60"
 
-/** One variable: name, its value (masked pill when saved, an input when new or being replaced), state and actions. */
 function VariableRow({
   row,
   error,
@@ -66,14 +66,13 @@ function VariableRow({
   return (
     <li
       className={cn(
-        "group/row relative grid gap-1.5 border-b border-border/50 px-4 py-2.5 last:border-b-0",
-        "before:absolute before:inset-y-2 before:left-0 before:w-[2px] before:rounded-full",
+        "relative grid grid-cols-1 gap-1.5 border-b border-border/60 px-4 py-4 sm:px-5 last:border-b-0",
+        "before:absolute before:inset-y-2.5 before:left-0 before:w-[2px] before:rounded-full",
         edge[state],
         state === "removing" && "bg-destructive/[0.04]"
       )}
     >
-      <div className="grid items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_auto]">
-        {/* Name */}
+      <div className="grid grid-cols-1 items-center gap-x-4 gap-y-3 @min-[48rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_15rem]">
         {isNew ? (
           <input
             value={row.key}
@@ -88,22 +87,19 @@ function VariableRow({
             className={input}
           />
         ) : (
-          <span className={cn("flex min-w-0 items-center gap-2 font-mono text-[0.8125rem]", state === "removing" && "text-muted-foreground line-through")}>
-            <Icon name="key-round" size="xs" className="shrink-0 text-muted-foreground" />
-            <span className="truncate">{row.key}</span>
+          <span className={cn("flex min-w-0 items-center gap-2 text-sm font-medium", state === "removing" && "text-muted-foreground line-through")}>
+            <span className="surface-raised grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground"><Icon name="key-round" size="xs" /></span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{row.key}</span>
           </span>
         )}
 
-        {/* Value */}
-        {row.value === null ? (
-          <span className="flex min-w-0 items-center gap-2">
-            <span className={cn("surface-sunken flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 font-mono text-[0.8rem] tracking-[0.2em] text-muted-foreground/80", state === "removing" && "opacity-50")}>
-              ••••••••••••
-              <span className="ml-auto flex items-center gap-1 font-sans text-[0.6875rem] tracking-normal text-muted-foreground">
-                <Icon name="shield" size="xs" />
-                encrypted · {formatRelativeTime(row.savedAt!)}
-              </span>
-            </span>
+        {row.value === null || row.removed ? (
+          <span className={cn("surface-sunken flex h-10 items-center justify-between gap-2 rounded-lg px-3.5 text-muted-foreground", state === "removing" && "opacity-50")}>
+            <span aria-hidden className="truncate text-sm tracking-[0.15em]">••••••••••••</span>
+            <span className="sr-only">Encrypted value</span>
+            <time dateTime={row.savedAt!} title={new Date(row.savedAt!).toLocaleString()} className="shrink-0 text-xs">
+              {formatRelativeTime(row.savedAt!)}
+            </time>
           </span>
         ) : (
           <span className="relative flex min-w-0 items-center">
@@ -116,36 +112,38 @@ function VariableRow({
               autoComplete="new-password"
               spellCheck={false}
               autoFocus={!isNew}
-              className={cn(input, "pr-9")}
+              className={cn(input, "pr-10")}
             />
             <button
               type="button"
               onClick={() => setShown((v) => !v)}
               aria-label={shown ? "Hide value" : "Show value"}
               aria-pressed={shown}
-              className="absolute right-1.5 flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              className="absolute right-2 flex size-7 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
             >
-              <Icon name="eye" size="xs" className={cn(!shown && "opacity-60")} />
+              <Icon name={shown ? "eye-off" : "eye"} size="xs" />
             </button>
           </span>
         )}
 
-        {/* State + actions */}
-        <span className="flex items-center justify-end gap-1.5 md:min-w-44">
-          {state !== "saved" && <span className={cn("rounded px-1.5 py-px font-mono text-[0.625rem] tracking-wide uppercase", tag[state].className)}>{tag[state].label}</span>}
+        <span className="flex flex-wrap items-center justify-end gap-1.5">
+          {state !== "saved" && <span className={cn("mr-auto rounded-full px-2 py-0.5 text-xs", tag[state].className)}>{tag[state].label}</span>}
           {state === "removing" ? (
             <Button type="button" variant="ghost" size="xs" onClick={() => onChange({ removed: false })}>
               <Icon name="undo" />
               Undo
             </Button>
           ) : (
-            <span className={cn("flex items-center gap-1", state === "saved" && "opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100")}>
+            <span className="flex items-center gap-1 [&>button]:px-3">
               {!isNew && (
-                <Button type="button" variant="ghost" size="xs" onClick={() => onChange({ value: row.value === null ? "" : null })}>
+                <Button type="button" variant="outline" size="sm" onClick={() => {
+                  setShown(false)
+                  onChange({ value: row.value === null ? "" : null })
+                }}>
                   {row.value === null ? "Replace" : "Keep saved"}
                 </Button>
               )}
-              <Button type="button" variant="ghost" size="xs" className="text-muted-foreground hover:text-destructive" onClick={onRemove}>
+              <Button type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" onClick={() => { setShown(false); onRemove() }}>
                 {isNew ? "Discard" : "Remove"}
               </Button>
             </span>
@@ -157,14 +155,35 @@ function VariableRow({
   )
 }
 
-function Editor({ project, saved }: { project: Project; saved: EnvVarRecord[] }) {
-  const [rows, setRows] = React.useState<Row[]>(() => fromSaved(saved))
+const versionOf = (variables: EnvVarRecord[]) =>
+  JSON.stringify(variables.map(({ key, updatedAt }) => [key, updatedAt]).sort())
+
+function Editor({ project, saved, refetch }: {
+  project: Project
+  saved: EnvVarRecord[]
+  refetch: ReturnType<typeof useProjectEnv>["refetch"]
+}) {
+  // The API replaces the entire set. Preserve local edits across refetches and
+  // require review if the server has changed since editing began.
+  const version = versionOf(saved)
+  const initial = React.useMemo(() => fromSaved(saved), [saved])
+  const [draft, setDraft] = React.useState<{ rows: Row[]; version: string } | null>(null)
+  const rows = draft?.rows ?? initial
+  const setRows = (transform: (current: Row[]) => Row[]) => {
+    setDraft((previous) => {
+      const next = transform(previous?.rows ?? initial)
+      return next.some((row) => stateOf(row) !== "saved") ? { rows: next, version: previous?.version ?? version } : null
+    })
+  }
   const [query, setQuery] = React.useState("")
   const [attempted, setAttempted] = React.useState(false)
+  const [changesOnly, setChangesOnly] = React.useState(false)
   const [importOpen, setImportOpen] = React.useState(false)
   const [importText, setImportText] = React.useState("")
   const [dragging, setDragging] = React.useState(false)
   const save = useSaveProjectEnv(project.id)
+  const [saving, setSaving] = React.useState(false)
+  const conflict = draft !== null && draft.version !== version && !saving
   const latest = useDeployment(project.latest?.id ?? "")
   const { startRedeploy } = useDeploymentActions()
 
@@ -172,7 +191,6 @@ function Editor({ project, saved }: { project: Project; saved: EnvVarRecord[] })
   const counts = rows.reduce((acc, r) => ({ ...acc, [stateOf(r)]: (acc[stateOf(r)] ?? 0) + 1 }), {} as Partial<Record<RowState, number>>)
   const changes = (counts.new ?? 0) + (counts.replacing ?? 0) + (counts.removing ?? 0)
 
-  // Names must be valid and unique among the rows that stay.
   const errors = new Map<string, string>()
   const seen = new Set<string>()
   for (const r of rows) {
@@ -183,13 +201,13 @@ function Editor({ project, saved }: { project: Project; saved: EnvVarRecord[] })
     seen.add(r.key.trim())
   }
 
-  /** Merge imported variables: existing names get the new value (as a replacement), others are added. */
   const merge = (vars: EnvVar[]) => {
+    setQuery("")
     setRows((all) => {
       const next = all.filter((r) => r.key || r.value)
       for (const v of vars) {
-        const existing = next.find((r) => r.key === v.key)
-        if (existing) Object.assign(existing, { value: v.value, removed: false })
+        const index = next.findIndex((r) => r.key === v.key)
+        if (index !== -1) next[index] = { ...next[index], id: nextId(), value: v.value, removed: false }
         else next.push({ id: nextId(), key: v.key, value: v.value, savedAt: null, removed: false })
       }
       return [...next]
@@ -210,20 +228,54 @@ function Editor({ project, saved }: { project: Project; saved: EnvVarRecord[] })
   const onDrop = async (event: React.DragEvent) => {
     event.preventDefault()
     setDragging(false)
+    if (saving) return
     const file = event.dataTransfer.files?.[0]
     if (!file) return
-    setImportText(await file.text())
-    setImportOpen(true)
+    try {
+      setImportText(await file.text())
+      setImportOpen(true)
+    } catch (error) {
+      notify.error(error, { title: "Couldn’t read the file" })
+    }
   }
 
-  const addRow = () => setRows((all) => [...all, { id: nextId(), key: "", value: "", savedAt: null, removed: false }])
+  const addRow = () => {
+    setQuery("")
+    setRows((all) => [...all, { id: nextId(), key: "", value: "", savedAt: null, removed: false }])
+  }
+
+  const exportTemplate = () => {
+    const active = rows.filter((r) => !r.removed && r.key.trim())
+    const content = active.map((r) => `${r.key.trim()}=`).join("\n")
+    const blob = new Blob([content + "\n"], { type: "text/plain;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `${project.name}.env.example`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    notify.success(`Exported ${active.length} keys as .env.example`)
+  }
 
   const submit = async (redeploy: boolean) => {
     setAttempted(true)
-    if (errors.size > 0) return
+    if (!draft || conflict || saving) return
+    if (errors.size > 0) {
+      setQuery("")
+      return
+    }
+    setSaving(true)
     try {
-      const result = await save.mutateAsync(rows.filter((r) => !r.removed).map((r) => ({ key: r.key.trim(), value: r.savedAt && r.value === null ? null : (r.value ?? "") })))
-      setRows(fromSaved(result))
+      // Check metadata even if the cached list is still fresh in this tab.
+      const latestVariables = await refetch({ throwOnError: true })
+      if (!latestVariables.data || versionOf(latestVariables.data) !== draft.version) return
+      await save.mutateAsync(
+        rows.filter((r) => !r.removed).map((r) => ({ key: r.key.trim(), value: r.savedAt && r.value === null ? null : (r.value ?? "") }))
+      )
+      setDraft(null)
+      setChangesOnly(false)
       setAttempted(false)
       if (redeploy && latest.data) {
         void startRedeploy(latest.data)
@@ -235,42 +287,20 @@ function Editor({ project, saved }: { project: Project; saved: EnvVarRecord[] })
       }
     } catch (error) {
       notify.error(error, { title: "Couldn't save the variables" })
+    } finally {
+      setSaving(false)
     }
   }
 
   const q = query.trim().toUpperCase()
-  const shown = rows.filter((r) => !q || r.key.toUpperCase().includes(q) || !r.key)
+  const reviewing = changesOnly && changes > 0
+  const shown = rows.filter((r) => (!reviewing || stateOf(r) !== "saved") && (!q || r.key.toUpperCase().includes(q) || !r.key))
   const live = rows.filter((r) => !r.removed).length
 
   return (
-    <div className="grid gap-3">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="relative flex min-w-48 flex-1 items-center sm:max-w-72">
-          <Icon name="search" size="xs" className="pointer-events-none absolute left-3 text-muted-foreground" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter variables"
-            aria-label="Filter variables"
-            className="surface-sunken h-9 w-full rounded-lg pr-3 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
-          />
-        </label>
-        <span className="font-mono text-xs text-muted-foreground tabular-nums">{live} variables</span>
-        <span className="ml-auto flex gap-2">
-          <Button type="button" variant="outline" onClick={() => (setImportText(""), setImportOpen(true))}>
-            <Icon name="upload" />
-            Import .env
-          </Button>
-          <Button type="button" variant="outline" onClick={addRow}>
-            <Icon name="plus" />
-            Add variable
-          </Button>
-        </span>
-      </div>
-
-      {/* The list — also a drop target for a .env file. */}
-      <div
+    <div className="@container grid grid-cols-1 gap-4">
+      <fieldset
+        disabled={saving}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes("Files")) {
             e.preventDefault()
@@ -279,70 +309,115 @@ function Editor({ project, saved }: { project: Project; saved: EnvVarRecord[] })
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={cn("relative overflow-hidden rounded-2xl border border-border/70 bg-card transition-shadow", dragging && "ring-2 ring-brand/60 ring-offset-2 ring-offset-background")}
+        className={cn("relative min-w-0 rounded-2xl border border-border/70 bg-card transition-shadow", dragging && "ring-2 ring-brand/60")}
       >
-        {dragging && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-card/85 backdrop-blur-sm">
-            <p className="flex items-center gap-2 text-sm font-medium">
+        <div className="workspace-grid flex flex-wrap items-center justify-between gap-4 rounded-t-2xl border-b p-4 sm:p-5">
+          <div className="flex items-center gap-3">
+            <span className="surface-raised grid size-10 place-items-center rounded-xl text-brand-ink"><Icon name="shield" /></span>
+            <div>
+              <h2 className="text-base font-medium tracking-tight">{live} {live === 1 ? "variable" : "variables"}</h2>
+              <p className="text-xs text-muted-foreground">Saved values stay encrypted and hidden.</p>
+            </div>
+          </div>
+          <span className="flex flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:[&>button]:px-2.5 @max-[36rem]:[&>button]:text-xs">
+            {live > 0 && (
+              <Button type="button" variant="outline" aria-label="Download .env.example" onClick={exportTemplate} title="Download variable names without secret values">
+                <Icon name="download" />
+                <span className="hidden @min-[36rem]:inline">.env.example</span>
+              </Button>
+            )}
+            <Button type="button" variant="outline" onClick={() => (setImportText(""), setImportOpen(true))}>
               <Icon name="upload" />
-              Drop your .env to import it
-            </p>
-          </div>
-        )}
+              Import .env
+            </Button>
+            <Button type="button" onClick={addRow}>
+              <Icon name="plus" />
+              Add variable
+            </Button>
+          </span>
+        </div>
 
-        {rows.length === 0 ? (
-          <div className="grid justify-items-center gap-3 px-6 py-14 text-center">
-            <span className="surface-raised flex size-11 items-center justify-center rounded-xl text-muted-foreground">
-              <Icon name="variable" />
-            </span>
-            <div className="grid gap-1">
-              <p className="text-sm font-medium">No environment variables yet</p>
-              <p className="text-sm text-muted-foreground">Add them one by one, import a .env, or drop the file here.</p>
-            </div>
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => (setImportText(""), setImportOpen(true))}>
-                Import .env
-              </Button>
-              <Button type="button" size="sm" onClick={addRow}>
-                <Icon name="plus" />
-                Add variable
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <ul className="surface-raised m-2 overflow-hidden rounded-xl">
-            {shown.map((r) => (
-              <VariableRow
-                key={r.id}
-                row={r}
-                error={attempted || r.key ? errors.get(r.id) : undefined}
-                onChange={(patch) => update(r.id, patch)}
-                onPaste={onPaste(r.id)}
-                onRemove={() => (stateOf(r) === "new" ? setRows((all) => all.filter((x) => x.id !== r.id)) : update(r.id, { removed: true, value: null }))}
+        {rows.length > 0 && (
+          <div className="surface-band flex flex-wrap items-center gap-3 border-b px-4 py-3 sm:px-5">
+            <label className="surface-sunken relative flex h-9 min-w-40 flex-1 items-center gap-2 rounded-full border border-input px-3.5 focus-within:ring-2 focus-within:ring-ring/50 sm:max-w-72">
+              <Icon name="search" size="xs" className="shrink-0 text-muted-foreground" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+                placeholder="Filter variables…"
+                aria-label="Filter variables"
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               />
-            ))}
-            {shown.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">No variables match “{query.trim()}”.</li>}
-          </ul>
+              {query && (
+                <button type="button" aria-label="Clear filter" onClick={() => setQuery("")} className="text-muted-foreground hover:text-foreground">
+                  <Icon name="x" size="xs" />
+                </button>
+              )}
+            </label>
+            {changes > 0 && (
+              <Button type="button" size="sm" variant={reviewing ? "secondary" : "outline"} aria-pressed={reviewing} onClick={() => setChangesOnly(!reviewing)}>
+                Changes only ({changes})
+              </Button>
+            )}
+            <span className="ml-auto hidden text-xs text-muted-foreground sm:inline">Drop a .env file here to import</span>
+          </div>
         )}
-      </div>
+        <div className="overflow-hidden rounded-b-2xl">
+          {dragging && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-card/85 backdrop-blur-sm">
+              <p className="flex items-center gap-2 text-sm font-medium">
+                <Icon name="upload" />
+                Drop your .env to import it
+              </p>
+            </div>
+          )}
 
-      {/* Save bar with a summary of what changes. */}
+          {rows.length === 0 ? (
+            <div className="workspace-grid grid justify-items-center gap-3 px-6 py-14 text-center">
+              <span className="surface-raised flex size-11 items-center justify-center rounded-xl text-muted-foreground">
+                <Icon name="variable" />
+              </span>
+              <div className="grid gap-1">
+                <p className="text-sm font-medium">No environment variables yet</p>
+                <p className="text-sm text-muted-foreground">Add them one by one, import a .env, or drop the file here.</p>
+              </div>
+            </div>
+          ) : (
+            <ul className="grid grid-cols-1">
+              {shown.map((r) => (
+                <VariableRow
+                  key={r.id}
+                  row={r}
+                  error={attempted || r.key ? errors.get(r.id) : undefined}
+                  onChange={(patch) => update(r.id, patch)}
+                  onPaste={onPaste(r.id)}
+                  onRemove={() => (stateOf(r) === "new" ? setRows((all) => all.filter((x) => x.id !== r.id)) : update(r.id, { removed: true }))}
+                />
+              ))}
+              {shown.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">No variables match “{query.trim()}”.</li>}
+            </ul>
+          )}
+        </div>
+      </fieldset>
+
       {changes > 0 && (
-        <div className="surface-sunken sticky bottom-3 z-10 flex animate-in flex-wrap items-center gap-3 rounded-xl border border-border/60 px-4 py-3 duration-300 fade-in slide-in-from-bottom-2">
-          <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs">
+        <div className="surface-raised sticky bottom-3 z-10 flex animate-in flex-wrap items-center gap-2 rounded-2xl border border-brand/40 p-3 shadow-lg duration-300 fade-in slide-in-from-bottom-2 motion-reduce:animate-none @max-[38rem]:[&>button]:px-2.5 @max-[38rem]:[&>button]:text-xs">
+          {conflict && <p role="alert" className="w-full text-sm text-destructive">Variables changed elsewhere. Review your edits, then discard this draft to load the latest values.</p>}
+          <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs @max-[38rem]:w-full @min-[38rem]:flex-1">
             {counts.new ? <span className="text-success">+{counts.new} added</span> : null}
             {counts.replacing ? <span className="text-brand-ink">~{counts.replacing} replaced</span> : null}
             {counts.removing ? <span className="text-destructive">−{counts.removing} removed</span> : null}
-            <span className="font-sans text-muted-foreground">applies from the next deployment</span>
+            <span className="hidden text-muted-foreground @min-[38rem]:inline">Applies on the next deployment</span>
           </p>
-          <Button type="button" variant="ghost" onClick={() => (setRows(fromSaved(saved)), setAttempted(false))} disabled={save.isPending}>
+          <Button type="button" variant="ghost" onClick={() => (setDraft(null), setAttempted(false), setChangesOnly(false))} disabled={saving}>
             Discard
           </Button>
-          <Button type="button" variant="outline" onClick={() => void submit(false)} loading={save.isPending}>
+          <Button type="button" variant="outline" disabled={conflict} onClick={() => void submit(false)} loading={saving}>
             Save
           </Button>
           {latest.data && (
-            <Button type="button" onClick={() => void submit(true)} disabled={save.isPending}>
+            <Button type="button" onClick={() => void submit(true)} disabled={saving || conflict}>
               <Icon name="rocket" />
               Save &amp; redeploy
             </Button>
@@ -363,13 +438,14 @@ export function ProjectEnvironment({ projectId }: { projectId: string }) {
   return (
     <ProjectGate query={query}>
       {(project) => (
-        <div className="grid gap-4">
-          <PageHeader title="Environment" description="Variables your app reads at build and run time. Values are encrypted — once saved, they're never shown again." />
+        <div className="grid grid-cols-1 gap-6">
+          <PageHeader title="Environment" description={`Manage build and runtime variables for ${project.name}. Changes apply on the next deployment.`} />
           {env.isPending ? (
             <Skeleton className="h-64 rounded-2xl" />
+          ) : env.isError && !env.data ? (
+            <ErrorState title="Variables couldn’t be loaded." onRetry={() => env.refetch()} />
           ) : env.data ? (
-            // Re-key on the saved set so a save (or another tab's change) resets the editor.
-            <Editor key={env.data.map((v) => v.key + v.updatedAt).join("|")} project={project} saved={env.data} />
+            <Editor key={project.id} project={project} saved={env.data} refetch={env.refetch} />
           ) : null}
         </div>
       )}

@@ -25,8 +25,8 @@ export default function ToolsPage() {
       <Chapter label="More utilities" title="Test the *details.*" description="Use the rest of the toolkit in your workspace.">
         <GuideRows items={utilities.slice(3).map(tool => ({ ...tool, meta: tool.sample }))} />
       </Chapter>
-      <Chapter id="apis" wide label="API explorer" title="Four APIs, *one key.*"
-        description="Select an endpoint to preview a sample request and response. These examples do not send live requests.">
+      <Chapter id="apis" wide label="API explorer" title="Email API, *one key.*"
+        description="Preview the Email API request and response. These examples do not send live requests.">
         <ApiExplorer apis={apis} />
       </Chapter>
 

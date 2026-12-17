@@ -19,61 +19,24 @@ import { notify, useConfirm } from "@/components/feedback"
 import { CopyButton } from "@/components/shared/copy-button"
 import { Icon } from "@/components/shared/icon"
 import { SettingRow, SettingsTable } from "@/components/shared/settings-table"
-import { StatusDot, type StatusMotion, type StatusTone } from "@/components/shared/status-dot"
+import { StatusDot } from "@/components/shared/status-dot"
+import { TickMeter } from "@/components/charts"
+import { ServerStack } from "@/features/infrastructure/components/resource-ui"
+import { statusMeta, formatRam } from "@/features/instances/presentation"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 
-function statusMeta(status?: string | null): {
-  label: string
-  tone: StatusTone
-  motion: StatusMotion
-  isRunning: boolean
-  isStopped: boolean
-} {
-  const key = (status ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_")
-  if (key === "RUNNING" || key === "ACTIVE") {
-    return { label: "Running", tone: "success", motion: "live", isRunning: true, isStopped: false }
-  }
-  if (["CREATING", "BOOTING", "REBUILDING", "RESTARTING", "WAITLISTED", "PROVISIONING", "DELETING", "PENDING"].includes(key)) {
-    return {
-      label: key.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()),
-      tone: "progress",
-      motion: "progress",
-      isRunning: false,
-      isStopped: false,
-    }
-  }
-  if (["ERROR", "FAILED", "OFFLINE", "DOWN"].includes(key)) {
-    return {
-      label: key.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()),
-      tone: "danger",
-      motion: "alert",
-      isRunning: false,
-      isStopped: true,
-    }
-  }
-  return {
-    label: status?.trim() || "Stopped",
-    tone: "muted",
-    motion: "still",
-    isRunning: false,
-    isStopped: true,
-  }
-}
-
-function formatRam(mb?: number): string {
-  if (!mb) return "—"
-  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
-}
-
-function UsageTile({ label, value, unit }: { label: string; value: string; unit?: string }) {
+function UsageTile({ label, value, unit = "%" }: { label: string; value?: number; unit?: string }) {
   return (
-    <div className="surface-raised grid gap-1.5 rounded-xl p-3.5">
+    <div className="surface-raised grid min-w-0 content-center gap-2 rounded-xl p-4">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="font-mono text-xl tracking-tight tabular-nums text-foreground">
-        {value}
-        {unit && <span className="ml-1 text-xs text-muted-foreground">{unit}</span>}
+      <span className="text-2xl font-medium tracking-tight tabular-nums">
+        {value != null ? Math.round(value).toLocaleString("en-US") : "—"}
+        {value != null && <span className="ml-1 text-sm text-muted-foreground">{unit}</span>}
       </span>
+      {unit === "%" && value != null && (
+        <TickMeter label={label} value={Math.min(1, Math.max(0, value / 100))} height={18} ticks={26} color="brand" showLabel={false} />
+      )}
     </div>
   )
 }
@@ -151,7 +114,7 @@ export default function InstanceDetailPage() {
 
   return (
     <Page width="wide">
-      <div className="grid gap-6">
+      <div className="grid min-w-0 grid-cols-1 gap-6">
         <div className="flex items-center">
           <Link
             href="/dashboard/instances"
@@ -161,28 +124,27 @@ export default function InstanceDetailPage() {
           </Link>
         </div>
 
-        {/* Stage hero */}
-        <section aria-label={instance.hostname || instance.id} className="relative overflow-hidden rounded-3xl border border-border/70 bg-card">
-          <div aria-hidden className="pointer-events-none absolute inset-0 bg-dot-grid opacity-40 mask-fade-edges" />
-          <div aria-hidden className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-foreground/25 to-transparent" />
-
-          <div className="relative grid gap-8 p-6 sm:p-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-end">
+        <section aria-label={instance.hostname || instance.id} className="workspace-grid overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
+          <div className="grid grid-cols-1 gap-6 p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-center">
             <div className="grid min-w-0 content-start gap-5">
-              <div className="grid gap-1.5">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-                  <h1 className="truncate font-mono text-2xl font-semibold tracking-[-0.02em] sm:text-[1.75rem]">
-                    {instance.hostname || instance.id}
-                  </h1>
-                  <p className="surface-sunken flex items-center gap-2 rounded-full py-1 pr-3 pl-2.5 text-xs">
-                    <StatusDot tone={meta.tone} motion={meta.motion} />
-                    <span className="font-medium">{meta.label}</span>
-                    {instance.createdAt && <span className="font-mono text-muted-foreground">{formatRelativeTime(instance.createdAt)}</span>}
-                  </p>
-                </div>
+              <div className="flex min-w-0 items-center gap-3">
+                <ServerStack active={meta.bucket === "running" || meta.bucket === "provisioning"} className="-ml-3 hidden w-24 shrink-0 sm:block" />
+                <div className="grid min-w-0 grid-cols-1 gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                    <h1 className="truncate text-2xl font-medium tracking-[-0.045em] sm:text-[1.75rem]">
+                      {instance.hostname || instance.id}
+                    </h1>
+                    <p className="surface-sunken flex items-center gap-2 rounded-full py-1 pr-3 pl-2.5 text-xs">
+                      <StatusDot tone={meta.tone} motion={meta.motion} />
+                      <span className="font-medium">{meta.label}</span>
+                      {instance.createdAt && <span className="font-mono text-muted-foreground">{formatRelativeTime(instance.createdAt)}</span>}
+                    </p>
+                  </div>
 
-                <div className="flex flex-wrap items-center gap-2 font-mono text-sm text-muted-foreground">
-                  <span>{instance.ip || "IP address pending…"}</span>
-                  {instance.ip && <CopyButton value={instance.ip} label="Copy IP" />}
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-sm text-muted-foreground">
+                    <span className="break-all">{instance.ip || "IP address pending…"}</span>
+                    {instance.ip && <CopyButton value={instance.ip} label="Copy IP" />}
+                  </div>
                 </div>
               </div>
 
@@ -200,21 +162,21 @@ export default function InstanceDetailPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {meta.isRunning ? (
-                  <Link href={`/dashboard/projects?deployTo=${instance.id}`} className={buttonVariants()}>
-                    <Icon name="rocket" /> Deploy app
+                {meta.bucket === "running" ? (
+                  <Link href="/dashboard/projects" className={buttonVariants()}>
+                    <Icon name="folder" /> View projects
                   </Link>
                 ) : (
-                  <Button loading={startInstance.isPending} disabled={busy} onClick={() => void runAction("start")}>
+                  <Button loading={startInstance.isPending} disabled={busy || meta.bucket === "provisioning"} onClick={() => void runAction("start")}>
                     <Icon name="play" /> Start instance
                   </Button>
                 )}
 
-                <Button variant="outline" loading={restartInstance.isPending} disabled={busy || meta.isStopped} onClick={() => void runAction("restart")}>
+                <Button variant="outline" loading={restartInstance.isPending} disabled={busy || meta.bucket !== "running"} onClick={() => void runAction("restart")}>
                   <Icon name="refresh" /> Restart
                 </Button>
 
-                {meta.isRunning && (
+                {meta.bucket === "running" && (
                   <Button variant="outline" loading={stopInstance.isPending} disabled={busy} onClick={() => void runAction("stop")}>
                     <Icon name="minus" /> Stop
                   </Button>
@@ -222,8 +184,11 @@ export default function InstanceDetailPage() {
               </div>
             </div>
 
-            <div className="surface-raised grid content-start gap-3 rounded-2xl p-4">
-              <span className="text-[0.6875rem] font-medium tracking-[0.08em] text-muted-foreground uppercase">SSH access</span>
+            <div className="surface-raised grid min-w-0 grid-cols-1 content-start gap-3 rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2 text-sm font-medium">
+                SSH access
+                <Link href="/dashboard/infrastructure/ssh-keys" className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">Manage keys <Icon name="arrow-right" size="xs" /></Link>
+              </div>
               {sshCommand ? (
                 <div className="surface-sunken flex items-center gap-2 rounded-xl py-2 pr-1.5 pl-3">
                   <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{sshCommand}</code>
@@ -252,14 +217,19 @@ export default function InstanceDetailPage() {
 
         {/* Telemetry & Details */}
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
-          <section className="grid content-start gap-3 rounded-2xl border border-border/70 bg-card p-4">
-            <h2 className="text-sm font-medium">Resource usage</h2>
+          <section className="grid min-w-0 grid-cols-1 content-start gap-3 rounded-2xl border border-border/70 bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-medium tracking-tight">Resource usage</h2>
+              <Button variant="ghost" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}>
+                <Icon name="refresh" size="xs" className={query.isFetching ? "motion-safe:animate-spin" : undefined} /> Refresh
+              </Button>
+            </div>
             {hasUsage ? (
               <div className="grid grid-cols-2 gap-2.5">
-                <UsageTile label="CPU" value={instance.usage?.cpu != null ? String(Math.round(instance.usage.cpu)) : "—"} unit={instance.usage?.cpu != null ? "%" : undefined} />
-                <UsageTile label="Memory" value={instance.usage?.ram != null ? String(Math.round(instance.usage.ram)) : "—"} unit={instance.usage?.ram != null ? "%" : undefined} />
-                <UsageTile label="Disk" value={instance.usage?.disk != null ? String(Math.round(instance.usage.disk)) : "—"} unit={instance.usage?.disk != null ? "%" : undefined} />
-                <UsageTile label="Bandwidth" value={instance.usage?.bandwidth != null ? String(Math.round(instance.usage.bandwidth)) : "—"} unit={instance.usage?.bandwidth != null ? "MB" : undefined} />
+                <UsageTile label="CPU" value={instance.usage?.cpu} />
+                <UsageTile label="Memory" value={instance.usage?.ram} />
+                <UsageTile label="Disk" value={instance.usage?.disk} />
+                <UsageTile label="Bandwidth" value={instance.usage?.bandwidth} unit="MB" />
               </div>
             ) : (
               <div className="surface-sunken grid gap-1 rounded-xl p-4 text-xs text-muted-foreground">
@@ -267,10 +237,11 @@ export default function InstanceDetailPage() {
                 <p>Live CPU, memory, and disk usage appear once the instance reports its first heartbeat.</p>
               </div>
             )}
+            <p className="text-xs text-muted-foreground">Checks for updates every 30 seconds.</p>
           </section>
 
-          <section className="grid content-start gap-3 rounded-2xl border border-border/70 bg-card p-4">
-            <h2 className="text-sm font-medium">Specifications</h2>
+          <section className="grid min-w-0 grid-cols-1 content-start gap-3 rounded-2xl border border-border/70 bg-card p-4">
+            <h2 className="text-base font-medium tracking-tight">Specifications</h2>
             <SettingsTable>
               <SettingRow label="Instance ID" aside={<CopyButton value={instance.id} />}>
                 <span className="truncate px-2 font-mono text-[0.8125rem]">{instance.id}</span>

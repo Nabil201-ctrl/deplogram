@@ -5,11 +5,12 @@ import { apiFetch } from "@/lib/api-client"
 import { notify } from "@/components/feedback"
 
 const instanceSchema = z.object({
-  id: z.string(),
+  id: z.string().optional(),
+  _id: z.string().optional(),
   deplogramResourceId: z.string().optional(),
   hostname: z.string().optional().nullable(),
   image: z.string().optional().nullable(),
-  status: z.string(),
+  status: z.string().default("unknown"),
   ip: z.string().optional().nullable(),
   region: z.string().optional().nullable(),
   plan: z
@@ -34,7 +35,11 @@ const instanceSchema = z.object({
     .passthrough()
     .optional(),
   createdAt: z.string().optional().nullable(),
-}).passthrough()
+}).passthrough().transform((inst) => ({
+  ...inst,
+  // Workspace instance routes (/v1/infrastructure/instances/:id) are keyed by deplogramResourceId.
+  id: inst.deplogramResourceId ?? inst.id ?? inst._id ?? "",
+}))
 export type Instance = z.infer<typeof instanceSchema>
 
 const planSchema = z.object({
@@ -59,9 +64,7 @@ const listSchema = z.object({
 })
 export type InstanceList = z.infer<typeof listSchema>
 
-const actionSchema = z.object({
-  action: z.enum(["start", "stop", "restart"]),
-})
+const actionSchema = z.unknown()
 
 export const instanceKeys = {
   all: ["instances"] as const,

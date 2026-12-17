@@ -1,0 +1,17 @@
+@media (prefers-reduced-motion: no-preference) {
+  .lift {
+    animation: lift 4s ease-in-out infinite;
+  }
+  .signal {
+    animation: signal 4s ease-in-out infinite;
+  }
+}
+
+@keyframes lift {
+  50% { transform: translateY(-5px); }
+}
+
+@keyframes signal {
+  0%, 100% { opacity: .3; }
+  50% { opacity: 1; transform: translateY(-6px); }
+}

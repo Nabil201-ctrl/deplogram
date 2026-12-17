@@ -98,7 +98,7 @@ const Line = React.memo(function Line({
     <div
       data-line={line.n}
       className={cn(
-        "group/line flex gap-3 px-3 hover:bg-foreground/[0.035] sm:px-4",
+        "group/line flex gap-2 px-2 hover:bg-foreground/[0.035] sm:gap-3 sm:px-4",
         level === "warn" && "bg-brand/[0.05] text-brand-ink",
         level === "error" && "bg-destructive/[0.07] text-destructive",
         selected && "bg-foreground/[0.07] shadow-[inset_2px_0_0_var(--brand)]",
@@ -108,12 +108,12 @@ const Line = React.memo(function Line({
       <button
         type="button"
         onClick={() => onSelect(line.n)}
-        className="h-[1.6rem] w-8 shrink-0 self-start text-right text-muted-foreground/50 tabular-nums select-none hover:text-foreground"
+        className="h-[1.6rem] w-8 shrink-0 self-start text-right text-muted-foreground/75 tabular-nums select-none hover:text-foreground"
         aria-label={`Line ${line.n}`}
       >
         {line.n}
       </button>
-      {showTime && <time className="shrink-0 text-muted-foreground/60 tabular-nums select-none max-sm:hidden">{clock.format(new Date(line.at))}</time>}
+      {showTime && <time className="shrink-0 text-muted-foreground tabular-nums select-none">{clock.format(new Date(line.at))}</time>}
       {line.tag && <span className="w-7 shrink-0 text-muted-foreground/70 select-none">{line.tag}</span>}
       <span className={cn("min-w-0 flex-1", wrap ? "break-words whitespace-pre-wrap" : "whitespace-pre")}>
         {query ? (
@@ -143,7 +143,7 @@ export function LogViewer({
   liveLabel = "Running",
   loading = false,
   fileName = "log",
-  height = "min(640px, 72vh)",
+  height,
   toolbar,
   className,
 }: {
@@ -163,6 +163,7 @@ export function LogViewer({
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const [query, setQuery] = React.useState("")
+  const [failedOnly, setFailedOnly] = React.useState(false)
   const [wrap, setWrap] = React.useState(true)
   const [showTime, setShowTime] = React.useState(true)
   const [following, setFollowing] = React.useState(true)
@@ -176,13 +177,21 @@ export function LogViewer({
   const lastSeen = React.useRef(lines.at(-1)?.n ?? 0)
 
   const needle = query.trim().toLowerCase()
-  const visible = React.useMemo(() => (needle ? lines.filter((l) => stripAnsi(l.text).toLowerCase().includes(needle)) : lines), [lines, needle])
+  const failedGroup = groups?.find((group) => group.state === "failed")
+  const failedId = failedOnly ? failedGroup?.id : undefined
+  const visible = React.useMemo(() => {
+    const scope = failedId ? lines.filter((line) => line.group === failedId) : lines
+    return needle ? scope.filter((line) => stripAnsi(line.text).toLowerCase().includes(needle)) : scope
+  }, [lines, needle, failedId])
+  const filtering = Boolean(needle || failedId)
+  const isCollapsed = (id: string) => !filtering && collapsed.has(id)
 
   // Follow the end while following; otherwise count what arrived since.
   React.useLayoutEffect(() => {
     const el = scrollRef.current
     const newest = lines.at(-1)?.n ?? 0
     if (!el) return
+    if (filtering) return
     if (following) {
       el.scrollTop = el.scrollHeight
       lastSeen.current = newest
@@ -190,19 +199,23 @@ export function LogViewer({
     } else if (newest > lastSeen.current) {
       setUnseen(newest - lastSeen.current)
     }
-  }, [lines, following, collapsed, needle])
+  }, [lines, following, collapsed, filtering])
+
+  React.useLayoutEffect(() => {
+    if ((needle || failedId) && scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [needle, failedId])
 
   const onScroll = () => {
     const el = scrollRef.current
     if (!el) return
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32
-    if (atBottom !== following) setFollowing(atBottom)
+    if (!filtering && atBottom !== following) setFollowing(atBottom)
   }
 
   const jumpToLatest = () => {
     const el = scrollRef.current
     if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
+    el.scrollTo({ top: el.scrollHeight, behavior: "instant" })
     setFollowing(true)
   }
 
@@ -241,21 +254,22 @@ export function LogViewer({
   )
 
   const sections = groups?.length
-    ? groups.map((group) => ({ group, lines: visible.filter((l) => l.group === group.id) })).filter((section) => !needle || section.lines.length > 0)
+    ? groups.filter((group) => !failedId || group.id === failedId).map((group) => ({ group, lines: visible.filter((l) => l.group === group.id) })).filter((section) => !needle || section.lines.length > 0)
     : [{ group: null, lines: visible }]
 
   return (
-    <div className={cn("flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card", className)}>
+    <div className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card", className)}>
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2 sm:px-4">
+      <div className="surface-band flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2.5 sm:px-4">
         <label className="relative flex min-w-40 flex-1 items-center sm:max-w-72">
           <Icon name="search" size="xs" className="pointer-events-none absolute left-2.5 text-muted-foreground" />
           <input
+            type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search log"
             aria-label="Search log"
-            className="h-8 w-full rounded-full border border-border/70 bg-transparent pr-3 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
+            className="surface-sunken h-8 w-full rounded-full border border-border/70 pr-3 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
           />
         </label>
         {needle && (
@@ -263,13 +277,26 @@ export function LogViewer({
             {visible.length} {visible.length === 1 ? "match" : "matches"}
           </span>
         )}
+        {failedGroup && (
+          <Button
+            type="button"
+            variant={failedId ? "secondary" : "ghost"}
+            size="xs"
+            className="text-destructive"
+            aria-pressed={Boolean(failedId)}
+            onClick={() => setFailedOnly((value) => !value)}
+          >
+            <StatusDot tone="danger" size="sm" />
+            Failed step
+          </Button>
+        )}
         {toolbar}
         <div className="ml-auto flex items-center gap-0.5">
-          <Button variant="ghost" size="xs" aria-pressed={showTime} onClick={() => setShowTime((v) => !v)} className={cn(!showTime && "text-muted-foreground")}>
+          <Button variant="ghost" size="xs" aria-label="Show timestamps" aria-pressed={showTime} onClick={() => setShowTime((v) => !v)} className={cn(!showTime && "text-muted-foreground")}>
             <Icon name="clock" />
             <span className="hidden sm:inline">Time</span>
           </Button>
-          <Button variant="ghost" size="xs" aria-pressed={wrap} onClick={() => setWrap((v) => !v)} className={cn(!wrap && "text-muted-foreground")}>
+          <Button variant="ghost" size="xs" aria-label="Wrap lines" aria-pressed={wrap} onClick={() => setWrap((v) => !v)} className={cn(!wrap && "text-muted-foreground")}>
             <Icon name="layout" />
             <span className="hidden sm:inline">Wrap</span>
           </Button>
@@ -283,15 +310,15 @@ export function LogViewer({
       </div>
 
       {/* Body */}
-      <div className="relative">
+      <div className={cn("relative", height === "fill" && "flex min-h-0 flex-1 flex-col")}>
         <div
           ref={scrollRef}
           onScroll={onScroll}
           role="log"
           aria-live={live ? "polite" : "off"}
           aria-busy={loading}
-          className={cn("overflow-auto pb-2 font-mono text-[0.78rem] leading-[1.6rem]", height === "fill" && "min-h-0 flex-1")}
-          style={height === "fill" ? undefined : { height }}
+          className={cn("overflow-auto pb-2 text-[0.8125rem] tabular-nums leading-[1.6rem]", height === "fill" && "min-h-0 flex-1")}
+          style={height === "fill" ? undefined : height ? { height } : { maxHeight: "min(640px, 72vh)" }}
         >
           {loading ? (
             <div className="grid gap-2.5 px-4 py-2">
@@ -303,32 +330,33 @@ export function LogViewer({
             <>
               {sections.map(({ group, lines: groupLines }) =>
                 group ? (
-                  <section key={group.id} className={cn(group.state === "pending" && "opacity-55")}>
+                  <section key={group.id} className={cn(group.state === "pending" && "opacity-75")}>
                     <button
                       type="button"
                       onClick={() => toggleGroup(group.id)}
-                      aria-expanded={!collapsed.has(group.id)}
-                      disabled={!groupLines.length && !needle}
-                      className="sticky top-0 z-10 flex w-full items-center gap-2.5 bg-card px-3 py-1 font-sans text-sm shadow-[0_1px_0_var(--border)] hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_4%)] disabled:cursor-default disabled:hover:bg-card sm:px-4"
+                      aria-expanded={!isCollapsed(group.id)}
+                      disabled={filtering || !groupLines.length}
+                      className="sticky top-0 z-10 flex w-full items-center gap-2.5 bg-card px-3 py-2.5 font-sans text-sm shadow-[0_1px_0_var(--border)] hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_4%)] disabled:cursor-default disabled:hover:bg-card sm:px-4"
                     >
-                      <Icon name="chevron-right" size="xs" className={cn("text-muted-foreground transition-transform duration-200", !collapsed.has(group.id) && groupLines.length > 0 && "rotate-90", groupLines.length === 0 && "invisible")} />
+                      <Icon name="chevron-right" size="xs" className={cn("text-muted-foreground transition-transform duration-200", !isCollapsed(group.id) && groupLines.length > 0 && "rotate-90", (filtering || groupLines.length === 0) && "invisible")} />
                       <StatusDot {...groupDot[group.state]} size="sm" />
                       <span className={cn("font-medium", group.state === "failed" && "text-destructive")}>{group.label}</span>
                       <span className="ml-auto text-xs text-muted-foreground">
                         <GroupDuration group={group} />
                       </span>
                     </button>
-                    {!collapsed.has(group.id) && groupLines.length > 0 && <div className="pb-1.5">{groupLines.map(renderLine)}</div>}
+                    {!isCollapsed(group.id) && groupLines.length > 0 && <div className="border-b bg-foreground/[0.018] py-2">{groupLines.map(renderLine)}</div>}
                   </section>
                 ) : (
                   <div key="all">{groupLines.map(renderLine)}</div>
                 )
               )}
               {needle && visible.length === 0 && <p className="px-4 py-6 font-sans text-sm text-muted-foreground">No lines match “{query.trim()}”.</p>}
-              {live && !needle && (
+              {!live && !needle && !visible.length && !sections.some(({ group }) => group) && <p className="px-4 py-6 text-sm text-muted-foreground">No log output recorded.</p>}
+              {live && !filtering && (
                 <div className="flex items-center gap-3 px-3 sm:px-4" aria-hidden>
                   <span className="w-8" />
-                  <span className="inline-block h-3.5 w-[0.55rem] animate-blink bg-foreground/80" />
+                  <span className="inline-block h-3.5 w-[0.55rem] motion-safe:animate-blink bg-brand" />
                   <span className="animate-text-shimmer bg-[linear-gradient(110deg,var(--muted-foreground)_40%,var(--brand)_50%,var(--muted-foreground)_60%)] bg-size-[250%_100%] bg-clip-text font-sans text-xs text-transparent motion-reduce:animate-none">
                     {liveLabel}…
                   </span>
@@ -338,7 +366,7 @@ export function LogViewer({
           )}
         </div>
 
-        {!following && (
+        {!following && !filtering && (
           <button
             type="button"
             onClick={jumpToLatest}

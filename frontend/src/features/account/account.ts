@@ -12,9 +12,9 @@ export const accountSettingsSchema = z.object({
   name: z.string(),
   email: z.string(),
   preferences: z.object({
-    defaultRuntime: z.enum(runtimeIds),
-    deploymentEmails: z.boolean(),
-    productUpdates: z.boolean(),
+    defaultRuntime: z.string().default(runtimeIds[0]),
+    deploymentEmails: z.boolean().default(true),
+    productUpdates: z.boolean().default(true),
   }),
 })
 
@@ -33,7 +33,7 @@ export type GeneralSettingsForm = z.infer<typeof generalSettingsFormSchema>
 
 export const toGeneralSettingsForm = (settings: AccountSettings): GeneralSettingsForm => ({
   name: settings.name,
-  defaultRuntime: settings.preferences.defaultRuntime,
+  defaultRuntime: runtimeIds.includes(settings.preferences.defaultRuntime) ? settings.preferences.defaultRuntime : runtimeIds[0],
 })
 
 export const accountKeys = {

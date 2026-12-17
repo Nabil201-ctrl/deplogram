@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
   // production builds can complete and emit a complete .next asset tree.
   experimental: {
     useTypeScriptCli: false,
+    // Match the backend's 128 MB raw upload limit and allow slow cluster confirmations through rewrites.
+    proxyClientMaxBodySize: "128mb",
+    proxyTimeout: 120_000,
   },
   allowedDevOrigins: ["console.deplogram.app"],
   typescript: { ignoreBuildErrors: true },

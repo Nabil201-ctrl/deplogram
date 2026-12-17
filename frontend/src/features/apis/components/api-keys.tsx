@@ -5,14 +5,13 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 
 import { cn } from "@/lib/utils"
 import { formatDate, formatRelativeTime } from "@/lib/format"
-import { accessLabel, apiList, useApiKeys, useCreateApiKey, useRevokeApiKey, type ApiId, type ApiKey, type CreatedApiKey } from "@/features/apis/apis"
+import { accessLabel, useApiKeys, useCreateApiKey, useRevokeApiKey, type ApiKey, type CreatedApiKey } from "@/features/apis/apis"
 import { errorMessage, notify, useConfirm } from "@/components/feedback"
 import { DataTable, type DataTableColumn } from "@/components/data-table"
 import { CopyButton } from "@/components/shared/copy-button"
 import { Icon } from "@/components/shared/icon"
 import { Segmented } from "@/components/shared/segmented"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 
@@ -21,8 +20,8 @@ function ModeTag({ mode }: { mode: ApiKey["mode"] }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2 py-px font-mono text-[0.6875rem]",
-        mode === "live" ? "border-brand/40 text-brand-ink" : "border-border text-muted-foreground"
+        "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium capitalize",
+        mode === "live" ? "border-brand/20 bg-brand/10 text-brand-ink" : "border-border text-muted-foreground"
       )}
     >
       {mode}
@@ -49,6 +48,12 @@ export function NewApiKeyButton() {
 
 export function ApiKeysTable() {
   const { data, isPending, error, refetch } = useApiKeys()
+  const [mode, setMode] = React.useState<"all" | ApiKey["mode"]>("all")
+  const [query, setQuery] = React.useState("")
+  const filtered = data?.items.filter((key) =>
+    (mode === "all" || key.mode === mode) &&
+    `${key.name} ${key.prefix}`.toLowerCase().includes(query.trim().toLowerCase())
+  )
   const revoke = useRevokeApiKey()
   const confirm = useConfirm()
 
@@ -67,7 +72,7 @@ export function ApiKeysTable() {
         ),
       },
       { id: "mode", header: "Mode", className: "w-20", skeleton: "w-10", cell: (k) => <ModeTag mode={k.mode} /> },
-      { id: "access", header: "Can call", className: "w-44", hideBelow: "md", skeleton: "w-20", cell: (k) => <span className="text-muted-foreground">{accessLabel(k.access)}</span> },
+      { id: "access", header: "Access", className: "w-44", hideBelow: "md", skeleton: "w-20", cell: (k) => <span className="text-muted-foreground">{accessLabel(k.access)}</span> },
       {
         id: "used",
         header: "Last used",
@@ -101,76 +106,94 @@ export function ApiKeysTable() {
   )
 
   return (
-    <DataTable
-      caption="API keys"
-      columns={columns}
-      data={data?.items}
-      getRowId={(k) => k.id}
-      isLoading={isPending}
-      error={error}
-      onRetry={() => refetch()}
-      skeletonRows={3}
-      rowActions={(k) => [
-        {
-          label: "Revoke",
-          icon: "trash",
-          destructive: true,
-          onSelect: () =>
-            void confirm({
-              title: `Revoke “${k.name}”?`,
-              description: "Anything using this key starts getting 401 straight away. This can't be undone — you'd create a new key instead.",
-              details: <span className="font-mono">{k.prefix}…</span>,
-              confirmLabel: "Revoke key",
-              tone: "destructive",
-              action: async () => {
-                await revoke.mutateAsync(k.id)
-                notify.success(`“${k.name}” revoked`)
-              },
-            }),
-        },
-      ]}
-      empty={<p className="px-4 py-8 text-center text-sm text-muted-foreground">No keys yet. Create one to call the APIs from your code.</p>}
-    />
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="surface-sunken flex h-9 w-full max-w-sm items-center gap-2 rounded-full border border-input px-3.5 focus-within:ring-2 focus-within:ring-ring/50">
+          <Icon name="search" size="xs" className="text-muted-foreground" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search by name or prefix"
+            aria-label="Search API keys"
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          />
+        </label>
+        <Segmented
+          label="Filter keys"
+          size="sm"
+          value={mode}
+          onChange={setMode}
+          options={[{ value: "all", label: "All keys" }, { value: "live", label: "Live" }, { value: "test", label: "Test" }]}
+        />
+      </div>
+      <DataTable
+        caption="API keys"
+        columns={columns}
+        data={filtered}
+        getRowId={(k) => k.id}
+        isLoading={isPending}
+        error={error}
+        onRetry={() => refetch()}
+        skeletonRows={3}
+        rowActions={(k) => [
+          {
+            label: "Revoke",
+            icon: "trash",
+            destructive: true,
+            onSelect: () =>
+              void confirm({
+                title: `Revoke “${k.name}”?`,
+                description: "Apps using this key will lose access immediately. Revoking a key is permanent.",
+                details: <span className="font-mono">{k.prefix}…</span>,
+                confirmLabel: "Revoke key",
+                tone: "destructive",
+                action: async () => {
+                  await revoke.mutateAsync(k.id)
+                  notify.success(`“${k.name}” revoked`)
+                },
+              }),
+          },
+        ]}
+        empty={
+          <div className="workspace-grid grid justify-items-center gap-3 px-4 py-12 text-center text-sm text-muted-foreground">
+            <Icon name="key-round" className="text-brand-ink" />
+            {data?.items.length ? "No keys match these filters." : "Create your first key to connect an application."}
+          </div>
+        }
+      />
+    </div>
   )
 }
 
-/** Name, mode, which APIs — then the secret, shown this once. */
+/** Name and mode — then the secret, shown this once. */
 function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const create = useCreateApiKey()
   const [name, setName] = React.useState("")
   const [mode, setMode] = React.useState<ApiKey["mode"]>("live")
-  const [everything, setEverything] = React.useState(true)
-  const [access, setAccess] = React.useState<ApiId[]>([])
   const [error, setError] = React.useState<string | null>(null)
   const [created, setCreated] = React.useState<CreatedApiKey | null>(null)
 
   const reset = () => {
     setName("")
     setMode("live")
-    setEverything(true)
-    setAccess([])
     setError(null)
     setCreated(null)
   }
-  const close = () => {
-    onOpenChange(false)
-    // After the closing animation, so the secret doesn't flash back to the form.
-    window.setTimeout(reset, 200)
-  }
+  const close = () => onOpenChange(false)
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!name.trim()) return setError("Give it a name — what will use it?")
-    if (!everything && access.length === 0) return setError("Pick at least one API.")
     try {
-      setCreated(await create.mutateAsync({ name: name.trim(), mode, access: everything ? [] : access }))
+      setCreated(await create.mutateAsync({ name: name.trim(), mode, access: ["email"] }))
     } catch (caught) {
       setError(errorMessage(caught))
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    <Dialog open={open} onOpenChange={onOpenChange} onOpenChangeComplete={(visible) => { if (!visible) reset() }}>
       <DialogContent className="sm:max-w-lg">
         {created ? (
           <>
@@ -184,7 +207,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                 <CopyButton value={created.secret} />
               </div>
               <p className="flex items-center gap-1.5 text-xs text-brand-ink">
-                <Icon name="circle-alert" size="xs" /> Lose it and you&apos;ll need a new key — we only keep a hash.
+                <Icon name="circle-alert" size="xs" /> If you lose this key, create a replacement.
               </p>
             </div>
             <DialogFooter>
@@ -195,7 +218,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
           <form onSubmit={submit} className="grid gap-5">
             <DialogHeader>
               <DialogTitle>Create an API key</DialogTitle>
-              <DialogDescription>One key per app or environment, so you can revoke one without touching the others.</DialogDescription>
+              <DialogDescription>Use a separate key for each app and environment.</DialogDescription>
             </DialogHeader>
             <div className="grid gap-1.5">
               <label htmlFor="key-name" className="text-sm font-medium">
@@ -203,7 +226,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
               </label>
               <Input id="key-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="orders-api production" autoComplete="off" autoFocus />
             </div>
-            <div className="grid gap-1.5">
+            <div className="workspace-grid grid gap-2.5 rounded-xl border border-border/70 bg-card p-4">
               <span className="text-sm font-medium">Mode</span>
               <Segmented
                 label="Mode"
@@ -215,29 +238,9 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                 ]}
               />
               <p className="text-xs text-muted-foreground">
-                {mode === "live" ? "Real codes, real emails — counts toward your limits." : "Nothing is delivered and nothing counts. For development and CI."}
+                {mode === "live" ? "Live requests count toward your plan limits." : "Use a test key for development and CI."}
               </p>
             </div>
-            <fieldset className="grid gap-2">
-              <legend className="mb-1.5 text-sm font-medium">Can call</legend>
-              <label className="flex items-center gap-2.5 text-sm">
-                <Checkbox checked={everything} onCheckedChange={(checked) => setEverything(checked === true)} /> All APIs, including new ones
-              </label>
-              {!everything && (
-                <div className="grid grid-cols-2 gap-2 pl-6">
-                  {apiList.map((api) => (
-                    <label key={api.id} className="flex items-center gap-2.5 text-sm">
-                      <Checkbox
-                        checked={access.includes(api.id)}
-                        onCheckedChange={(checked) => setAccess((list) => (checked ? [...list, api.id] : list.filter((id) => id !== api.id)))}
-                      />
-                      <Icon name={api.icon} size="xs" className="text-muted-foreground" />
-                      {api.name}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </fieldset>
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}

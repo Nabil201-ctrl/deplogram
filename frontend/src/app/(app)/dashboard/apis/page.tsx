@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { ApiNav } from "@/features/apis/components/api-nav"
 import Link from "next/link"
 
 import { Page, PageHeader } from "@/components/app-shell/page"
@@ -13,13 +14,15 @@ export default function ApisPage() {
     <Page width="wide">
       <PageHeader
         title="APIs"
-        description="OTP, email, image transforms and QR codes — one key, one base URL, limits included in your plan."
+        description="Track email requests, monitor usage, and connect your app."
         actions={
-          <Link href="/dashboard/apis/keys" className={buttonVariants({ variant: "outline" })}>
-            <Icon name="key-round" /> API keys
+          <Link href="/dashboard/apis/email" className={buttonVariants()}>
+            <Icon name="mail" /> Open email builder
           </Link>
         }
-      />
+      >
+        <ApiNav active="overview" />
+      </PageHeader>
       <ApisOverview />
     </Page>
   )

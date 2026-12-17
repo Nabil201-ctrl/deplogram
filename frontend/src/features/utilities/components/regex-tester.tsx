@@ -80,9 +80,9 @@ export function RegexTester() {
   }, [result, text])
 
   return (
-    <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="surface-sunken flex h-10 min-w-0 flex-1 items-center rounded-lg px-3 font-mono text-sm">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="workspace-grid flex flex-wrap items-center gap-2.5 rounded-2xl border border-border/75 bg-card p-3 shadow-sm">
+        <label className="surface-sunken flex h-10 min-w-0 flex-[1_1_18rem] items-center rounded-lg px-3 focus-within:ring-2 focus-within:ring-ring/50 font-mono text-sm">
           <span className="text-muted-foreground">/</span>
           <input
             value={pattern}
@@ -103,8 +103,8 @@ export function RegexTester() {
               title={f.hint}
               onClick={() => toggle(f.flag)}
               className={cn(
-                "grid h-8 w-8 place-items-center rounded-md font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                flags.includes(f.flag) ? "surface-raised text-foreground" : "border border-transparent text-muted-foreground hover:text-foreground"
+                "grid h-8 w-7 sm:w-8 place-items-center rounded-md font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                flags.includes(f.flag) ? "surface-raised text-brand-ink" : "border border-transparent text-muted-foreground hover:text-foreground"
               )}
             >
               {f.label}
@@ -125,7 +125,7 @@ export function RegexTester() {
         </Button>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2">
         <Pane title="Test text" icon="file-text" bodyClassName="h-64">
           <CodeArea value={text} onChange={setText} label="Test text" placeholder="Text to search" />
         </Pane>
@@ -154,7 +154,7 @@ export function RegexTester() {
       )}
 
       {result.state === "ok" && result.matches.length > 0 && (
-        <div className="grid gap-3 lg:grid-cols-2">
+        <div className="grid gap-4 lg:grid-cols-2">
           <Pane title="Match details" icon="layers" bodyClassName="max-h-72 overflow-auto">
             <ol className="divide-y divide-border/50">
               {result.matches.slice(0, 100).map((m, n) => (

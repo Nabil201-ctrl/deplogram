@@ -8,7 +8,7 @@ import { Icon } from "@/components/shared/icon"
 import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 
 const crumbClass =
-  "inline-flex h-8 max-w-56 min-w-0 items-center gap-2 rounded-md px-2 text-sm font-medium outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-muted"
+  "inline-flex h-8 max-w-[min(14rem,100%)] min-w-0 items-center gap-1 rounded-md px-1 text-sm font-medium outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-muted sm:gap-2 sm:px-2"
 
 /** The "/" between breadcrumb segments. */
 export function CrumbSeparator({ className }: { className?: string }) {

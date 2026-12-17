@@ -29,7 +29,7 @@ export const pageWidths = {
 export type PageWidth = keyof typeof pageWidths
 
 /** Shared by Page and PageSkeleton so loading and loaded layouts line up exactly. */
-export const pageContainerClass = "mx-auto grid w-full content-start gap-8 px-4 py-6 sm:px-6 sm:py-8 lg:px-8"
+export const pageContainerClass = "mx-auto grid w-full grid-cols-1 content-start gap-7 px-4 py-5 sm:px-6 sm:py-7 lg:px-8"
 
 export function Page({ width = "default", className, children }: { width?: PageWidth; className?: string; children: React.ReactNode }) {
   return <div className={cn(pageContainerClass, pageWidths[width], className)}>{children}</div>
@@ -52,7 +52,7 @@ type PageHeaderProps = {
 /** The page's title row. Titles are plain and technical (brief §3). */
 export function PageHeader({ title, description, actions, meta, back, children, className }: PageHeaderProps) {
   return (
-    <header className={cn("grid gap-4", className)}>
+    <header className={cn("relative grid grid-cols-1 gap-4 border-b pb-5 after:absolute after:-bottom-[3px] after:left-0 after:size-[5px] after:rotate-45 after:bg-brand", className)}>
       {back && (
         <Link
           href={back.href}
@@ -65,7 +65,7 @@ export function PageHeader({ title, description, actions, meta, back, children, 
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
         <div className="grid min-w-0 gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <h1 className="truncate text-2xl font-medium tracking-tight sm:text-3xl">{title}</h1>
+            <h1 className="truncate text-2xl font-medium tracking-[-0.045em] sm:text-[1.75rem]">{title}</h1>
             {meta}
           </div>
           {description && <p className="max-w-2xl text-sm text-pretty text-muted-foreground">{description}</p>}

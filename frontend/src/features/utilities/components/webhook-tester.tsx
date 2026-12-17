@@ -20,7 +20,14 @@ import { Icon } from "@/components/shared/icon"
 import { Segmented } from "@/components/shared/segmented"
 import { StatusDot } from "@/components/shared/status-dot"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/app-shell/empty-state"
@@ -34,10 +41,22 @@ const METHOD_TONE: Record<string, string> = {
   DELETE: "text-destructive",
 }
 
+function buildCurlCommand(request: WebhookRequest, baseUrl?: string): string {
+  const url = `${baseUrl || "https://example.com"}${request.path}`
+  const parts = [`curl -X ${request.method} '${url.replace(/'/g, "'\\''")}'`]
+  for (const [name, value] of request.headers) {
+    if (["host", "content-length"].includes(name.toLowerCase())) continue
+    parts.push(`  -H '${name}: ${value.replace(/'/g, "'\\''")}'`)
+  }
+  if (request.body) {
+    parts.push(`  -d '${request.body.replace(/'/g, "'\\''")}'`)
+  }
+  return parts.join(" \\\n")
+}
+
 /**
- * A URL that catches whatever is sent to it: requests arrive in the list as they come (the page
- * listens while open), each opens to its body, headers and query, and can be replayed at your
- * own server. Samples (GitHub, Paystack, a form) show what to expect before wiring anything.
+ * A URL that catches whatever is sent to it: requests stream into the list, can be filtered by
+ * method or keyword, inspected (Body, Headers, Query), copied as cURL, and replayed at any URL.
  */
 export function WebhookTester() {
   const endpoint = useWebhookEndpoint()
@@ -47,66 +66,50 @@ export function WebhookTester() {
   const sendSample = useSendSample()
   const confirm = useConfirm()
   const [selectedId, setSelectedId] = React.useState<string | null>(null)
+  const [query, setQuery] = React.useState("")
+  const [methodFilter, setMethodFilter] = React.useState<string>("ALL")
 
-  const items = requests.data?.items ?? []
+  const allItems = requests.data?.items ?? []
+  const items = React.useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return allItems.filter((item) => {
+      if (methodFilter !== "ALL" && item.method !== methodFilter) return false
+      if (q) {
+        const hay = `${item.method} ${item.path} ${sourceOf(item)} ${item.body}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [allItems, methodFilter, query])
+
   const selected = items.find((r) => r.id === selectedId) ?? items[0] ?? null
 
-  // A new request arriving takes the focus only when nothing was picked by hand.
   const pickedByHand = React.useRef(false)
   React.useEffect(() => {
     if (!pickedByHand.current && items[0]) setSelectedId(items[0].id)
   }, [items])
 
+  const methods = React.useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const r of allItems) counts.set(r.method, (counts.get(r.method) ?? 0) + 1)
+    return ["ALL", ...counts.keys()]
+  }, [allItems])
+
   return (
     <div className="grid gap-4">
-      {/* The capture URL. */}
-      <section className="grid gap-3 rounded-xl border border-border/70 bg-card p-4 sm:p-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-medium">
-            <StatusDot tone="success" motion="live" size="sm" /> Listening
-          </h2>
-          <span className="text-sm text-muted-foreground">Send anything to this address and it appears below.</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="surface-sunken flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-3.5">
-            <Icon name="webhook" size="sm" className="shrink-0 text-muted-foreground" />
-            {endpoint.data ? <span className="truncate font-mono text-sm">{endpoint.data.url}</span> : <Skeleton className="h-4 w-72" />}
+      {/* Capture endpoint panel */}
+      <section className="workspace-grid grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 rounded-2xl border border-border/75 bg-card p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-medium">
+              <StatusDot tone={endpoint.data ? "success" : "muted"} size="sm" /> {endpoint.data ? "Listening" : "Endpoint"}
+            </h2>
+            <span className="text-sm text-muted-foreground">Requests to this URL appear in your inbox.</span>
           </div>
-          <CopyButton value={endpoint.data?.url ?? ""} label="Copy URL" />
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button loading={sendSample.isPending} />}>
-              {!sendSample.isPending && <Icon name="play" />} Send a test request
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60">
-              <DropdownMenuGroup>
-              <DropdownMenuLabel>Send a sample to your URL</DropdownMenuLabel>
-              {webhookSamples.map((s) => (
-                <DropdownMenuItem
-                  key={s.id}
-                  onClick={() =>
-                    sendSample.mutate(s.id, {
-                      onSuccess: (request) => {
-                        pickedByHand.current = false
-                        setSelectedId(request.id)
-                      },
-                      onError: (error) => notify.error(error, { title: "Couldn't send the sample" }),
-                    })
-                  }
-                >
-                  <Icon name="webhook" /> {s.label}
-                </DropdownMenuItem>
-              ))}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <span>
-            Try it: <span className="font-mono text-foreground/85">curl -X POST {endpoint.data?.url ?? "…"} -d &apos;{`{"hello":"world"}`}&apos;</span>
-          </span>
-          <button
-            type="button"
-            className="ml-auto underline-offset-2 hover:text-foreground hover:underline"
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={rotate.isPending}
             onClick={() =>
               void confirm({
                 title: "Get a new URL?",
@@ -119,21 +122,59 @@ export function WebhookTester() {
               })
             }
           >
-            New URL
-          </button>
+            <Icon name="refresh" /> Rotate URL
+          </Button>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="surface-sunken flex h-10 min-w-0 flex-[1_1_18rem] items-center gap-2.5 rounded-xl border border-input px-4">
+            <Icon name="webhook" size="xs" className="shrink-0 text-muted-foreground" />
+            {endpoint.data ? <span className="truncate font-mono text-sm">{endpoint.data.url}</span> : <Skeleton className="h-4 w-72" />}
+          </div>
+          <CopyButton value={endpoint.data?.url ?? ""} label="Copy URL" />
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button loading={sendSample.isPending} />}>
+              {!sendSample.isPending && <Icon name="play" />} Send test
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Send a sample to your URL</DropdownMenuLabel>
+                {webhookSamples.map((s) => (
+                  <DropdownMenuItem
+                    key={s.id}
+                    onClick={() =>
+                      sendSample.mutate(s.id, {
+                        onSuccess: (request) => {
+                          pickedByHand.current = false
+                          setSelectedId(request.id)
+                        },
+                        onError: (error) => notify.error(error, { title: "Couldn't send the sample" }),
+                      })
+                    }
+                  >
+                    <Icon name="webhook" /> {s.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+        <p className="truncate font-mono text-xs text-muted-foreground">
+          <span className="text-foreground/85">curl -X POST {endpoint.data?.url ?? "…"} -d &apos;{`{"hello":"world"}`}&apos;</span>
+        </p>
       </section>
 
-      {/* Requests: the list, and the one selected. */}
+      {/* Request inbox & inspector */}
       {requests.isPending ? (
-        <div className="grid gap-3 lg:grid-cols-[22rem_minmax(0,1fr)]">
-          <Skeleton className="h-80 rounded-xl" />
-          <Skeleton className="h-80 rounded-xl" />
+        <div className="grid gap-3 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.65fr)]">
+          <Skeleton className="h-80 rounded-2xl" />
+          <Skeleton className="h-80 rounded-2xl" />
         </div>
-      ) : items.length === 0 ? (
+      ) : allItems.length === 0 ? (
         <EmptyState icon="webhook" title="Nothing received yet." description="Point a service at the URL above, or send a test request to see what arrives." />
       ) : (
-        <div className="grid items-start gap-3 lg:grid-cols-[22rem_minmax(0,1fr)]">
+        <div className="grid items-start gap-3 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.65fr)]">
           <Pane
             title={`${items.length} ${items.length === 1 ? "request" : "requests"}`}
             icon="list"
@@ -142,9 +183,43 @@ export function WebhookTester() {
                 Clear
               </Button>
             }
-            bodyClassName="max-h-[34rem] overflow-y-auto"
           >
-            <ul className="divide-y divide-border/50">
+            <div className="grid gap-2 border-b border-border/60 p-3">
+              <label className="surface-sunken flex h-8 items-center gap-2 rounded-full border border-input px-3">
+                <Icon name="search" size="xs" className="shrink-0 text-muted-foreground" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+                  placeholder="Filter requests…"
+                  aria-label="Filter webhook requests"
+                  className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+                />
+                {query && (
+                  <button type="button" aria-label="Clear filter" onClick={() => setQuery("")} className="text-muted-foreground hover:text-foreground">
+                    <Icon name="x" size="xs" />
+                  </button>
+                )}
+              </label>
+              {methods.length > 2 && (
+                <div className="flex flex-wrap gap-1">
+                  {methods.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMethodFilter(m)}
+                      className={cn(
+                        "rounded-full px-2.5 py-0.5 font-mono text-[0.6875rem] transition-colors",
+                        methodFilter === m ? "bg-brand/15 font-medium text-brand-ink" : "surface-sunken text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <ul className="max-h-[30rem] divide-y divide-border/50 overflow-y-auto">
               {items.map((r) => (
                 <li key={r.id}>
                   <button
@@ -171,16 +246,18 @@ export function WebhookTester() {
                   </button>
                 </li>
               ))}
+              {items.length === 0 && (
+                <li className="px-4 py-8 text-center text-xs text-muted-foreground">No requests match this filter.</li>
+              )}
             </ul>
           </Pane>
-          {selected && <RequestDetail key={selected.id} request={selected} />}
+          {selected && <RequestDetail key={selected.id} request={selected} endpointUrl={endpoint.data?.url} />}
         </div>
       )}
     </div>
   )
 }
 
-/** "GitHub", "Paystack" — from the user agent, for the list. */
 function sourceOf(request: WebhookRequest) {
   const agent = request.headers.find(([name]) => name === "user-agent")?.[1] ?? ""
   if (agent.startsWith("GitHub")) return "GitHub"
@@ -189,8 +266,9 @@ function sourceOf(request: WebhookRequest) {
   return request.contentType ?? "unknown type"
 }
 
-function RequestDetail({ request }: { request: WebhookRequest }) {
+function RequestDetail({ request, endpointUrl }: { request: WebhookRequest; endpointUrl?: string }) {
   const [tab, setTab] = React.useState<"body" | "headers" | "query">("body")
+  const [kvFilter, setKvFilter] = React.useState("")
   const replay = useReplay()
   const [target, setTarget] = React.useState("https://")
   const [outcome, setOutcome] = React.useState<{ status: number | null; durationMs: number; error: string | null } | null>(null)
@@ -204,6 +282,13 @@ function RequestDetail({ request }: { request: WebhookRequest }) {
     }
   }, [request.body, isJson])
 
+  const pairs = React.useMemo(() => {
+    const raw = tab === "headers" ? request.headers : request.query
+    const q = kvFilter.trim().toLowerCase()
+    if (!q) return raw
+    return raw.filter(([k, v]) => k.toLowerCase().includes(q) || v.toLowerCase().includes(q))
+  }, [kvFilter, request.headers, request.query, tab])
+
   return (
     <div className="grid min-w-0 gap-3">
       <Pane
@@ -212,14 +297,23 @@ function RequestDetail({ request }: { request: WebhookRequest }) {
             <span className={cn(METHOD_TONE[request.method])}>{request.method}</span> {request.path}
           </span>
         }
-        actions={<CopyButton value={request.body} label="Copy body" />}
+        actions={
+          <div className="flex items-center gap-1.5">
+            <CopyButton value={buildCurlCommand(request, endpointUrl)} label="Copy cURL" />
+            <CopyButton value={pretty || request.body} label="Copy body" />
+          </div>
+        }
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2">
           <Segmented
             label="Part"
+            className="max-w-full overflow-x-auto [&>button]:px-2"
             size="sm"
             value={tab}
-            onChange={setTab}
+            onChange={(next) => {
+              setTab(next)
+              setKvFilter("")
+            }}
             options={[
               { value: "body", label: "Body" },
               { value: "headers", label: "Headers", count: request.headers.length },
@@ -230,34 +324,50 @@ function RequestDetail({ request }: { request: WebhookRequest }) {
             {request.ip} · {formatBytes(request.size)} · {new Date(request.receivedAt).toLocaleTimeString("en-GB")}
           </span>
         </div>
-        {tab === "body" &&
-          (request.body ? (
-            <div className="h-80">
+        {tab === "body" ? (
+          request.body ? (
+            <div className="h-56 md:h-80">
               <CodeEditor modelPath={`webhooks/${request.id}`} filePath={isJson ? "body.json" : "body.txt"} value={pretty} onChange={() => {}} readOnly minimal />
             </div>
           ) : (
             <p className="px-3.5 py-6 text-sm text-muted-foreground">No body.</p>
-          ))}
-        {tab !== "body" && (
-          <dl className="divide-y divide-border/50">
-            {(tab === "headers" ? request.headers : request.query).map(([name, value]) => (
-              <div key={name} className="grid grid-cols-[12rem_minmax(0,1fr)] gap-3 px-3.5 py-2 font-mono text-[0.8125rem]">
-                <dt className="truncate text-muted-foreground">{name}</dt>
-                <dd className="break-all">{value}</dd>
+          )
+        ) : (
+          <div className="grid">
+            {(tab === "headers" ? request.headers : request.query).length > 5 && (
+              <div className="border-b border-border/50 px-3.5 py-2">
+                <input
+                  value={kvFilter}
+                  onChange={(e) => setKvFilter(e.target.value)}
+                  placeholder={`Filter ${tab}…`}
+                  aria-label={`Filter ${tab}`}
+                  className="surface-sunken h-8 w-full rounded-full border border-input px-3 text-xs outline-none placeholder:text-muted-foreground sm:w-64"
+                />
               </div>
-            ))}
-            {(tab === "headers" ? request.headers : request.query).length === 0 && <p className="px-3.5 py-6 text-sm text-muted-foreground">None.</p>}
-          </dl>
+            )}
+            <dl className="divide-y divide-border/50">
+              {pairs.map(([name, value]) => (
+                <div key={name} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-3 [overflow-wrap:anywhere] px-3.5 py-2 font-mono text-[0.8125rem]">
+                  <dt className="truncate text-muted-foreground">{name}</dt>
+                  <dd className="break-all">{value}</dd>
+                </div>
+              ))}
+              {pairs.length === 0 && <p className="px-3.5 py-6 text-sm text-muted-foreground">None.</p>}
+            </dl>
+          </div>
         )}
       </Pane>
 
       <Pane title="Replay" icon="refresh">
         <form
-          className="grid gap-2 p-3.5"
+          className="grid gap-2.5 p-4"
           onSubmit={(e) => {
             e.preventDefault()
             setOutcome(null)
-            replay.mutate({ id: request.id, url: target.trim() }, { onSuccess: setOutcome, onError: (error) => notify.error(error, { title: "Couldn't replay" }) })
+            replay.mutate(
+              { id: request.id, url: target.trim() },
+              { onSuccess: setOutcome, onError: (error) => notify.error(error, { title: "Couldn't replay" }) }
+            )
           }}
         >
           <div className="flex gap-2">

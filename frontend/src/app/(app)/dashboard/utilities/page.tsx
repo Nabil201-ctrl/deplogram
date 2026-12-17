@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "Utilities" }
 export default function UtilitiesPage() {
   return (
     <Page width="wide">
-      <PageHeader title="Utilities" description="Small tools for the jobs between commits. Five run entirely in your browser — nothing you paste leaves this tab." />
+      <PageHeader title="Utilities" description="Format data, test patterns, and inspect incoming requests." />
       <UtilitiesIndex />
     </Page>
   )

@@ -377,6 +377,10 @@ html.light:has(main[data-marketing]) .bevel {
   --mkt-elevated: oklch(0.24 0 0);
 }
 html:has([data-app]) {
+  /* Include Tailwind's inline sans/mono utilities and portalled UI in the app typeface. */
+  --font-inter-tight: var(--font-host-grotesk);
+  --font-geist-mono: var(--font-host-grotesk);
+  --default-mono-font-family: var(--font-host-grotesk);
   --sidebar: var(--app-frame);
   --card: oklch(0.977 0 0);
   /* Surfaces inside a well: raised (tiles, tables, chips) and sunken (troughs, inputs, bars). */
@@ -462,11 +466,29 @@ html.dark:has([data-app]) {
       100% 0;
   }
 }
-/*
- * Depth inside a well. Raised: tiles, tables, chips — lighter, a top highlight, a soft shadow.
- * Sunken: input troughs, segmented tracks, footers — darker, shaded from above. Two-tone: the
- * darker column/header band of a raised table.
- */
+/* Decorative grid fades toward the copy. The intersection marks share its origin. */
+@utility workspace-grid {
+  position: relative;
+  isolation: isolate;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background-image:
+      radial-gradient(circle, var(--border) 1.6px, transparent 2px),
+      linear-gradient(to right, var(--border) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--border) 1px, transparent 1px);
+    background-size: 40px 40px;
+    background-position: 0 0, 19.5px 19.5px, 19.5px 19.5px;
+    opacity: 0.55;
+    mask-image: linear-gradient(110deg, black, transparent 35%, transparent 55%, black);
+  }
+}
+
+/* Depth inside a well. Raised for tiles, sunken for inputs and bands for table headers. */
 @utility surface-raised {
   background-color: var(--surface-raised);
   border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
@@ -640,8 +662,7 @@ html.dark:has([data-app]) {
   body {
     @apply bg-background text-foreground antialiased;
   }
-  /* The product app (Your Galley) is set in Host Grotesk throughout — portals (menus, tooltips,
-     the mobile sidebar) included, hence on <html> rather than the app wrapper. Code stays mono. */
+  /* Keep product typography consistent in portalled menus and the mobile sidebar. */
   html:has([data-app]) {
     @apply font-heading;
     /* The page scrollbar is drawn by PageScrollbar in the frame's gutter; hide the native one. */

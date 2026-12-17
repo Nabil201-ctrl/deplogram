@@ -7,11 +7,12 @@ export const metadata: Metadata = {
   title: "Metrics",
 }
 
-export default async function ProjectMetricsPage({ params, searchParams }: PageProps<"/dashboard/projects/[projectId]/metrics"> & { searchParams: { padId?: string } }) {
+export default async function ProjectMetricsPage({ params, searchParams }: PageProps<"/dashboard/projects/[projectId]/metrics">) {
   const { projectId } = await params
+  const { padId } = await searchParams
   return (
     <Page width="wide">
-      <ProjectMetrics projectId={projectId} padId={searchParams.padId ?? undefined} />
+      <ProjectMetrics projectId={projectId} padId={typeof padId === "string" ? padId : undefined} />
     </Page>
   )
 }

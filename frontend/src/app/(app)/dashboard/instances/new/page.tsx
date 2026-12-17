@@ -18,15 +18,14 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 
+import { ServerStack } from "@/features/infrastructure/components/resource-ui"
+import { formatRam } from "@/features/instances/presentation"
+
 const IMAGES = [
   { value: "ubuntu-24.04", label: "Ubuntu 24.04 LTS", desc: "Recommended" },
   { value: "ubuntu-22.04", label: "Ubuntu 22.04 LTS", desc: "Stable LTS" },
   { value: "debian-12", label: "Debian 12", desc: "Bookworm" },
 ] as const
-
-function formatRam(mb: number): string {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
-}
 
 function PlanTile({ plan, selected, disabled, onSelect }: { plan: Plan; selected: boolean; disabled: boolean; onSelect: () => void }) {
   const isFree = plan.priceNgn === 0
@@ -37,12 +36,12 @@ function PlanTile({ plan, selected, disabled, onSelect }: { plan: Plan; selected
       aria-pressed={selected}
       onClick={onSelect}
       className={cn(
-        "surface-raised relative flex h-full flex-col gap-3 overflow-hidden rounded-xl p-4 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-60",
-        selected ? "ring-1 ring-brand/70" : "hover:bg-foreground/[0.02]",
+        "surface-raised relative flex h-full min-w-0 flex-col gap-3 overflow-hidden rounded-xl p-4 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-60",
+        selected ? "workspace-grid ring-1 ring-brand/70" : "hover:bg-foreground/[0.02]",
       )}
     >
       {selected && <span aria-hidden className="metal-brand absolute inset-x-0 top-0 h-[3px]" />}
-      <div className="flex min-w-0 items-start justify-between gap-2">
+      <div className="flex w-full min-w-0 flex-wrap items-start justify-between gap-2">
         <span className="truncate text-sm font-medium text-foreground" title={plan.name}>
           {plan.name}
         </span>
@@ -54,7 +53,7 @@ function PlanTile({ plan, selected, disabled, onSelect }: { plan: Plan; selected
         )}
       </div>
 
-      <dl className="grid gap-1.5 border-t border-border/50 pt-2.5 text-xs">
+      <dl className="grid w-full gap-1.5 border-t border-border/50 pt-2.5 text-xs">
         <div className="flex items-center justify-between gap-2">
           <dt className="text-muted-foreground">CPU</dt>
           <dd className="font-mono tabular-nums text-foreground">{plan.cpu} vCPU</dd>
@@ -129,11 +128,11 @@ export default function NewInstancePage() {
       <PageHeader
         back={{ label: "Instances", href: "/dashboard/instances" }}
         title="Create instance"
-        description="Pick a size, choose an OS image, and provision a virtual private server in your workspace."
+        description="Choose a plan, configure the operating system, and review how you’ll sign in."
       />
 
       {plansPending ? (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="grid gap-4">
             <Skeleton className="h-56 rounded-2xl" />
             <Skeleton className="h-48 rounded-2xl" />
@@ -151,16 +150,9 @@ export default function NewInstancePage() {
       ) : (
         <form onSubmit={submit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
           <div className="grid min-w-0 gap-6">
-            <PageSection
-              title="Plan"
-              description={
-                selectedPlan
-                  ? `${selectedPlan.name} · ${selectedPlan.cpu} vCPU · ${formatRam(selectedPlan.ramMb)} RAM · ${selectedPlan.storageGb} GB storage`
-                  : "Choose compute capacity for this server."
-              }
-            >
+            <PageSection title="Choose a plan" description="Compare CPU, memory, storage, and monthly cost.">
               <div className="rounded-2xl border border-border/70 bg-card p-3">
-                <div className="grid auto-rows-fr gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                <div className="grid auto-rows-fr grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
                   {availablePlans.map((plan) => (
                     <PlanTile
                       key={plan._id}
@@ -251,9 +243,13 @@ export default function NewInstancePage() {
             </PageSection>
           </div>
 
-          <aside className="grid gap-4 rounded-2xl border border-border/70 bg-card p-4 lg:sticky lg:top-6">
+          <aside className="grid min-w-0 grid-cols-1 gap-4 overflow-hidden rounded-2xl border border-border/70 bg-card p-4 shadow-sm xl:sticky xl:top-6">
+            <div className="workspace-grid surface-band -mx-4 -mt-4 flex items-center justify-between border-b border-border/70 px-5 py-2">
+              <h2 className="text-base font-medium tracking-tight">Instance summary</h2>
+              <ServerStack className="w-24" />
+            </div>
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-medium">Summary</h2>
+              <span className="text-sm text-muted-foreground">Plan</span>
               {selectedPlan && (
                 <span className="surface-sunken rounded-full px-2.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
                   {selectedPlan.name}
@@ -275,7 +271,7 @@ export default function NewInstancePage() {
                 </div>
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <dt className="text-muted-foreground">Hostname</dt>
-                  <dd className="truncate font-mono text-foreground">{hostname.trim() || "Auto-generated"}</dd>
+                  <dd className="break-all text-right text-foreground">{hostname.trim() || "Auto-generated"}</dd>
                 </div>
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <dt className="text-muted-foreground">Access</dt>
@@ -298,7 +294,7 @@ export default function NewInstancePage() {
               <Icon name="server" /> Create instance
             </Button>
 
-            <p className="text-center text-xs text-muted-foreground">Provisioning starts immediately and usually finishes in under a minute.</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">Provisioning starts when you create the instance.</p>
           </aside>
         </form>
       )}

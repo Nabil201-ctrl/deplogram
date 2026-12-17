@@ -16,7 +16,7 @@ export default function ProjectsPage() {
     <Page width="wide">
       <PageHeader
         title="Projects"
-        description="Everything you've deployed, with its latest deployment and track record."
+        description="Check release status and deployment history across your workspace."
         actions={
           <Link href="/dashboard/new" className={cn(buttonVariants())}>
             <Icon name="plus" />

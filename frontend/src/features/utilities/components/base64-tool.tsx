@@ -61,8 +61,8 @@ export function Base64Tool() {
   const dataUrl = file ? `data:${file.type};base64,${file.base64}` : ""
 
   return (
-    <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="workspace-grid flex flex-wrap items-center gap-2.5 rounded-2xl border border-border/75 bg-card p-3 shadow-sm">
         <Segmented
           label="Direction"
           size="sm"
@@ -78,9 +78,9 @@ export function Base64Tool() {
             <Switch checked={urlSafe} onCheckedChange={setUrlSafe} /> URL-safe
           </label>
         )}
-        <div className="ml-auto flex gap-1">
+        <div className="ml-auto flex flex-wrap gap-1">
           <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-            <Icon name="upload" /> Encode a file
+            <Icon name="upload" /> File
           </Button>
           <Button
             variant="ghost"
@@ -115,8 +115,8 @@ export function Base64Tool() {
         />
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-2">
-        <Pane title={file ? "File" : mode === "encode" ? "Text" : "Base64"} icon={file ? "file" : mode === "encode" ? "file-text" : "binary"} bodyClassName="h-80">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Pane title={file ? "File" : mode === "encode" ? "Text" : "Base64"} icon={file ? "file" : mode === "encode" ? "file-text" : "binary"} bodyClassName="h-52 md:h-80">
           {file ? (
             <div className="grid h-full place-items-center p-6 text-center">
               <div className="grid justify-items-center gap-2">
@@ -145,7 +145,7 @@ export function Base64Tool() {
               <CopyButton value={output} />
             </>
           }
-          bodyClassName="h-80"
+          bodyClassName="h-52 md:h-80"
         >
           {result.state === "ok" && result.binary ? (
             <div className="grid h-full place-items-center p-6 text-center">

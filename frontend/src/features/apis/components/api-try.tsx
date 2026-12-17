@@ -1,8 +1,8 @@
 "use client"
 
 import * as React from "react"
+import { z } from "zod"
 
-import { formatBytes } from "@/lib/format"
 import { useViewer } from "@/features/auth/session"
 import type { TryRequest } from "@/features/apis/apis"
 import { ApiWorkbench, TryField } from "@/features/apis/components/api-workbench"
@@ -11,113 +11,13 @@ import { Segmented } from "@/components/shared/segmented"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 
-const asRecord = (body: unknown) => (body && typeof body === "object" ? (body as Record<string, unknown>) : {})
+type EndpointMode = "send" | "batch"
+type BodyFormat = "text" | "html" | "template"
 
-// ── OTP ─────────────────────────────────────────────────────────────────────────
-
-export function OtpTry() {
-  const [step, setStep] = React.useState<"send" | "verify">("send")
-  const [channel, setChannel] = React.useState<"sms" | "whatsapp" | "email">("sms")
-  const [to, setTo] = React.useState("+2348012345678")
-  const [length, setLength] = React.useState<"4" | "6" | "8">("6")
-  const [otpId, setOtpId] = React.useState("")
-  const [code, setCode] = React.useState("")
-
-  const request: TryRequest =
-    step === "send"
-      ? { method: "POST", path: "/v1/otp/send", body: { to, channel, length: Number(length), expires_in: 300 } }
-      : { method: "POST", path: "/v1/otp/verify", body: { id: otpId, code } }
-
-  const pickChannel = (next: typeof channel) => {
-    setChannel(next)
-    // Keep the address sensible for the channel.
-    if (next === "email" && !to.includes("@")) setTo("ada@example.com")
-    if (next !== "email" && to.includes("@")) setTo("+2348012345678")
-  }
-
-  return (
-    <ApiWorkbench
-      api="otp"
-      request={request}
-      canSend={step === "send" ? to.trim().length > 4 : otpId.length > 0 && code.length > 0}
-      note={
-        <>
-          Test keys don&apos;t deliver anything — the code is always <span className="font-mono text-foreground">{"0".repeat(Number(length))}</span>.
-        </>
-      }
-      tabs={
-        <Segmented
-          label="Endpoint"
-          size="sm"
-          value={step}
-          onChange={setStep}
-          options={[
-            { value: "send", label: "Send a code" },
-            { value: "verify", label: "Verify it" },
-          ]}
-        />
-      }
-      onResult={(result, sent) => {
-        const body = asRecord(result.body)
-        if (sent.path === "/v1/otp/send" && result.status < 400 && typeof body.id === "string") {
-          setOtpId(body.id)
-          setCode("")
-          setStep("verify")
-        }
-      }}
-    >
-      {step === "send" ? (
-        <>
-          <TryField label="Channel">
-            <Segmented
-              label="Channel"
-              size="sm"
-              value={channel}
-              onChange={pickChannel}
-              options={[
-                { value: "sms", label: "SMS" },
-                { value: "whatsapp", label: "WhatsApp" },
-                { value: "email", label: "Email" },
-              ]}
-            />
-          </TryField>
-          <TryField label={channel === "email" ? "Email" : "Phone"} htmlFor="otp-to" hint={channel === "email" ? undefined : "With the country code, e.g. +234…"}>
-            <Input id="otp-to" value={to} onChange={(e) => setTo(e.target.value)} className="font-mono" inputMode={channel === "email" ? "email" : "tel"} spellCheck={false} />
-          </TryField>
-          <TryField label="Digits">
-            <Segmented
-              label="Digits"
-              size="sm"
-              value={length}
-              onChange={setLength}
-              options={[
-                { value: "4", label: "4" },
-                { value: "6", label: "6" },
-                { value: "8", label: "8" },
-              ]}
-            />
-          </TryField>
-        </>
-      ) : (
-        <>
-          <TryField label="Code ID" htmlFor="otp-id" hint={otpId ? "From the code you just sent." : "Send a code first — its ID comes back in the response."}>
-            <Input id="otp-id" value={otpId} onChange={(e) => setOtpId(e.target.value)} className="font-mono" spellCheck={false} placeholder="otp_…" />
-          </TryField>
-          <TryField label="Code" htmlFor="otp-code" hint="Try a wrong one too.">
-            <Input
-              id="otp-code"
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 8))}
-              className="max-w-40 font-mono tracking-[0.3em]"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="000000"
-            />
-          </TryField>
-        </>
-      )}
-    </ApiWorkbench>
-  )
+function validMailbox(value: string) {
+  const address = value.trim()
+  const named = address.match(/^[^<>\r\n]*<([^<>]+)>$/)
+  return z.regexes.html5Email.test(named?.[1] ?? address)
 }
 
 // ── Email ───────────────────────────────────────────────────────────────────────
@@ -125,246 +25,191 @@ export function OtpTry() {
 export function EmailTry() {
   const viewer = useViewer()
   const own = viewer.data?.email ?? ""
+  const [endpoint, setEndpoint] = React.useState<EndpointMode>("send")
+  const [format, setFormat] = React.useState<BodyFormat>("text")
+
+  const [from, setFrom] = React.useState("Orders <orders@mail.dpl.app>")
   const [to, setTo] = React.useState<string | null>(null)
+  const [batchRecipients, setBatchRecipients] = React.useState<string | null>(null)
   const [subject, setSubject] = React.useState("Your order #1042 is confirmed")
   const [text, setText] = React.useState("Hi Ada,\n\nThanks for your order. We'll email you again when it ships.\n\n— The Orders team")
-  const recipient = to ?? own
+  const [html, setHtml] = React.useState("<h2>Order #1042 confirmed</h2>\n<p>Thanks for your order. We&apos;ll email you again when it ships.</p>")
+  const [template, setTemplate] = React.useState("order-confirmation")
+  const [templateDataText, setTemplateDataText] = React.useState('{\n  "order": 1042,\n  "customer": "Ada"\n}')
 
-  const request: TryRequest = { method: "POST", path: "/v1/email/send", body: { from: "Orders <orders@mail.dpl.app>", to: recipient, subject, text } }
+  const recipient = to ?? own
+  const batchList = React.useMemo(() => {
+    const raw = batchRecipients ?? (own ? `${own}, team@example.com` : "ada@example.com, team@example.com")
+    return raw
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }, [batchRecipients, own])
+
+  const parsedTemplateData = React.useMemo(() => {
+    try {
+      const parsed = JSON.parse(templateDataText)
+      return parsed && !Array.isArray(parsed) && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null
+    } catch {
+      return null
+    }
+  }, [templateDataText])
+
+  const request: TryRequest = React.useMemo(() => {
+    if (endpoint === "batch") {
+      return {
+        method: "POST",
+        path: "/v1/email/batch",
+        body: {
+          from,
+          messages: batchList.map((address) => ({ to: address, subject, text })),
+        },
+      }
+    }
+    if (format === "html") {
+      return { method: "POST", path: "/v1/email/send", body: { from, to: recipient, subject, html } }
+    }
+    if (format === "template") {
+      return {
+        method: "POST",
+        path: "/v1/email/send",
+        body: { from, to: recipient, template: template.trim(), data: parsedTemplateData ?? {} },
+      }
+    }
+    return { method: "POST", path: "/v1/email/send", body: { from, to: recipient, subject, text } }
+  }, [endpoint, format, from, recipient, batchList, subject, text, html, template, parsedTemplateData])
+
+  const batchError = batchList.length > 100
+    ? "A batch can contain up to 100 recipients."
+    : batchList.some((address) => !validMailbox(address))
+      ? "Check the email addresses in this batch."
+      : null
+  const validRecipients = endpoint === "batch" ? batchList.length > 0 && !batchError : validMailbox(recipient)
+  const validContent = endpoint === "send" && format === "template"
+    ? template.trim().length > 0 && parsedTemplateData != null
+    : subject.trim().length > 0 && (endpoint === "send" && format === "html" ? html : text).trim().length > 0
 
   return (
     <ApiWorkbench
       api="email"
       request={request}
-      canSend={recipient.includes("@") && subject.trim().length > 0}
-      note="Test keys only send to your own address, so you can see it arrive."
-      preview={(body) => (
-        <div className="grid gap-2 p-3.5">
-          <p className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Icon name="check" size="xs" className="text-success" /> Queued — {String(asRecord(body).to ?? recipient)} gets this in a few seconds.
-          </p>
-          <div className="surface-sunken grid gap-1 rounded-lg p-3 text-sm">
-            <p className="font-medium">{subject}</p>
-            <p className="text-xs text-muted-foreground">From Orders &lt;orders@mail.dpl.app&gt;</p>
-            <p className="mt-1.5 line-clamp-4 whitespace-pre-line text-muted-foreground">{text}</p>
-          </div>
-        </div>
-      )}
-    >
-      <TryField label="To" htmlFor="email-to" hint={own && recipient !== own ? "Test keys only send to your own address." : undefined}>
-        <Input id="email-to" value={recipient} onChange={(e) => setTo(e.target.value)} className="font-mono" inputMode="email" spellCheck={false} />
-      </TryField>
-      <TryField label="Subject" htmlFor="email-subject">
-        <Input id="email-subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
-      </TryField>
-      <TryField label="Message" htmlFor="email-text" hint="Plain text here; the API also takes html and a template with data.">
-        <Textarea id="email-text" value={text} onChange={(e) => setText(e.target.value)} rows={5} className="resize-none" />
-      </TryField>
-    </ApiWorkbench>
-  )
-}
-
-// ── Image transform ─────────────────────────────────────────────────────────────
-
-const imageSources = [
-  { value: "storage://assets/images/product-shot.png", label: "product-shot.png" },
-  { value: "storage://assets/images/team-offsite.jpg", label: "team-offsite.jpg" },
-  { value: "storage://assets/images/og-image.png", label: "og-image.png" },
-] as const
-
-export function ImageTry() {
-  const [source, setSource] = React.useState<string>(imageSources[0].value)
-  const [width, setWidth] = React.useState("640")
-  const [height, setHeight] = React.useState("")
-  const [fit, setFit] = React.useState<"cover" | "contain" | "inside">("inside")
-  const [format, setFormat] = React.useState<"webp" | "avif" | "jpeg" | "png">("webp")
-  const [quality, setQuality] = React.useState("80")
-
-  const number = (value: string) => (value.trim() ? Number(value) : undefined)
-  const request: TryRequest = {
-    method: "POST",
-    path: "/v1/images/transform",
-    body: { source, width: number(width), height: number(height), fit, format, ...(format !== "png" && { quality: number(quality) ?? 80 }) },
-  }
-
-  return (
-    <ApiWorkbench
-      api="images"
-      request={request}
-      canSend={source.trim().length > 0 && Boolean(number(width) || number(height))}
-      note="Sources can be a Storage path or any public https URL. Results are cached on the CDN."
-      preview={(body) => {
-        const r = asRecord(body)
-        if (typeof r.url !== "string") return null
-        return (
-          <div className="grid gap-3 p-3.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-            <div className="surface-sunken grid place-items-center overflow-hidden rounded-lg p-2">
-              {/* eslint-disable-next-line @next/next/no-img-element -- a CDN URL from the API, sized by the response */}
-              <img src={r.url} alt="The transformed image" className="max-h-48 w-auto rounded" />
-            </div>
-            <dl className="grid grid-cols-[auto_auto] gap-x-3 gap-y-1 font-mono text-xs">
-              <dt className="text-muted-foreground">size</dt>
-              <dd>
-                {String(r.width)}×{String(r.height)}
-              </dd>
-              <dt className="text-muted-foreground">format</dt>
-              <dd>{String(r.format)}</dd>
-              <dt className="text-muted-foreground">bytes</dt>
-              <dd>
-                {typeof r.source_bytes === "number" && <span className="text-muted-foreground">{formatBytes(r.source_bytes)} → </span>}
-                {typeof r.bytes === "number" && formatBytes(r.bytes)}
-              </dd>
-            </dl>
-          </div>
-        )
-      }}
-    >
-      <TryField label="Source" htmlFor="image-source">
-        <Input id="image-source" value={source} onChange={(e) => setSource(e.target.value)} className="font-mono" spellCheck={false} />
-        <div className="flex flex-wrap gap-1 pt-1">
-          {imageSources.map((s) => (
-            <button
-              key={s.value}
-              type="button"
-              onClick={() => setSource(s.value)}
-              aria-pressed={source === s.value}
-              className="rounded-md border border-border/70 px-2 py-0.5 font-mono text-[0.6875rem] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-brand/50 aria-pressed:text-foreground"
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-      </TryField>
-      <TryField label="Size" hint="Leave one empty to keep the proportions.">
-        <div className="flex items-center gap-2">
-          <Input aria-label="Width" value={width} onChange={(e) => setWidth(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="width" className="w-24 font-mono" />
-          <span className="text-muted-foreground">×</span>
-          <Input aria-label="Height" value={height} onChange={(e) => setHeight(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="auto" className="w-24 font-mono" />
-          <span className="text-xs text-muted-foreground">px</span>
-        </div>
-      </TryField>
-      <TryField label="Fit">
-        <Segmented
-          label="Fit"
-          size="sm"
-          value={fit}
-          onChange={setFit}
-          options={[
-            { value: "inside", label: "Inside" },
-            { value: "cover", label: "Cover" },
-            { value: "contain", label: "Contain" },
-          ]}
-        />
-      </TryField>
-      <TryField label="Format">
-        <div className="flex flex-wrap items-center gap-3">
+      canSend={validMailbox(from) && validRecipients && validContent}
+      note="Sends this draft to the workspace test endpoint. Email testing may be unavailable."
+      tabs={
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Segmented
-            label="Format"
+            label="Email endpoint"
             size="sm"
-            value={format}
-            onChange={setFormat}
+            value={endpoint}
+            onChange={setEndpoint}
             options={[
-              { value: "webp", label: "WebP" },
-              { value: "avif", label: "AVIF" },
-              { value: "jpeg", label: "JPEG" },
-              { value: "png", label: "PNG" },
+              { value: "send", label: "Single email" },
+              { value: "batch", label: "Batch send" },
             ]}
           />
-          {format !== "png" && (
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              Quality
-              <Input aria-label="Quality" value={quality} onChange={(e) => setQuality(e.target.value.replace(/\D/g, "").slice(0, 3))} inputMode="numeric" className="h-8 w-16 font-mono" />
-            </label>
+          {endpoint === "send" && (
+            <Segmented
+              label="Body format"
+              size="sm"
+              value={format}
+              onChange={setFormat}
+              options={[
+                { value: "text", label: "Text" },
+                { value: "html", label: "HTML" },
+                { value: "template", label: "Template" },
+              ]}
+            />
           )}
         </div>
-      </TryField>
-    </ApiWorkbench>
-  )
-}
-
-// ── QR codes ────────────────────────────────────────────────────────────────────
-
-export function QrTry() {
-  const [data, setData] = React.useState("https://orders-api.dpl.app/orders/1042")
-  const [format, setFormat] = React.useState<"svg" | "png">("svg")
-  const [size, setSize] = React.useState("320")
-  const [level, setLevel] = React.useState<"L" | "M" | "Q" | "H">("M")
-  const [dark, setDark] = React.useState("#111111")
-
-  const request: TryRequest = { method: "POST", path: "/v1/qr", body: { data, format, size: Number(size) || 320, error_correction: level, color: dark, background: "#ffffff" } }
-
-  return (
-    <ApiWorkbench
-      api="qr"
-      request={request}
-      canSend={data.length > 0 && data.length <= 2000}
-      note="Higher error correction survives scuffs and logos, at the cost of a denser code."
-      preview={(body) => {
-        const r = asRecord(body)
-        if (typeof r.url !== "string") return null
-        return (
-          <div className="flex flex-wrap items-center gap-4 p-3.5">
-            <div className="rounded-lg bg-white p-2">
-              {/* eslint-disable-next-line @next/next/no-img-element -- a CDN URL from the API */}
-              <img src={r.url} alt={`QR code for ${data}`} className="size-36" />
-            </div>
-            <div className="grid gap-1 font-mono text-xs">
-              <p>
-                <span className="text-muted-foreground">format</span> {String(r.format)}
+      }
+      preview={
+        <div className="workspace-grid grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-4">
+          <div className="surface-raised min-w-0 overflow-hidden rounded-xl text-sm [overflow-wrap:anywhere]">
+            <div className="grid gap-1.5 border-b border-border/70 p-4">
+              <p className="text-base font-semibold tracking-tight">
+                {endpoint === "send" && format === "template" ? template || "Untitled template" : subject || "No subject"}
               </p>
-              <p>
-                <span className="text-muted-foreground">size</span> {String(r.size)}px
+              <p className="text-xs text-muted-foreground">From {from || "—"}</p>
+              <p className="text-xs text-muted-foreground">
+                To {endpoint === "batch" ? `${batchList.length} ${batchList.length === 1 ? "recipient" : "recipients"}` : recipient || "—"}
               </p>
-              <a href={r.url} download={`qr.${String(r.format)}`} className="mt-1 inline-flex items-center gap-1.5 font-sans text-sm text-foreground underline-offset-2 hover:underline">
-                <Icon name="download" size="xs" /> Download
-              </a>
             </div>
+            {endpoint === "send" && format === "html" ? (
+              <iframe
+                title="Email HTML preview"
+                srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><style>body{font:14px/1.6 system-ui;margin:16px;overflow-wrap:anywhere}</style><body inert>${html}`}
+                sandbox=""
+                referrerPolicy="no-referrer"
+                className="block h-64 w-full bg-white"
+              />
+            ) : (
+              <p className="max-h-72 min-h-44 overflow-y-auto p-4 leading-relaxed whitespace-pre-wrap">
+                {endpoint === "send" && format === "template" ? templateDataText : text}
+              </p>
+            )}
           </div>
-        )
-      }}
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Icon name="eye" size="xs" />
+            {endpoint === "send" && format === "template" ? "Template variables only" : "Local preview · Updates as you type"}
+          </span>
+        </div>
+      }
     >
-      <TryField label="Content" htmlFor="qr-data" hint={`${data.length} of 2,000 characters — a URL, text, or a payment string.`}>
-        <Textarea id="qr-data" value={data} onChange={(e) => setData(e.target.value)} rows={2} className="resize-none font-mono" spellCheck={false} />
+      <TryField label="From" htmlFor="email-from" hint={from && !validMailbox(from) && <span className="text-destructive">Enter a valid sender address.</span>}>
+        <Input id="email-from" value={from} onChange={(e) => setFrom(e.target.value)} className="font-mono" spellCheck={false} />
       </TryField>
-      <TryField label="Format">
-        <Segmented
-          label="Format"
-          size="sm"
-          value={format}
-          onChange={setFormat}
-          options={[
-            { value: "svg", label: "SVG" },
-            { value: "png", label: "PNG" },
-          ]}
-        />
-      </TryField>
-      <TryField label="Size" htmlFor="qr-size">
-        <div className="flex items-center gap-2">
-          <Input id="qr-size" value={size} onChange={(e) => setSize(e.target.value.replace(/\D/g, "").slice(0, 4))} inputMode="numeric" className="w-24 font-mono" />
-          <span className="text-xs text-muted-foreground">px</span>
-        </div>
-      </TryField>
-      <TryField label="Error correction">
-        <Segmented
-          label="Error correction"
-          size="sm"
-          value={level}
-          onChange={setLevel}
-          options={[
-            { value: "L", label: "L · 7%" },
-            { value: "M", label: "M · 15%" },
-            { value: "Q", label: "Q · 25%" },
-            { value: "H", label: "H · 30%" },
-          ]}
-        />
-      </TryField>
-      <TryField label="Colour" htmlFor="qr-color">
-        <div className="flex items-center gap-2">
-          <input id="qr-color" type="color" value={dark} onChange={(e) => setDark(e.target.value)} className="size-9 cursor-pointer rounded-md border border-border/70 bg-transparent p-1" />
-          <span className="font-mono text-sm">{dark}</span>
-          <span className="text-xs text-muted-foreground">on white — keep it dark enough to scan.</span>
-        </div>
-      </TryField>
+
+      {endpoint === "batch" ? (
+        <TryField
+          label="Recipients"
+          htmlFor="email-batch"
+          hint={batchError
+            ? <span role="alert" className="text-destructive">{batchError}</span>
+            : `${batchList.length} of 100 recipients. Separate addresses with commas or new lines.`}
+        >
+          <Textarea
+            id="email-batch"
+            value={batchRecipients ?? (own ? `${own}, team@example.com` : "ada@example.com, team@example.com")}
+            onChange={(e) => setBatchRecipients(e.target.value)}
+            rows={2}
+            className="resize-none font-mono text-xs"
+            spellCheck={false}
+          />
+        </TryField>
+      ) : (
+        <TryField label="To" htmlFor="email-to" hint={recipient && !validRecipients && <span className="text-destructive">Enter a valid recipient address.</span>}>
+          <Input id="email-to" value={recipient} onChange={(e) => setTo(e.target.value)} className="font-mono" inputMode="email" spellCheck={false} />
+        </TryField>
+      )}
+
+      {(endpoint === "batch" || format !== "template") && (
+        <TryField label="Subject" htmlFor="email-subject">
+          <Input id="email-subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
+        </TryField>
+      )}
+
+      {endpoint === "send" && format === "template" ? (
+        <>
+          <TryField label="Template" htmlFor="email-template">
+            <Input id="email-template" value={template} onChange={(e) => setTemplate(e.target.value)} className="font-mono" spellCheck={false} />
+          </TryField>
+          <TryField
+            label="Variables"
+            htmlFor="email-template-data"
+            hint={parsedTemplateData == null ? <span className="text-destructive">Enter a JSON object.</span> : "JSON object passed into your template."}
+          >
+            <Textarea id="email-template-data" value={templateDataText} onChange={(e) => setTemplateDataText(e.target.value)} rows={4} className="resize-none font-mono text-xs" spellCheck={false} />
+          </TryField>
+        </>
+      ) : endpoint === "send" && format === "html" ? (
+        <TryField label="HTML" htmlFor="email-html" hint="Remote images and scripts are blocked in the preview.">
+          <Textarea id="email-html" value={html} onChange={(e) => setHtml(e.target.value)} rows={5} className="resize-none font-mono text-xs" spellCheck={false} />
+        </TryField>
+      ) : (
+        <TryField label="Message" htmlFor="email-text">
+          <Textarea id="email-text" value={text} onChange={(e) => setText(e.target.value)} rows={4} className="resize-none" />
+        </TryField>
+      )}
     </ApiWorkbench>
   )
 }

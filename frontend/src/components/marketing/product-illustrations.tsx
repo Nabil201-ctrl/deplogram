@@ -200,10 +200,10 @@ export function StorageIllustration({ className }: { className?: string }) {
   )
 }
 
-const command = "curl -X POST /v1/otp/send"
-const response = ['{ "id": "otp_8Kd2",', '  "status": "sent",', '  "expires_in": 300 }']
+const command = "curl -X POST /v1/email/send"
+const response = ['{ "id": "em_2Qp9",', '  "status": "queued" }']
 
-/** APIs: a request types itself, the response prints line by line. */
+/** Email API: a request types itself, the response prints line by line. */
 export function ApiIllustration({ className }: { className?: string }) {
   const total = command.length + response.length * 5 + 16
   const { ref, tick } = useTicker(total, 65)

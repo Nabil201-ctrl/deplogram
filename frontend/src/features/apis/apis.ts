@@ -5,10 +5,9 @@ import { apiFetch } from "@/lib/api-client"
 import type { IconName } from "@/components/shared/icon"
 
 /**
- * NairaCloud's four APIs (OTP, Email, Image transform, QR) as the Galley sees them: the catalog,
- * keys, usage this period, recent requests, and "Try it" — which goes through the Galley's own
- * session (the backend signs it with the workspace's test key), so no secret ever reaches the page.
- * Endpoint shapes are the frontend's proposal until the backend contract is agreed.
+ * Deplogram's Email API as the Galley sees it: the catalog, keys, usage this period,
+ * recent requests, and "Try it" — which goes through the Galley's own session
+ * (the backend signs it with the workspace's test key), so no secret ever reaches the page.
  *
  *   GET    /v1/apis/usage                     → ApiUsage
  *   GET    /v1/apis/requests?api=             → { items }   newest first, last 50
@@ -20,7 +19,7 @@ import type { IconName } from "@/components/shared/icon"
 
 export const API_BASE_URL = "https://api.deplogram.app"
 
-export const apiIds = ["otp", "email", "images", "qr"] as const
+export const apiIds = ["email"] as const
 export type ApiId = (typeof apiIds)[number]
 
 export type ApiEndpoint = { method: "GET" | "POST"; path: string; summary: string }
@@ -30,24 +29,12 @@ export type ApiInfo = {
   name: string
   icon: IconName
   description: string
-  /** What one unit of usage is: "codes", "emails". */
+  /** What one unit of usage is, e.g. "emails". */
   unit: string
   endpoints: readonly ApiEndpoint[]
 }
 
 export const apiCatalog: Record<ApiId, ApiInfo> = {
-  otp: {
-    id: "otp",
-    name: "OTP",
-    icon: "fingerprint",
-    description: "Send one-time codes by SMS, WhatsApp or email, and check them.",
-    unit: "codes",
-    endpoints: [
-      { method: "POST", path: "/v1/otp/send", summary: "Send a code" },
-      { method: "POST", path: "/v1/otp/verify", summary: "Check a code someone typed" },
-      { method: "GET", path: "/v1/otp/:id", summary: "Where a code is — sent, verified, expired" },
-    ],
-  },
   email: {
     id: "email",
     name: "Email",
@@ -58,28 +45,6 @@ export const apiCatalog: Record<ApiId, ApiInfo> = {
       { method: "POST", path: "/v1/email/send", summary: "Send one email" },
       { method: "POST", path: "/v1/email/batch", summary: "Send up to 100 in one call" },
       { method: "GET", path: "/v1/email/:id", summary: "Delivery status" },
-    ],
-  },
-  images: {
-    id: "images",
-    name: "Image transform",
-    icon: "image",
-    description: "Resize, crop and convert images — from Storage or any URL.",
-    unit: "transforms",
-    endpoints: [
-      { method: "POST", path: "/v1/images/transform", summary: "Resize, crop and convert" },
-      { method: "GET", path: "/v1/images/:id", summary: "A transformed image's details" },
-    ],
-  },
-  qr: {
-    id: "qr",
-    name: "QR codes",
-    icon: "qr-code",
-    description: "QR codes as SVG or PNG — tickets, payments, sign-in links.",
-    unit: "codes",
-    endpoints: [
-      { method: "POST", path: "/v1/qr", summary: "Make a QR code" },
-      { method: "GET", path: "/v1/qr/:id", summary: "A QR code you made" },
     ],
   },
 }
@@ -94,10 +59,13 @@ export const apiKeySchema = z.object({
   /** The visible start of the key, e.g. "dpl_live_3fk2". The rest is never shown again. */
   prefix: z.string(),
   mode: z.enum(["live", "test"]),
-  /** Which APIs it may call; empty = all of them. */
-  access: z.array(z.enum(apiIds)),
+  /** Which APIs it may call; empty = all (Email). Filter unknown IDs returned by older backend records. */
+  access: z
+    .array(z.string())
+    .default([])
+    .transform((items) => items.filter((id): id is ApiId => id === "email")),
   createdAt: z.string(),
-  lastUsedAt: z.string().nullable(),
+  lastUsedAt: z.string().nullable().default(null),
   createdBy: z.string(),
 })
 export type ApiKey = z.infer<typeof apiKeySchema>
@@ -109,19 +77,24 @@ export type NewApiKey = { name: string; mode: ApiKey["mode"]; access: ApiId[] }
 
 // ── Usage and requests ──────────────────────────────────────────────────────────
 
+const apiUsageItemSchema = z.object({
+  id: z.string(),
+  used: z.number(),
+  limit: z.number(),
+  /** Share of requests that didn't fail, 0–1. */
+  successRate: z.number(),
+  p50Ms: z.number(),
+  daily: z.array(z.object({ date: z.string(), requests: z.number(), errors: z.number() })),
+})
+
 export const apiUsageSchema = z.object({
   period: z.object({ start: z.string(), end: z.string() }),
-  apis: z.array(
-    z.object({
-      id: z.enum(apiIds),
-      used: z.number(),
-      limit: z.number(),
-      /** Share of requests that didn't fail, 0–1. */
-      successRate: z.number(),
-      p50Ms: z.number(),
-      daily: z.array(z.object({ date: z.string(), requests: z.number(), errors: z.number() })),
-    })
-  ),
+  apis: z
+    .array(apiUsageItemSchema)
+    .default([])
+    .transform((items) =>
+      items.filter((item): item is Omit<z.infer<typeof apiUsageItemSchema>, "id"> & { id: ApiId } => item.id === "email")
+    ),
 })
 export type ApiUsage = z.infer<typeof apiUsageSchema>
 
@@ -137,6 +110,14 @@ export const apiRequestSchema = z.object({
   at: z.string(),
 })
 export type ApiRequest = z.infer<typeof apiRequestSchema>
+
+const rawApiRequestsSchema = z
+  .object({
+    items: z.array(apiRequestSchema.extend({ api: z.string() })),
+  })
+  .transform((data) => ({
+    items: data.items.filter((item): item is ApiRequest => item.api === "email"),
+  }))
 
 export type TryRequest = { method: "GET" | "POST"; path: string; body?: Record<string, unknown> }
 
@@ -156,7 +137,7 @@ export function useApiUsage() {
 export function useApiRequests(api?: ApiId) {
   return useQuery({
     queryKey: keys.requests(api),
-    queryFn: () => apiFetch(`/v1/apis/requests${api ? `?api=${api}` : ""}`, { schema: z.object({ items: z.array(apiRequestSchema) }) }),
+    queryFn: () => apiFetch(`/v1/apis/requests${api ? `?api=${api}` : ""}`, { schema: rawApiRequestsSchema }),
     refetchInterval: 15_000,
   })
 }
@@ -189,11 +170,10 @@ export function useRevokeApiKey() {
   })
 }
 
-/** "All APIs" or "OTP, Email". */
-export const accessLabel = (access: readonly ApiId[]) => (access.length === 0 ? "All APIs" : access.map((id) => apiCatalog[id].name).join(", "))
+/** "Email" (empty means all remaining platform APIs, which is Email). */
+export const accessLabel = (access: readonly ApiId[]) => (access.length === 0 ? "Email" : access.map((id) => apiCatalog[id].name).join(", "))
 
 /** The API a request path belongs to. */
 export const apiOfPath = (path: string): ApiId | null => {
-  const segment = path.split("/")[2]
-  return segment === "otp" || segment === "email" || segment === "images" || segment === "qr" ? segment : null
+  return path.split("/")[2] === "email" ? "email" : null
 }

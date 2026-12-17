@@ -25,7 +25,7 @@ type ErrorStateProps = {
  */
 export function ErrorState({
   title = "This didn't load.",
-  description = "Something went wrong on our side. Try again — if it keeps happening, contact support.",
+  description = "Try again. If the issue continues, contact support.",
   onRetry,
   retrying = false,
   reference,
@@ -33,7 +33,7 @@ export function ErrorState({
   className,
 }: ErrorStateProps) {
   return (
-    <div role="alert" className={cn("flex flex-col items-center gap-4 text-center", size === "default" ? "px-6 py-14 sm:py-20" : "px-4 py-8", className)}>
+    <div role="alert" className={cn("flex flex-col items-center gap-4 text-center", size === "default" ? "workspace-grid rounded-2xl border border-border/70 bg-card px-6 py-14 sm:py-20" : "px-4 py-8", className)}>
       <span className="flex size-11 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
         <Icon name="circle-alert" size="md" />
       </span>

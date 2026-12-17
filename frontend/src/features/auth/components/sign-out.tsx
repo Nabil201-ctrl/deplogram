@@ -16,10 +16,10 @@ export function SignOut() {
   const signOut = useSignOut()
 
   return (
-    <main className="grid min-h-dvh place-items-center bg-background px-5">
+    <main className="workspace-grid grid min-h-dvh grid-cols-1 place-items-center bg-background px-5">
       <div className="grid w-full max-w-sm gap-6">
         <Logo />
-        <div className="surface-raised grid gap-5 rounded-xl p-5">
+        <div className="grid grid-cols-1 gap-5 rounded-2xl border border-border/70 bg-card p-6 shadow-sm [overflow-wrap:anywhere]">
           <div className="grid gap-1">
             <h1 className="text-xl font-medium tracking-tight">Sign out?</h1>
             {viewer.isPending ? (
@@ -46,7 +46,7 @@ export function SignOut() {
                 Sign out
               </Button>
               <Link href="/dashboard" className={buttonVariants({ variant: "outline" })}>
-                Back to Your Galley
+                Back to workspace
               </Link>
             </div>
           ) : (

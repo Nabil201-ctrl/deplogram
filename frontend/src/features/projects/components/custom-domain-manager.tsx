@@ -3,7 +3,6 @@
 import * as React from "react"
 import { z } from "zod"
 
-import { cn } from "@/lib/utils"
 import { errorMessage, notify, useConfirm } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -40,9 +39,9 @@ function DnsRecordRow({ type, name, value }: { type: string; name: string; value
   return (
     <div className="surface-sunken flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-xs">
       <span className="surface-band rounded-md px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-muted-foreground">{type}</span>
-      <span className="font-mono text-muted-foreground">{name}</span>
+      <span className="text-muted-foreground [overflow-wrap:anywhere]">{name}</span>
       <span className="text-muted-foreground/50">→</span>
-      <span className="min-w-0 flex-1 truncate font-mono text-foreground" title={value}>
+      <span className="min-w-0 flex-auto text-foreground [overflow-wrap:anywhere]" title={value}>
         {value}
       </span>
       <CopyButton value={value} label="Copy" />
@@ -100,17 +99,21 @@ export function CustomDomainManager({ project }: { project: { id: string; url: s
   }
 
   return (
-    <section className="grid gap-3">
-      <div className="grid gap-0.5">
-        <h2 className="text-sm font-medium">Custom domains</h2>
-        <p className="text-xs text-muted-foreground">Attach your own domain, add the DNS records at your registrar, then verify. Redeploy to apply domain changes to the live site.</p>
+    <section id="domains" className="grid min-w-0 scroll-mt-20 grid-cols-1 gap-4 rounded-2xl border border-border/70 bg-card p-4 target:border-brand/40 sm:p-5">
+      <div className="flex items-start gap-3">
+        <span className="surface-raised grid size-9 shrink-0 place-items-center rounded-xl text-brand-ink"><Icon name="network" size="sm" /></span>
+        <div className="grid gap-0.5">
+          <h2 className="text-base font-medium tracking-tight">Custom domains</h2>
+          <p className="text-sm text-muted-foreground">Add a domain, verify its DNS records, then redeploy to update the live site.</p>
+        </div>
       </div>
 
-      <div className="grid gap-3 rounded-2xl border border-border/70 bg-card p-4">
+      <div className="grid min-w-0 grid-cols-1 gap-3">
         <Form form={form} onSubmit={addDomain} className="gap-2">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <Input
               {...register("domain")}
+              aria-label="Custom domain"
               placeholder="shop.example.com"
               autoComplete="off"
               spellCheck={false}
@@ -125,7 +128,7 @@ export function CustomDomainManager({ project }: { project: { id: string; url: s
         </Form>
 
         {domains.length > 0 && (
-          <div className="grid gap-3 border-t border-border/50 pt-4">
+          <div className="grid grid-cols-1 gap-3 border-t border-border/50 pt-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Configured domains</h3>
               <Button variant="outline" size="sm" loading={verifyDomainsMutation.isPending} onClick={() => void verifyDomains()}>
@@ -133,11 +136,11 @@ export function CustomDomainManager({ project }: { project: { id: string; url: s
               </Button>
             </div>
 
-            <ul className="grid gap-2.5">
+            <ul className="grid grid-cols-1 gap-2.5">
               {domains.map((d) => {
                 const check = verifyDomainsMutation.data?.domainChecks.find(result => result.domain === d)
                 return (
-                  <li key={d} className={cn("surface-raised grid gap-3 rounded-xl p-3.5")}>
+                  <li key={d} className="surface-raised grid grid-cols-1 gap-3 rounded-xl p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span className="truncate font-mono text-sm font-medium">{d}</span>
@@ -147,7 +150,7 @@ export function CustomDomainManager({ project }: { project: { id: string; url: s
                         <Icon name="trash" size="xs" /> Remove
                       </Button>
                     </div>
-                    <div className="grid gap-1.5">
+                    <div className="grid grid-cols-1 gap-1.5">
                       <DnsRecordRow type="TXT" name={`_deplogram.${d}`} value={`deplogram-project=${project.id}`} />
                       {project.url ? <>
                         <DnsRecordRow type="CNAME" name={d} value={project.url} />

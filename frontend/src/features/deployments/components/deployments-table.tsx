@@ -2,11 +2,13 @@
 
 import * as React from "react"
 
-import { formatRelativeTime, shortSha } from "@/lib/format"
+import Link from "next/link"
+
+import { formatDuration, formatRelativeTime, shortSha } from "@/lib/format"
 import { runtimes } from "@/content/runtimes"
-import { useDeployments, type Deployment, type DeploymentTrigger } from "@/features/deployments/deployments"
+import { isInProgress, useDeployments, type Deployment, type DeploymentTrigger } from "@/features/deployments/deployments"
 import { useProjects } from "@/features/projects/projects"
-import { DeploymentStatus } from "@/features/deployments/components/deployment-status"
+import { DeploymentStatus, ElapsedTime } from "@/features/deployments/components/deployment-status"
 import { deploymentHref, useDeploymentActions } from "@/features/deployments/components/use-deployment-actions"
 import { Icon, type IconName } from "@/components/shared/icon"
 import { StatusDot, type StatusTone } from "@/components/shared/status-dot"
@@ -60,19 +62,19 @@ const baseFilters: FilterDefinition[] = [
     id: "branch",
     label: "Branch",
     icon: "git-branch",
-    options: ["main", "develop", "gh-pages", "feat/webhooks", "feat/audit-log", "fix/reports"].map((value) => ({ value, label: value })),
+    options: [],
   },
 ]
 
 /**
- * Deployments across projects (or one project, with `projectId`): Vercel-style dense rows with
- * status + duration, commit, branch and trigger; filters and paging live in the URL.
+ * The first column owns the row link and stays visible at every breakpoint.
+ * Filters and paging live in the URL.
  */
 export function DeploymentsTable({ projectId }: { projectId?: string }) {
   const { data: projects } = useProjects()
   const { rowActions } = useDeploymentActions()
 
-  const filters = React.useMemo<FilterDefinition[]>(
+  const definitions = React.useMemo<FilterDefinition[]>(
     () =>
       projectId
         ? baseFilters
@@ -88,7 +90,7 @@ export function DeploymentsTable({ projectId }: { projectId?: string }) {
     [projectId, projects]
   )
 
-  const state = useTableUrlState({ filters, defaultSort: { key: "created", desc: true } })
+  const state = useTableUrlState({ filters: definitions, defaultSort: { key: "created", desc: true } })
   const query = useDeployments({
     q: state.search || undefined,
     status: state.filters.status,
@@ -100,8 +102,37 @@ export function DeploymentsTable({ projectId }: { projectId?: string }) {
     pageSize: PAGE_SIZE,
   })
 
+  // Include branches from older deployments and bookmarked filters as well as project defaults.
+  const branches = new Set([
+    ...(projects ?? []).filter((p) => projectId ? p.id === projectId : !state.filters.project?.length || state.filters.project.includes(p.id)).map((p) => p.branch),
+    ...(query.data?.items ?? []).map((d) => d.commit.branch),
+    ...(state.filters.branch ?? []),
+  ])
+  const filters = definitions.map((filter) => filter.id !== "branch" ? filter : {
+    ...filter,
+    options: [...branches].filter(Boolean).sort().map((value) => ({ value, label: value })),
+  })
+
   const columns = React.useMemo<DataTableColumn<Deployment>[]>(
     () => [
+      {
+        id: "commit",
+        header: "Commit",
+        skeleton: "w-56",
+        cell: (d) => (
+          <span className="grid min-w-0 gap-1">
+            <span className="truncate font-medium" title={d.commit.message}>{d.commit.message}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              {!projectId && <span className="max-w-28 truncate sm:hidden">{d.projectName}</span>}
+              <span className="hidden sm:inline" title={d.commit.sha}>{shortSha(d.commit.sha)}</span>
+              <Icon name="git-branch" size="xs" className="shrink-0" />
+              <span className="truncate">{d.commit.branch}</span>
+            </span>
+            <time dateTime={d.createdAt} className="text-xs text-muted-foreground md:hidden">{formatRelativeTime(d.createdAt)}</time>
+          </span>
+        ),
+        className: "max-w-0 w-full",
+      },
       ...(projectId
         ? []
         : [
@@ -113,40 +144,31 @@ export function DeploymentsTable({ projectId }: { projectId?: string }) {
               skeleton: "w-28",
               cell: (d: Deployment) => (
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/70 bg-muted/50">
-                    <Icon name={runtimeIcon(d.runtime)} size="xs" />
+                  <span className="flex surface-raised size-8 shrink-0 items-center justify-center rounded-lg">
+                    <Icon name={runtimeIcon(d.runtime)} size="sm" />
                   </span>
-                  <span className="truncate font-medium">{d.projectName}</span>
+                  <span className="max-w-32 truncate font-medium" title={d.projectName}>{d.projectName}</span>
                 </span>
               ),
             },
           ]),
       {
-        id: "commit",
-        header: "Commit",
-        skeleton: "w-56",
-        cell: (d) => (
-          <span className="grid min-w-0 gap-0.5">
-            <span className="truncate">{d.commit.message}</span>
-            {/* On small screens the hidden columns' essentials fold in here. */}
-            <span className="truncate font-mono text-xs text-muted-foreground md:hidden">
-              {!projectId && <span className="font-sans sm:hidden">{d.projectName} · </span>}
-              {shortSha(d.commit.sha)} · {d.commit.branch}
-            </span>
-          </span>
-        ),
-        className: "max-w-0 w-full",
-      },
-      {
         id: "status",
         header: "Status",
-        sortKey: "duration",
-        className: "sm:w-40",
+        className: "w-32",
         skeleton: "w-24",
+        cell: (d) => <DeploymentStatus state={d.state} live={d.live} appearance="pill" />,
+      },
+      {
+        id: "duration",
+        header: "Duration",
+        sortKey: "duration",
+        hideBelow: "lg",
+        className: "w-28",
+        skeleton: "w-16",
         cell: (d) => (
-          <span className="flex items-center gap-2">
-            <DeploymentStatus state={d.state} live={d.live} durationSeconds={d.durationSeconds} startedAt={d.createdAt} compactOnMobile />
-            {d.live && <span className="hidden rounded-full sm:inline border border-success/40 px-1.5 text-[0.625rem] font-medium text-success">Current</span>}
+          <span className="text-sm tabular-nums">
+            {d.durationSeconds != null ? formatDuration(d.durationSeconds) : isInProgress(d.state) ? <ElapsedTime since={d.createdAt} /> : "—"}
           </span>
         ),
       },
@@ -164,29 +186,9 @@ export function DeploymentsTable({ projectId }: { projectId?: string }) {
         ),
       },
       {
-        id: "sha",
-        header: "Commit SHA",
-        hideBelow: "md",
-        className: "w-28",
-        skeleton: "w-16",
-        cell: (d) => <span className="font-mono text-xs" title={d.commit.sha}>{shortSha(d.commit.sha)}</span>,
-      },
-      {
-        id: "branch",
-        header: "Branch",
-        hideBelow: "lg",
-        className: "w-36",
-        skeleton: "w-16",
-        cell: (d) => (
-          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-xs">
-            <Icon name="git-branch" size="xs" className="shrink-0 text-muted-foreground" />
-            <span className="truncate">{d.commit.branch}</span>
-          </span>
-        ),
-      },
-      {
         id: "created",
         header: "Created",
+        hideBelow: "md",
         sortKey: "created",
         align: "end",
         className: "w-32",
@@ -202,13 +204,30 @@ export function DeploymentsTable({ projectId }: { projectId?: string }) {
           </span>
         ),
       },
+      {
+        id: "logs",
+        header: "Logs",
+        hideBelow: "lg",
+        className: "w-14 text-center",
+        skeleton: "w-6",
+        cell: (d) => (
+          <Link
+            href={`${deploymentHref(d)}#logs`}
+            aria-label={`View logs for ${d.commit.message}`}
+            title="View logs"
+            className="relative z-10 inline-grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Icon name="code" size="sm" />
+          </Link>
+        ),
+      },
     ],
     [projectId]
   )
 
   return (
     <div className="grid gap-4">
-      <DataTableToolbar state={state} filters={filters} searchPlaceholder="Search commits, SHAs, branches…" />
+      <DataTableToolbar state={state} filters={filters} searchPlaceholder="Search deployments…" />
       <DataTable
         caption="Deployments"
         columns={columns}

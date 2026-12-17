@@ -30,21 +30,15 @@ export async function AppShell({ children, sidebarFooter }: { children: ReactNod
             <NavigationProgress />
           </Suspense>
           <AppSidebar footer={sidebarFooter} />
-          <SidebarInset className="bg-app-frame">
+          <SidebarInset className="min-w-0 bg-app-frame">
             <AppHeader />
-            {/*
-              The content panel. The page itself scrolls (native scrolling, a page-level scrollbar in
-              the right gutter), but the frame stays put: the header is sticky, and a "corner cap"
-              pinned under it keeps drawing the panel's rounded top, so content slides under the
-              rounded edge. The cap's outer shadow, in the frame colour, fills the corners outside the
-              curve; `overflow-clip` keeps that shadow inside the panel column (and keeps sticky working).
-            */}
-            <div className="relative flex flex-1 flex-col overflow-clip md:mr-3.5">
+            <div className="relative flex min-w-0 flex-1 flex-col overflow-clip md:mr-3.5">
+              {/* Keep the inset corners visible as the page scrolls under the sticky header. */}
               <div
                 aria-hidden
                 className="pointer-events-none sticky top-14 z-20 -mb-4 h-4 shrink-0 rounded-t-2xl border-x border-t border-border/60 shadow-[0_-16px_0_16px_var(--app-frame)]"
               />
-              <div className="flex-1 rounded-t-2xl border-x border-border/60 bg-app-panel">{children}</div>
+              <div className="min-w-0 flex-1 rounded-t-2xl border-x border-border/60 bg-app-panel">{children}</div>
             </div>
           </SidebarInset>
           <PageScrollbar />

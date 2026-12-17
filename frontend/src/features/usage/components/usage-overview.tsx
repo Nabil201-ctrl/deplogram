@@ -1,9 +1,12 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 
+import { Segmented } from "@/components/shared/segmented"
+import { Icon } from "@/components/shared/icon"
 import { cn } from "@/lib/utils"
-import { formatBytes, formatCompact, formatNumber, formatPercent, formatStorageBytes } from "@/lib/format"
+import { formatBytes, formatCompact, formatDate, formatNumber, formatPercent, formatStorageBytes } from "@/lib/format"
 import { StorageLimitMeters } from "@/features/storage/components/storage-usage-bar"
 import { useUsage, useInfrastructureUsage, type Usage, type UsageLimit } from "@/features/usage/usage"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -29,7 +32,7 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 const HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`)
 
 const requestSeries: ChartSeries<"requests" | "previous">[] = [
-  { key: "requests", label: "This period", color: "chart-1" },
+  { key: "requests", label: "This period", color: "brand" },
   { key: "previous", label: "Previous period", color: "chart-4" },
 ]
 const buildSeries: ChartSeries<"succeeded" | "failed">[] = [
@@ -38,7 +41,7 @@ const buildSeries: ChartSeries<"succeeded" | "failed">[] = [
 ]
 
 const computeSeries: ChartSeries<"cpuPct">[] = [
-  { key: "cpuPct", label: "CPU %", color: "chart-1" },
+  { key: "cpuPct", label: "CPU %", color: "brand" },
 ]
 
 function formatLimitValue(limit: Pick<UsageLimit, "id" | "unit">, value: number) {
@@ -118,14 +121,18 @@ function peakOf(traffic: Usage["trafficByHour"]) {
 export function UsageOverview() {
   const { data, isPending, error, refetch } = useUsage()
   const { data: infrastructure, isPending: infrastructurePending, error: infrastructureError } = useInfrastructureUsage()
-
+  const [windowSize, setWindowSize] = React.useState<"7" | "period">("period")
   if (error && !data) return <ErrorState title="Usage didn't load." onRetry={() => refetch()} />
 
   const loading = isPending
   const limit = (id: UsageLimit["id"]) => data?.limits.find((l) => l.id === id)
 
-  const totalRequests = data ? sum(data.requests.map((d) => d.requests)) : 0
-  const previousRequests = data ? sum(data.requests.map((d) => d.previous)) : 0
+  const requests = [...(data?.requests ?? [])].sort((a, b) => a.date.localeCompare(b.date))
+  const visibleRequests = windowSize === "7" ? requests.slice(-7) : requests
+  const totalRequests = sum(requests.map((d) => d.requests))
+  const visibleTotal = sum(visibleRequests.map((d) => d.requests))
+  const previousRequests = sum(visibleRequests.map((d) => d.previous))
+  const latest = data?.compute.latest ?? data?.compute.points.at(-1)
   const totalBuilds = data ? sum(data.builds.map((d) => d.succeeded + d.failed)) : 0
   const failedBuilds = data ? sum(data.builds.map((d) => d.failed)) : 0
   const buildMinutes = limit("build_minutes")
@@ -135,7 +142,21 @@ export function UsageOverview() {
   const resetsIn = data ? daysUntil(data.period.end) : null
 
   return (
-    <div className="grid gap-4">
+    <div className="grid min-w-0 grid-cols-1 gap-5">
+      {data && (
+        <div className="workspace-grid flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-card px-5 py-4 shadow-sm">
+          <div className="flex items-center gap-3">
+            <span className="surface-raised grid size-10 shrink-0 place-items-center rounded-xl text-brand-ink">
+              <Icon name="calendar-clock" />
+            </span>
+            <div className="grid gap-0.5">
+              <span className="text-xs text-muted-foreground">Current usage period</span>
+              <p className="text-sm font-medium">{formatDate(data.period.start.slice(0, 10))} – {formatDate(data.period.end.slice(0, 10))}</p>
+            </div>
+          </div>
+          {resetsIn != null && <span className="surface-sunken rounded-full px-3 py-1.5 text-xs">{resetsIn === 0 ? "Resets today" : `${resetsIn} ${resetsIn === 1 ? "day" : "days"} left`}</span>}
+        </div>
+      )}
       {infrastructureError && (
         <p role="status" className="rounded-lg border border-border/60 px-3 py-2 text-sm text-muted-foreground">Compute usage is temporarily unavailable. Workspace plan usage is shown below.</p>
       )}
@@ -150,29 +171,32 @@ export function UsageOverview() {
         </StatGroup>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <ChartCard title="Requests" icon="activity" action={<span>Last 30 days</span>} loading={loading} skeletonHeight={260} className="lg:col-span-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <ChartCard
+          title="Requests" icon="activity" loading={loading} skeletonHeight={260} className="xl:col-span-2"
+          action={<Segmented label="Request range" value={windowSize} onChange={setWindowSize} size="sm" options={[{ value: "7", label: "7d" }, { value: "period", label: "Period" }]} />}
+        >
           {data && (
             <>
               <Headline
-                value={formatNumber(totalRequests)}
-                caption={totalRequests === 0 ? "No requests recorded this period" : "Requests served across all projects"}
+                value={formatNumber(visibleTotal)}
+                caption={visibleTotal === 0 ? "No requests in this range" : "Requests served across all projects"}
                 delta={
                   previousRequests > 0 ? (
-                    <Delta value={(totalRequests - previousRequests) / previousRequests} suffix="vs previous 30 days" />
+                    <Delta value={(visibleTotal - previousRequests) / previousRequests} suffix="vs prior period" />
                   ) : (
                     <span className="text-xs text-muted-foreground">No previous data</span>
                   )
                 }
               />
               <ChartLegend series={requestSeries} />
-              <AreaTimeSeries data={data.requests} series={requestSeries} format={formatCompact} height={260} />
+              {visibleRequests.length > 0 && <AreaTimeSeries data={visibleRequests} series={requestSeries} format={formatCompact} height={260} />}
             </>
           )}
         </ChartCard>
 
-        <ChartCard title="Build minutes" icon="hammer" action={resetsIn != null && <span>Resets in {resetsIn}d</span>} loading={loading} skeletonHeight={300}>
-          {buildMinutes && (
+        <ChartCard title="Build minutes" icon="hammer" loading={loading} skeletonHeight={300}>
+          {buildMinutes && buildMinutes.limit > 0 ? (
             <div className="grid flex-1 content-center gap-4 py-2">
               <TickGauge
                 value={buildMinutes.used / buildMinutes.limit}
@@ -188,17 +212,17 @@ export function UsageOverview() {
                 {formatNumber(Math.max(0, buildMinutes.limit - buildMinutes.used))} minutes left
               </p>
             </div>
-          )}
+          ) : <p className="text-sm text-muted-foreground">No build allowance reported for this period.</p>}
         </ChartCard>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <ChartCard title="Builds" icon="rocket" action={<span>Last 30 days</span>} loading={loading} skeletonHeight={220}>
+        <ChartCard title="Builds" icon="rocket" action={<span>This period</span>} loading={loading} skeletonHeight={220}>
           {data && (
             <>
               <Headline
                 value={formatNumber(totalBuilds)}
-                caption={`${formatPercent((totalBuilds - failedBuilds) / Math.max(1, totalBuilds), 0)} succeeded`}
+                caption={totalBuilds === 0 ? "No builds this period" : `${formatPercent((totalBuilds - failedBuilds) / Math.max(1, totalBuilds), 0)} succeeded`}
                 delta={<ChartLegend series={buildSeries} />}
               />
               <BarTimeSeries data={data.builds} series={buildSeries} stacked height={220} format={(v) => String(Math.round(v))} />
@@ -207,7 +231,7 @@ export function UsageOverview() {
         </ChartCard>
 
         <ChartCard title="Bandwidth" icon="network" action={<span>This period</span>} loading={loading} skeletonHeight={220}>
-          {data && bandwidth && (
+          {data && bandwidth && bandwidth.limit > 0 ? (
             <>
               <Headline value={formatBytes(bandwidth.used)} caption={`of ${formatBytes(bandwidth.limit)} included`} />
               <TickMeter value={bandwidth.used / bandwidth.limit} color={limitTone(bandwidth.used / bandwidth.limit).label === "ok" ? "chart-1" : "brand"} label="Bandwidth used" className="mt-5" />
@@ -229,7 +253,7 @@ export function UsageOverview() {
                 </div>
               )}
             </>
-          )}
+          ) : <p className="text-sm text-muted-foreground">No bandwidth allowance reported for this period.</p>}
         </ChartCard>
       </div>
 
@@ -278,80 +302,82 @@ export function UsageOverview() {
         </div>
       </div>
 
-      <ChartCard title="Compute usage" icon="cpu" action={<span>Last 24h</span>} loading={loading} skeletonHeight={260}>
-        {data && data.compute.available ? (
-          <>
-            <Headline
-              value={formatPercent((data.compute.latest?.cpuPct ?? 0) / 100, 0)}
-              caption={`CPU ${formatPercent((data.compute.latest?.cpuPct ?? 0) / 100, 0)} · RAM ${formatBytes((data.compute.latest?.ramMb ?? 0) * 1024 * 1024)} · ${data.compute.points.length} hourly samples`}
-              delta={
-                data.compute.points.length > 1 ? (
-                  <Delta
-                    value={(data.compute.latest!.cpuPct - data.compute.points[0].cpuPct) / 100}
-                    inverse
-                    suffix="vs first sample"
-                  />
-                ) : null
-              }
-            />
-            <ChartLegend series={computeSeries} />
-            <AreaTimeSeries
-              data={data.compute.points.map((point) => ({ date: point.t, cpuPct: point.cpuPct }))}
-              series={computeSeries}
-              xKey="date"
-              height={260}
-              format={formatCompact}
-              xFormat={(value) => new Date(value).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })}
-              tooltipLabelFormat={(value) => new Date(value).toLocaleString("en", { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })}
-            />
-          </>
-        ) : (
-          <p className="py-2 text-sm text-muted-foreground">Compute metrics are unavailable until your workspace starts reporting telemetry.</p>
-        )}
-      </ChartCard>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <ChartCard title="Compute usage" icon="cpu" action={<span>Last 24h</span>} loading={loading} skeletonHeight={260}>
+          {data && data.compute.available && latest ? (
+            <>
+              <Headline
+                value={formatPercent(latest.cpuPct / 100, 0)}
+                caption={`CPU ${formatPercent(latest.cpuPct / 100, 0)} · RAM ${formatBytes(latest.ramMb * 1024 * 1024)} · ${data.compute.points.length} samples`}
+                delta={
+                  data.compute.points.length > 1 ? (
+                    <Delta
+                      value={(latest.cpuPct - data.compute.points[0].cpuPct) / 100}
+                      inverse
+                      suffix="vs first sample"
+                    />
+                  ) : null
+                }
+              />
+              <ChartLegend series={computeSeries} />
+              <AreaTimeSeries
+                data={data.compute.points.map((point) => ({ date: point.t, cpuPct: point.cpuPct }))}
+                series={computeSeries}
+                xKey="date"
+                height={260}
+                format={formatCompact}
+                xFormat={(value) => new Date(value).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })}
+                tooltipLabelFormat={(value) => new Date(value).toLocaleString("en", { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })}
+              />
+            </>
+          ) : (
+            <p className="py-2 text-sm text-muted-foreground">Compute metrics are unavailable until your workspace starts reporting telemetry.</p>
+          )}
+        </ChartCard>
 
-      <ChartCard title="Managed compute" icon="server" action={<span>Workspace infrastructure</span>} loading={infrastructurePending} skeletonHeight={150}>
-        {infrastructureError && !infrastructure && (
-          <p className="text-sm text-muted-foreground">Infrastructure telemetry is temporarily unavailable.</p>
-        )}
-        {infrastructure && (
-          <div className="grid gap-4">
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <p className="text-2xl font-medium tabular-nums">{formatNumber(infrastructure.totals.instances)}</p>
-                <p className="text-xs text-muted-foreground">Instances</p>
+        <ChartCard title="Managed compute" icon="server" action={<Link href="/dashboard/instances" className="inline-flex items-center gap-1 hover:text-foreground">Instances <Icon name="arrow-right" size="xs" /></Link>} loading={infrastructurePending} skeletonHeight={150}>
+          {infrastructureError && !infrastructure && (
+            <p className="text-sm text-muted-foreground">Infrastructure telemetry is temporarily unavailable.</p>
+          )}
+          {infrastructure && (
+            <div className="grid gap-4">
+              <div className="workspace-grid surface-raised grid grid-cols-3 gap-3 rounded-xl p-4">
+                <div>
+                  <p className="text-2xl font-medium tabular-nums">{formatNumber(infrastructure.totals.instances)}</p>
+                  <p className="text-xs text-muted-foreground">Instances</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-medium tabular-nums">{formatNumber(infrastructure.totals.running)}</p>
+                  <p className="text-xs text-muted-foreground">Running</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-medium tabular-nums">{formatCompact(infrastructure.totals.samples)}</p>
+                  <p className="text-xs text-muted-foreground">Metric samples</p>
+                </div>
               </div>
-              <div>
-                <p className="text-2xl font-medium tabular-nums">{formatNumber(infrastructure.totals.running)}</p>
-                <p className="text-xs text-muted-foreground">Running</p>
-              </div>
-              <div>
-                <p className="text-2xl font-medium tabular-nums">{formatCompact(infrastructure.totals.samples)}</p>
-                <p className="text-xs text-muted-foreground">Metric samples</p>
-              </div>
+              {infrastructure.items.length > 0 ? (
+                <div className="divide-y divide-border/60">
+                  {infrastructure.items.slice(0, 5).map((item) => (
+                    <div key={item.instanceId} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{item.plan}</p>
+                        <p className="text-xs text-muted-foreground">{item.status.replaceAll("_", " ").toLowerCase()}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                        <span>CPU {formatPercent(item.usage.averageCpuPct / 100, 0)}</span>
+                        <span>RAM {formatBytes(item.usage.peakRamMb * 1024 * 1024)}</span>
+                        <span>Disk {item.usage.peakDiskGb.toFixed(2)} GB</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">No managed compute instances are assigned to this workspace yet.</p>
+              )}
             </div>
-            {infrastructure.items.length > 0 ? (
-              <div className="divide-y divide-border/60">
-                {infrastructure.items.slice(0, 5).map((item) => (
-                  <div key={item.instanceId} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{item.plan}</p>
-                      <p className="text-xs text-muted-foreground">{item.status.replaceAll("_", " ").toLowerCase()}</p>
-                    </div>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                      <span>CPU {formatPercent(item.usage.averageCpuPct / 100, 0)}</span>
-                      <span>RAM {formatBytes(item.usage.peakRamMb * 1024 * 1024)}</span>
-                      <span>Disk {item.usage.peakDiskGb.toFixed(2)} GB</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">No managed compute instances are assigned to this workspace yet.</p>
-            )}
-          </div>
-        )}
-      </ChartCard>
+          )}
+        </ChartCard>
+      </div>
     </div>
   )
 }

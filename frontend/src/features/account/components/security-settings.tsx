@@ -1,9 +1,11 @@
 "use client"
 
 import * as React from "react"
+import { useWatch } from "react-hook-form"
 import QRCode from "qrcode"
 
-import { formatRelativeTime } from "@/lib/format"
+import { cn } from "@/lib/utils"
+import { formatDate, formatRelativeTime } from "@/lib/format"
 import {
   passwordFormSchema,
   useChangePassword,
@@ -28,16 +30,64 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { EmptyState } from "@/components/app-shell/empty-state"
 import { ErrorState } from "@/components/app-shell/error-state"
 import { PageSection } from "@/components/app-shell/page"
 
-/** Settings › Security: how you sign in, and where you're signed in. */
+/** Settings › Security: security posture, password, two-factor, and active sessions. */
 export function SecuritySettings() {
   return (
-    <>
+    <div className="grid gap-6">
+      <SecurityPosture />
       <SignInSection />
       <SessionsSection />
-    </>
+    </div>
+  )
+}
+
+function SecurityPosture() {
+  const security = useSecurity()
+  const sessions = useSessions()
+
+  if (security.isPending && sessions.isPending) {
+    return <Skeleton className="h-24 rounded-2xl" />
+  }
+  if (security.isError && sessions.isError) return null
+
+  const sec = security.data
+  const sessionCount = sessions.data?.items.length
+  const twoFactorOn = sec?.twoFactor.enabled ?? false
+
+  return (
+    <section aria-label="Security overview" className="grid gap-2.5 rounded-2xl border border-border/70 bg-card p-2.5 sm:grid-cols-3">
+      <div className="surface-raised grid gap-1 rounded-xl p-3.5">
+        <span className="text-xs text-muted-foreground">Password</span>
+        <span className="flex items-center gap-2 text-sm font-medium">
+          <StatusDot tone={sec?.passwordChangedAt ? "success" : "muted"} size="sm" />
+          <span className="truncate">
+            {sec?.passwordChangedAt ? `Updated ${formatRelativeTime(sec.passwordChangedAt)}` : sec ? "Not set" : "—"}
+          </span>
+        </span>
+      </div>
+
+      <div className="surface-raised grid gap-1 rounded-xl p-3.5">
+        <span className="text-xs text-muted-foreground">Two-factor authentication</span>
+        <span className="flex items-center gap-2 text-sm font-medium">
+          <StatusDot tone={twoFactorOn ? "success" : "progress"} motion={twoFactorOn ? "live" : "still"} size="sm" />
+          <span className={cn("truncate", twoFactorOn ? "text-success" : "text-brand-ink")}>
+            {sec ? (twoFactorOn ? "Enabled" : "Off — recommended") : "—"}
+          </span>
+        </span>
+      </div>
+
+      <div className="surface-raised grid gap-1 rounded-xl p-3.5">
+        <span className="text-xs text-muted-foreground">Active sessions</span>
+        <span className="flex items-center gap-2 text-sm font-medium tabular-nums">
+          <Icon name="monitor" size="xs" className="text-muted-foreground" />
+          <span>{sessionCount != null ? `${sessionCount} ${sessionCount === 1 ? "device" : "devices"}` : "—"}</span>
+        </span>
+      </div>
+    </section>
   )
 }
 
@@ -53,72 +103,74 @@ function SignInSection() {
   return (
     <PageSection title="Signing in" description="Your password, and a second step so a stolen password isn't enough.">
       {isPending ? (
-        <Skeleton className="h-28 rounded-xl" />
+        <Skeleton className="h-28 rounded-2xl" />
       ) : isError ? (
         <ErrorState size="compact" title="Security settings didn't load." onRetry={() => refetch()} />
       ) : (
-        <SettingsTable>
-          <SettingRow
-            label="Password"
-            aside={
-              <Button variant="outline" size="sm" className="ml-auto" onClick={() => setDialog("password")}>
-                Change
-              </Button>
-            }
-          >
-            <span className="px-2 text-sm">
-              <span className="font-mono tracking-widest text-muted-foreground">••••••••••</span>
-              <span className="ml-3 text-muted-foreground">{data.passwordChangedAt ? `Changed ${formatRelativeTime(data.passwordChangedAt)}` : "Not set"}</span>
-            </span>
-          </SettingRow>
-          <SettingRow
-            label="Two-factor"
-            aside={
-              data.twoFactor.enabled ? (
-                <span className="ml-auto flex gap-1.5">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    loading={regenerate.isPending}
-                    onClick={async () => {
-                      const ok = await confirm({
-                        title: "Make new recovery codes?",
-                        description: "Your current recovery codes stop working. Save the new ones somewhere safe.",
-                        confirmLabel: "Make new codes",
-                      })
-                      if (!ok) return
-                      regenerate.mutate(undefined, {
-                        onSuccess: (r) => setCodes(r.recoveryCodes),
-                        onError: (error) => notify.error(error, { title: "Couldn't make new codes" }),
-                      })
-                    }}
-                  >
-                    New recovery codes
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={() => setDialog("disable")}>
-                    Turn off
-                  </Button>
-                </span>
-              ) : (
-                <Button size="sm" className="ml-auto" onClick={() => setDialog("setup")}>
-                  Turn on
+        <div className="rounded-2xl border border-border/70 bg-card p-1.5">
+          <SettingsTable>
+            <SettingRow
+              label="Password"
+              aside={
+                <Button variant="outline" size="sm" className="ml-auto" onClick={() => setDialog("password")}>
+                  Change
                 </Button>
-              )
-            }
-          >
-            <span className="flex min-w-0 items-center gap-2 px-2 text-sm">
-              <StatusDot tone={data.twoFactor.enabled ? "success" : "muted"} size="sm" />
-              {data.twoFactor.enabled ? (
-                <span className="truncate">
-                  On · authenticator app
-                  <span className="ml-2 font-mono text-xs text-muted-foreground">{data.twoFactor.recoveryCodesLeft} recovery codes left</span>
-                </span>
-              ) : (
-                <span className="truncate text-muted-foreground">Off — your password alone gets someone in.</span>
-              )}
-            </span>
-          </SettingRow>
-        </SettingsTable>
+              }
+            >
+              <span className="px-2 text-sm">
+                <span className="font-mono tracking-widest text-muted-foreground">••••••••••</span>
+                <span className="ml-3 text-muted-foreground">{data.passwordChangedAt ? `Changed ${formatRelativeTime(data.passwordChangedAt)}` : "Not set"}</span>
+              </span>
+            </SettingRow>
+            <SettingRow
+              label="Two-factor"
+              aside={
+                data.twoFactor.enabled ? (
+                  <span className="ml-auto flex gap-1.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={regenerate.isPending}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: "Make new recovery codes?",
+                          description: "Your current recovery codes stop working. Save the new ones somewhere safe.",
+                          confirmLabel: "Make new codes",
+                        })
+                        if (!ok) return
+                        regenerate.mutate(undefined, {
+                          onSuccess: (r) => setCodes(r.recoveryCodes),
+                          onError: (error) => notify.error(error, { title: "Couldn't make new codes" }),
+                        })
+                      }}
+                    >
+                      New recovery codes
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setDialog("disable")}>
+                      Turn off
+                    </Button>
+                  </span>
+                ) : (
+                  <Button size="sm" className="ml-auto" onClick={() => setDialog("setup")}>
+                    Turn on
+                  </Button>
+                )
+              }
+            >
+              <span className="flex min-w-0 items-center gap-2 px-2 text-sm">
+                <StatusDot tone={data.twoFactor.enabled ? "success" : "muted"} size="sm" />
+                {data.twoFactor.enabled ? (
+                  <span className="truncate">
+                    On · authenticator app
+                    <span className="ml-2 font-mono text-xs text-muted-foreground">{data.twoFactor.recoveryCodesLeft} recovery codes left</span>
+                  </span>
+                ) : (
+                  <span className="truncate text-muted-foreground">Off — your password alone gets someone in.</span>
+                )}
+              </span>
+            </SettingRow>
+          </SettingsTable>
+        </div>
       )}
 
       <ChangePasswordDialog open={dialog === "password"} onClose={() => setDialog(null)} />
@@ -137,6 +189,25 @@ function SignInSection() {
         </DialogContent>
       </Dialog>
     </PageSection>
+  )
+}
+
+function PasswordChecks({ control }: { control: ReturnType<typeof useZodForm<typeof passwordFormSchema>>["control"] }) {
+  const [current, next, confirm] = useWatch({ control, name: ["current", "next", "confirm"] })
+  const rules = [
+    { ok: (next?.length ?? 0) >= 10, label: "At least 10 characters" },
+    { ok: Boolean(next) && next !== current, label: "Different from current password" },
+    { ok: Boolean(next) && next === confirm, label: "Passwords match" },
+  ]
+  return (
+    <ul className="surface-sunken grid gap-1.5 rounded-xl px-3.5 py-2.5 text-xs">
+      {rules.map((r) => (
+        <li key={r.label} className={cn("flex items-center gap-2", r.ok ? "text-success" : "text-muted-foreground")}>
+          <Icon name={r.ok ? "check" : "minus"} size="xs" />
+          <span>{r.label}</span>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -164,8 +235,9 @@ function ChangePasswordDialog({ open, onClose }: { open: boolean; onClose: () =>
           }}
         >
           <SecretField control={form.control} name="current" label="Current password" autoComplete="current-password" copyable={false} required />
-          <SecretField control={form.control} name="next" label="New password" description="At least 10 characters. A few unrelated words work well." autoComplete="new-password" copyable={false} required />
-          <SecretField control={form.control} name="confirm" label="New password, again" autoComplete="new-password" copyable={false} required />
+          <SecretField control={form.control} name="next" label="New password" autoComplete="new-password" copyable={false} required />
+          <SecretField control={form.control} name="confirm" label="Confirm new password" autoComplete="new-password" copyable={false} required />
+          <PasswordChecks control={form.control} />
           <FormRootError />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={close}>
@@ -407,15 +479,19 @@ function SessionsSection() {
       }
     >
       {isPending ? (
-        <Skeleton className="h-56 rounded-xl" />
+        <Skeleton className="h-56 rounded-2xl" />
       ) : isError ? (
         <ErrorState size="compact" title="Sessions didn't load." onRetry={() => refetch()} />
+      ) : data.items.length === 0 ? (
+        <EmptyState size="compact" icon="monitor" title="No active sessions found." description="Sessions appear here as you sign in across devices." />
       ) : (
-        <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
-          {data.items.map((session) => (
-            <SessionRow key={session.id} session={session} />
-          ))}
-        </ul>
+        <div className="rounded-2xl border border-border/70 bg-card p-1.5">
+          <ul className="surface-raised divide-y divide-border/50 overflow-hidden rounded-xl">
+            {data.items.map((session) => (
+              <SessionRow key={session.id} session={session} />
+            ))}
+          </ul>
+        </div>
       )}
     </PageSection>
   )
@@ -435,7 +511,7 @@ function SessionRow({ session }: { session: Session }) {
           </span>
           {session.current && <span className="shrink-0 rounded-full border border-success/40 px-1.5 text-[0.625rem] font-medium text-success">This device</span>}
         </p>
-        <p className="truncate text-xs text-muted-foreground">
+        <p className="truncate text-xs text-muted-foreground" title={formatDate(session.createdAt.slice(0, 10))}>
           {session.location ?? "Unknown location"} · <span className="font-mono">{session.ip}</span> ·{" "}
           {session.current ? "active now" : `last active ${formatRelativeTime(session.lastActiveAt)}`}
         </p>
