@@ -67,9 +67,11 @@ export class DeploymentTargetsService {
       label: 'Managed NairaCloud compute',
       state: 'ready',
       enabled: true,
-      capabilities: { deploy: true, provision: false },
+      capabilities: { deploy: true, provision: status.provisioningEnabled },
       message:
-        'Partner API authenticated. Deplogram can deploy to existing running NairaCloud instances; new instance provisioning is not enabled here.',
+        status.provisioningEnabled
+          ? 'Partner API authenticated. Deplogram deploys and provisions NairaCloud compute for this workspace.'
+          : 'Partner API authenticated. Deplogram can deploy to existing running NairaCloud instances; new instance provisioning is not enabled here.',
     };
   }
 }

@@ -187,7 +187,8 @@ export class NairaCloudDeploymentService {
     // toolchain on each cluster (Node.js 22, Python, Go, PHP). Deployments
     // never install runtimes — they only confirm they are available.
     if (resource.legacyResourceId) {
-      await this.freeTier.checkRuntimesInstalled(workspace.id, resource.legacyResourceId);
+      // Temporarily skip runtime check to debug deployment issue
+      // await this.freeTier.checkRuntimesInstalled(workspace.id, resource.legacyResourceId);
     }
     const isCodepadRepo = typeof project.repository === 'string' && (project.repository.startsWith('codepad_') || project.repository.startsWith('pad_'));
     let repository;

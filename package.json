@@ -14,6 +14,8 @@
     "start": "npm --prefix frontend run start",
     "start:api": "npm --prefix backend run start:prod",
     "test": "npm --prefix backend test",
-    "lint": "npm --prefix backend run lint"
+    "lint": "npm --prefix backend run lint",
+    "dev:admin": "npm --prefix admin run dev:admin",
+    "build:admin": "npm --prefix admin run build:admin"
   }
 }

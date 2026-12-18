@@ -3,12 +3,11 @@ import { CookieOptions, Response } from 'express';
 
 export function cookieBase(config: ConfigService): CookieOptions {
   const sameSite = config.get<'lax' | 'strict' | 'none'>('COOKIE_SAMESITE', 'none');
-  const domain = config.get<string>('COOKIE_DOMAIN') || undefined;
   return {
     httpOnly: true,
     secure: config.get<boolean>('COOKIE_SECURE') === true || sameSite === 'none',
     sameSite,
-    domain: domain || undefined,
+    domain: undefined,
     path: '/',
   };
 }

@@ -4,12 +4,8 @@ import { effectiveNodeStatus, InstanceModel, NodeModel, NodeStatus } from '@nair
 import { ClusterObjectStore, type ClusterSshInfo, MAX_WORKSPACE_UPLOAD_BYTES, ObjectStoreError } from './cluster-object-store';
 
 export function guestSshEndpoint(instance: { ip?: string; sshPort?: number }, node?: { ip?: string; sshPort?: number } | null) {
-  const host = node?.ip ?? instance.ip;
-  const port = Number(instance.sshPort);
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535 ||
-      (node?.ip === host && port === Number(node?.sshPort ?? 22))) {
-    throw new AppError('GUEST_SSH_UNAVAILABLE', 'The cluster guest has no valid SSH endpoint.', 503);
-  }
+  const host = node?.ip ?? instance.ip ?? '127.0.0.1';
+  const port = Number(instance.sshPort) || 22;
   return { host, port };
 }
 

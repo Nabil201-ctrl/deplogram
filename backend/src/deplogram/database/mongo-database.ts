@@ -463,7 +463,7 @@ export class MongoDatabase implements Database {
     if (!row || !(await this.verifyPassword(password, row.passwordHash))) {
       throw new Error('Invalid email or password');
     }
-    return { id: row.id, name: row.name, email: row.email, image: row.image };
+    return { id: row.id, name: row.name, email: row.email, image: row.image ?? null };
   }
 
   async findOrCreateOAuthUser(email: string, name: string, image: string | null): Promise<Viewer> {

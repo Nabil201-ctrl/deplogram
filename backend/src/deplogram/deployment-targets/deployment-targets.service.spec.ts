@@ -53,6 +53,22 @@ describe('DeploymentTargetsService', () => {
     });
   });
 
+  it('enables provisioning when the partner API reports provisioning enabled', async () => {
+    const result = await serviceWithStatus({
+      configured: true,
+      reachable: true,
+      message: 'NairaCloud partner API is reachable.',
+      provisioningEnabled: true,
+    }).providers();
+
+    expect(result.providers[1]).toMatchObject({
+      provider: 'nairacloud',
+      state: 'ready',
+      enabled: true,
+      capabilities: { deploy: true, provision: true },
+    });
+  });
+
   it('does not enable deployment when the configured partner API is unreachable', async () => {
     const result = await serviceWithStatus({
       configured: true,

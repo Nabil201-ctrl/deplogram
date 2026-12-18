@@ -2,11 +2,11 @@ import { Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
-import { createHmac, randomBytes } from 'crypto';
+import { createHash, createHmac, randomBytes } from 'crypto';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { JOBS, QUEUES, aes256GcmDecrypt, aes256GcmEncrypt } from '@nairacloud/common';
-import { NodeModel, NodeStatus } from '@nairacloud/mongoose';
+import { AgentReleaseModel, NodeModel, NodeStatus } from '@nairacloud/mongoose';
 import { RealtimePublisher } from '../../realtime/realtime.publisher';
 import { AlertsService } from '../../alerts/alerts.service';
 import { SshSession, type ExecResult, type SshLiveEvent } from './ssh-executor';
@@ -593,6 +593,7 @@ export class NodeOnboardingProcessor extends WorkerHost {
     };
 
     try {
+      const agent = await this.resolveAgentBinary();
       const encKey = this.config.get<string>('ONBOARD_ENC_KEY', '');
       const password = node.sshPasswordEnc
         ? aes256GcmDecrypt(node.sshPasswordEnc, encKey)
@@ -630,6 +631,13 @@ export class NodeOnboardingProcessor extends WorkerHost {
         timeoutMs: 30_000,
       });
       this.publish(node, host, { step: 'connected' });
+
+      if (agent.uploaded) {
+        const architecture = (await mustExec('uname -m')).trim();
+        if (architecture !== 'x86_64' && architecture !== 'amd64') {
+          throw new Error(`The active agent release supports linux/amd64, but this server reports ${architecture}`);
+        }
+      }
 
       // Ensure the node's public key is in authorized_keys (idempotent) so
       // password-less worker SSH keeps working after onboard.
@@ -676,10 +684,10 @@ export class NodeOnboardingProcessor extends WorkerHost {
       await this.ensureSwap(exec, mustExec);
       // ACME-safe Caddy helper + open 80/443/8443 when UFW is active (Docker + Incus).
       await this.installNodeEdgeHelpers(session, exec, mustExec);
-      const binary = this.resolveAgentBinary();
       await mustExec('mkdir -p /opt/nairacloud /var/lib/nairacloud');
       await mustExec(`printf '%s\n' '${runtime}' > /var/lib/nairacloud/runtime`);
-      await session.writeFile('/opt/nairacloud/node-agent', binary);
+      await session.writeFile('/opt/nairacloud/node-agent', agent.binary);
+      await mustExec(`echo '${agent.sha256}  /opt/nairacloud/node-agent' | sha256sum -c -`);
       await mustExec(
         'install -m 0755 /opt/nairacloud/node-agent /usr/local/bin/nairacloud-node-agent',
       );
@@ -842,6 +850,11 @@ export class NodeOnboardingProcessor extends WorkerHost {
         }
       }
 
+      this.publish(node, host, { step: 'output', out: 'Testing agent health and authenticated capacity after setup…' });
+      await this.waitForAgentReady(exec, agentPort, Math.max(healthDeadline, 90_000), agentHmacSecret);
+      log.push({ at: new Date().toISOString(), stage: 'onboard', cmd: 'Agent health and authenticated capacity', out: 'Both checks passed', code: 0 });
+      this.publish(node, host, { step: 'output', out: 'Agent health and authenticated capacity checks passed.' });
+
       const nodeNow = await NodeModel.findOne({ _id: node.id });
       const keepStatus =
         nodeNow?.status === NodeStatus.PROVISIONING || nodeNow?.status === NodeStatus.FAILED
@@ -857,7 +870,7 @@ export class NodeOnboardingProcessor extends WorkerHost {
             agentHmacSecret: encKey
               ? aes256GcmEncrypt(agentHmacSecret, encKey)
               : node.agentHmacSecret,
-            agentVersion: AGENT_VERSION,
+            agentVersion: agent.version,
             hostname: hostname || null,
             onboardedAt: new Date(),
             onboardError: null,
@@ -877,7 +890,7 @@ export class NodeOnboardingProcessor extends WorkerHost {
         totalCpu: node.totalCpu,
         totalRamMb: node.totalRamMb,
         totalStorageGb: node.totalStorageGb,
-        agentVersion: AGENT_VERSION,
+        agentVersion: agent.version,
         sshPort: node.sshPort,
         commandLog: pushCommandLog(node.commandLog, ...log).slice(-50),
       });
@@ -963,7 +976,15 @@ export class NodeOnboardingProcessor extends WorkerHost {
     this.publish(node, host, { step: 'ai-hold', cmd, aiReason: ev.reason });
   }
 
-  private resolveAgentBinary(): Buffer {
+  private async resolveAgentBinary(): Promise<{ binary: Buffer; version: string; sha256: string; uploaded: boolean }> {
+    const release = await AgentReleaseModel.findOne({ active: true }).select('data sha256 version');
+    if (release) {
+      const binary = release.data as unknown as Buffer | undefined;
+      if (!binary?.length || createHash('sha256').update(binary).digest('hex') !== release.sha256) {
+        throw new Error('The active agent release is missing or failed its SHA-256 integrity check');
+      }
+      return { binary, version: release.version, sha256: release.sha256, uploaded: true };
+    }
     const candidates = [
       this.config.get<string>('NODE_AGENT_BINARY_PATH') ?? '',
       '/usr/local/bin/nairacloud-node-agent',
@@ -971,10 +992,13 @@ export class NodeOnboardingProcessor extends WorkerHost {
       join(process.cwd(), 'backend/apps/node-agent/bin/node-agent'),
     ].filter(Boolean);
     for (const p of candidates) {
-      if (existsSync(p)) return readFileSync(p);
+      if (existsSync(p)) {
+        const binary = readFileSync(p);
+        return { binary, version: AGENT_VERSION, sha256: createHash('sha256').update(binary).digest('hex'), uploaded: false };
+      }
     }
     throw new Error(
-      `node-agent binary not found (tried: ${candidates.join(', ')}). Rebuild the backend image with the agent payload.`,
+      `No active agent release or local node-agent binary found (tried: ${candidates.join(', ')}). Upload and activate a release in the admin dashboard.`,
     );
   }
 

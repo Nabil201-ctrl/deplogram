@@ -2073,10 +2073,20 @@ func (d *DockerRuntime) quotaMount() string {
 	// (on the XFS data-root with project quotas). The containerd snapshotter
 	// may live on a different filesystem — check the XFS-backed path first so
 	// per-instance disk quotas are enforced on the right filesystem.
-	for _, p := range []string{
+	candidates := []string{}
+	// Query Docker for its data root first so custom locations (e.g. XFS loop
+	// device) are found before ext4 fallback paths.
+	if out, err := exec.Command("docker", "info", "--format", "{{.DockerRootDir}}").Output(); err == nil {
+		rootDir := strings.TrimSpace(string(out))
+		if rootDir != "" {
+			candidates = append(candidates, filepath.Join(rootDir, "overlay2"))
+		}
+	}
+	candidates = append(candidates,
 		"/var/lib/docker/overlay2",
 		"/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs",
-	} {
+	)
+	for _, p := range candidates {
 		if _, err := os.Stat(p); err != nil {
 			continue
 		}

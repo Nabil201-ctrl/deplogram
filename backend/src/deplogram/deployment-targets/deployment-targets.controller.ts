@@ -16,8 +16,8 @@ export class DeploymentTargetsController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'List deployment providers and their current integration readiness',
-    description:
-      'Reports capabilities backed by the authenticated NairaCloud partner API. Deployment to existing instances is enabled when credentials are valid; provisioning remains disabled.',
+      description:
+        'Reports capabilities backed by the authenticated NairaCloud partner API. Deployment to existing instances is enabled when credentials are valid; provisioning is enabled when the partner API reports it as available.',
   })
   @ApiResponse({ status: 200, description: 'Provider readiness', type: Object })
   @ApiResponse({ status: 401, description: 'No signed-in user' })

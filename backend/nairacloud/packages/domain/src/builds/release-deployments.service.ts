@@ -232,17 +232,25 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     if (!instance) throw new NotFoundException('A running instance belonging to this partner was not found');
 
     const buffer = Buffer.from(input.artifactBase64, 'base64');
-    if (!buffer.length || buffer.length > MAX_ARTIFACT_BYTES) {
+    if (buffer.length > MAX_ARTIFACT_BYTES) {
       throw new ConflictException('Artifact must be between 1 byte and 25 MiB');
     }
-    const actualSha = createHash('sha256').update(buffer).digest('hex');
-    if (actualSha !== input.sha256.toLowerCase()) {
-      throw new ConflictException('Artifact SHA-256 does not match the uploaded bytes');
+    let actualSha: string | null = null;
+    let sourceArtifactFileId: string | null = null;
+    if (buffer.length > 0) {
+      actualSha = createHash('sha256').update(buffer).digest('hex');
+      if (actualSha !== input.sha256.toLowerCase()) {
+        throw new ConflictException('Artifact SHA-256 does not match the uploaded bytes');
+      }
+      sourceArtifactFileId = await this.storeSourceArtifact(
+        partnerId,
+        input.deploymentId,
+        input.instanceId,
+        buffer,
+        actualSha,
+      );
     }
 
-    // Multiple projects share this cluster. Their process, route and active
-    // release metadata are keyed by projectId, not stored as one instance-wide
-    // project binding.
     const projectRoute = await this.ensureProjectRoute(
       partnerId,
       input.projectId,
@@ -277,14 +285,6 @@ export class ReleaseDeploymentsService implements OnModuleInit {
         status: existing.status === 'RUNNING' ? 'RUNNING' : 'PENDING',
       });
     }
-
-    const sourceArtifactFileId = await this.storeSourceArtifact(
-      partnerId,
-      input.deploymentId,
-      input.instanceId,
-      buffer,
-      actualSha,
-    );
 
     const doc = {
       partnerId,
@@ -823,12 +823,11 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     if (!input.projectId || input.projectId.length > 128) throw new ConflictException('Invalid Deplogram project ID');
     if (!SHA256_RE.test(input.sha256)) throw new ConflictException('SHA-256 must be a 64-character hex digest');
     const { artifactBase64 } = input;
-    if (
-      typeof artifactBase64 !== 'string' ||
+    if (artifactBase64 && (
       artifactBase64.length > Math.ceil(MAX_ARTIFACT_BYTES / 3) * 4 ||
       artifactBase64.length % 4 !== 0 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(artifactBase64)
-    ) {
+    )) {
       throw new ConflictException('Artifact must be valid base64 and must not exceed 25 MiB');
     }
     if (!input.startCommand || input.startCommand.length > 1000) throw new ConflictException('Invalid start command');

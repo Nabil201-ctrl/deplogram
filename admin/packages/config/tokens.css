@@ -1,0 +1,189 @@
+/*
+ * Hallmark · theme: NairaCloud workbench · posture: restrained · typography: IBM Plex Sans with IBM Plex Mono for hostnames and figures · motion: quiet
+ * Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V3 · weakest: V, the old shell repeated a generic admin template; the ledger now leads with the customer's actual fleet
+ */
+:root {
+  color-scheme: dark;
+  /* Paper and surfaces — dark, tinted toward the signal green. */
+  --bg: #000000;
+  --sidebar: #000000;
+  --topnav: #000000;
+  --main: #000000;
+  --card: oklch(18% 0.009 170);
+  --surface: oklch(21% 0.011 170);
+  --surface-secondary: oklch(21% 0.011 170);
+  --surface-hover: oklch(24.5% 0.012 170);
+  --nav-active: oklch(25% 0.034 170);
+  --nav-hover: oklch(19.5% 0.012 170);
+  --control: oklch(19% 0.009 170);
+  --control-active: oklch(25% 0.012 170);
+  --segment: oklch(17% 0.008 170);
+  --segment-active: oklch(25% 0.034 170);
+  --ring-track: oklch(30% 0.012 170);
+  --mobile-nav: #000000;
+
+  /* Rules — hairlines, not boxes. */
+  --border: oklch(72% 0.012 170 / 0.16);
+  --border-hover: oklch(76% 0.014 170 / 0.26);
+  --border-subtle: oklch(72% 0.012 170 / 0.1);
+  --border-faint: oklch(72% 0.012 170 / 0.06);
+  --border-control: oklch(48% 0.015 170);
+  --border-segment: oklch(40% 0.014 170);
+  --border-secondary: oklch(34% 0.013 170);
+
+  /* Ink */
+  --text: oklch(96% 0.006 170);
+  --text-secondary: oklch(82% 0.012 170);
+  --text-muted: oklch(70% 0.012 170);
+  --muted: oklch(70% 0.012 170);
+  --text-disabled: oklch(58% 0.01 170);
+  --text-axis: oklch(55% 0.01 170);
+  --text-hover: oklch(90% 0.008 170);
+
+  /* Signal — green is a signal, never a decorative wash. */
+  --accent: oklch(79% 0.13 170);
+  --accent-hover: oklch(85% 0.12 170);
+  --accent-fg: oklch(17% 0.02 170);
+  --accent-ink: var(--accent-fg);
+
+  /* Semantic */
+  --danger: oklch(70% 0.17 25);
+  --warning: oklch(80% 0.14 85);
+  --info: oklch(72% 0.11 245);
+  --success: var(--accent);
+
+  /*
+   * shadcn/ui semantic roles — aliases only, never new colors.
+   * Primary CTA is light ink on dark surfaces; green stays a signal.
+   */
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card-foreground: var(--text);
+  --popover: var(--control);
+  --popover-foreground: var(--text);
+  --primary: var(--text);
+  --primary-foreground: var(--bg);
+  --secondary: var(--surface);
+  --secondary-foreground: var(--text);
+  --muted-foreground: var(--text-muted);
+  --destructive: var(--danger);
+  --destructive-foreground: var(--bg);
+  --input: var(--border-control);
+  --ring: var(--accent);
+
+  /* Type */
+  --text-caption: 0.75rem;
+  --text-label: 0.8125rem;
+  --text-body: 1rem;
+  --text-title: 1.25rem;
+  --text-section: 1.625rem;
+  --text-page: 2rem;
+
+  /* Spacing */
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+
+  /* Radius — one recipe per nesting level. */
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius-mobile-nav: 14px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  /* Depth */
+  --shadow-raised: 0 1px 2px oklch(8% 0.01 170 / 0.28);
+  --shadow-pop: 0 12px 32px oklch(8% 0.01 170 / 0.38);
+}
+
+
+/* Light appearance — shared by the marketing site, customer dashboard and admin console. */
+.light {
+  color-scheme: light;
+  --bg: #f5f7f6;
+  --sidebar: #ffffff;
+  --topnav: #ffffff;
+  --main: #f5f7f6;
+  --card: #ffffff;
+  --surface: #ffffff;
+  --surface-secondary: #f8faf9;
+  --surface-hover: #eef2ef;
+  --nav-active: #e8f5ed;
+  --nav-hover: #f1f5f2;
+  --control: #ffffff;
+  --control-active: #edf3ef;
+  --segment: #f1f4f2;
+  --segment-active: #e4f2e9;
+  --ring-track: #dce5df;
+  --mobile-nav: #ffffff;
+
+  --border: #dce4de;
+  --border-hover: #c4d1c8;
+  --border-subtle: #e7ece8;
+  --border-faint: #eef2ef;
+  --border-control: #cbd6ce;
+  --border-segment: #d3ddd6;
+  --border-secondary: #dce4de;
+
+  --text: #17221b;
+  --text-secondary: #425148;
+  --text-muted: #64736a;
+  --muted: #64736a;
+  --text-disabled: #9aa69e;
+  --text-axis: #7b8980;
+  --text-hover: #101a14;
+
+  --accent: #16834a;
+  --accent-hover: #116b3b;
+  --accent-fg: #ffffff;
+  --accent-ink: #116b3b;
+
+  --danger: #c43d42;
+  --warning: #9a650c;
+  --info: #2563a6;
+  --success: #16834a;
+
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card-foreground: var(--text);
+  --popover: #ffffff;
+  --popover-foreground: var(--text);
+  --primary: var(--text);
+  --primary-foreground: #ffffff;
+  --secondary: var(--surface);
+  --secondary-foreground: var(--text);
+  --muted-foreground: var(--text-muted);
+  --destructive: var(--danger);
+  --destructive-foreground: #ffffff;
+  --input: var(--border-control);
+  --ring: var(--accent);
+
+  --shadow-raised: 0 1px 3px rgb(20 40 28 / 0.08);
+  --shadow-pop: 0 12px 32px rgb(20 40 28 / 0.14);
+}
+
+/* The customer app and marketing share one palette. */
+.marketing,
+.dashboard {
+  --background: var(--bg);
+  --popover: var(--control);
+  --primary-foreground: var(--bg);
+  --secondary: var(--surface);
+  --muted-foreground: var(--text-muted);
+  --destructive-foreground: var(--bg);
+  --input: var(--border-control);
+}
