@@ -99,10 +99,18 @@ export interface Viewer {
   image: string | null;
 }
 
+export interface AccountPreferenceMessage {
+  id: string;
+  text: string;
+  type: 'info' | 'warning' | 'error';
+  createdAt: string;
+}
+
 export interface AccountPreferences {
   defaultRuntime: string;
   deploymentEmails: boolean;
   productUpdates: boolean;
+  messages: AccountPreferenceMessage[];
 }
 
 export interface AccountSettings {

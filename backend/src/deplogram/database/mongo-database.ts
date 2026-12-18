@@ -30,6 +30,7 @@ import { detectGitHubRuntime, detectRuntime, emptyDetection, normalizeRootDirect
 import type { DetectableFile } from '../git/runtime-detection.js';
 import {
   AccountPreferences,
+  AccountPreferenceMessage,
   AccountSettings,
   ActivityEvent,
   ActivityPage,
@@ -454,6 +455,18 @@ export class MongoDatabase implements Database {
     };
     await this.collection('users').insertOne(user);
     await this.ensurePersonalWorkspace(id, id, now);
+
+    // Welcome message: warn when no compute is available system-wide
+    const runningNodes = await this.collection('infrastructureResources')
+      .find({ kind: 'node', status: 'running' })
+      .toArray();
+    if (runningNodes.length === 0) {
+      await this.addUserMessage(id, {
+        text: "No compute is available yet. Your deployments will be queued until a compute node is provisioned.",
+        type: 'warning',
+      });
+    }
+
     const viewer: Viewer = { id, name: input.name.trim(), email, image: null };
     return this.createSessionAuth(id, input.name.trim(), email, null);
   }
@@ -518,11 +531,49 @@ export class MongoDatabase implements Database {
   async preferencesOf(userId: string): Promise<AccountPreferences> {
     let doc = await this.collection('preferences').findOne({ userId });
     if (!doc) {
-      const prefs: AccountPreferences = { defaultRuntime: 'nextjs', deploymentEmails: true, productUpdates: true };
+      const prefs: AccountPreferences = {
+        defaultRuntime: 'nextjs',
+        deploymentEmails: true,
+        productUpdates: true,
+        messages: [],
+      };
       await this.collection('preferences').insertOne({ _id: newId('pref'), userId, ...prefs } as any);
       return prefs;
     }
-    return { defaultRuntime: doc.defaultRuntime, deploymentEmails: doc.deploymentEmails, productUpdates: doc.productUpdates };
+    return {
+      defaultRuntime: doc.defaultRuntime,
+      deploymentEmails: doc.deploymentEmails,
+      productUpdates: doc.productUpdates,
+      messages: doc.messages ?? [],
+    };
+  }
+
+  async getUserMessages(userId: string): Promise<AccountPreferenceMessage[]> {
+    const prefs = await this.preferencesOf(userId);
+    return prefs.messages;
+  }
+
+  async addUserMessage(userId: string, message: Omit<AccountPreferenceMessage, 'id' | 'createdAt'>): Promise<void> {
+    const prefs = await this.collection('preferences').findOne({ userId });
+    const newMessage: AccountPreferenceMessage = {
+      id: newId('msg'),
+      ...message,
+      createdAt: isoNow(),
+    };
+    const messages = [...(prefs?.messages ?? []), newMessage];
+    if (prefs) {
+      await this.collection('preferences').updateOne({ userId }, { $set: { messages } });
+    } else {
+      await this.collection('preferences').insertOne({
+        _id: newId('pref'),
+        userId,
+        defaultRuntime: 'nextjs',
+        deploymentEmails: true,
+        productUpdates: true,
+        messages,
+      } as any);
+    }
+    return;
   }
 
   async getAccountSettings(userId: string): Promise<AccountSettings> {
@@ -536,6 +587,7 @@ export class MongoDatabase implements Database {
         defaultRuntime: preferences.defaultRuntime,
         deploymentEmails: preferences.deploymentEmails,
         productUpdates: preferences.productUpdates,
+        messages: preferences.messages,
       },
     };
   }
@@ -548,7 +600,7 @@ export class MongoDatabase implements Database {
     if (prefs) {
       await this.collection('preferences').updateOne(
         { userId },
-        { $set: { defaultRuntime: settings.preferences.defaultRuntime, deploymentEmails: settings.preferences.deploymentEmails, productUpdates: settings.preferences.productUpdates } }
+        { $set: { defaultRuntime: settings.preferences.defaultRuntime, deploymentEmails: settings.preferences.deploymentEmails, productUpdates: settings.preferences.productUpdates, messages: settings.preferences.messages } }
       );
     } else {
       await this.collection('preferences').insertOne({
@@ -557,6 +609,7 @@ export class MongoDatabase implements Database {
         defaultRuntime: settings.preferences.defaultRuntime,
         deploymentEmails: settings.preferences.deploymentEmails,
         productUpdates: settings.preferences.productUpdates,
+        messages: settings.preferences.messages,
       } as any);
     }
     return;
@@ -1415,6 +1468,11 @@ export class MongoDatabase implements Database {
   async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
     const row = await this.collection('infrastructureResources').findOne({ _id: id, workspaceId });
     return row ? this.mapInfrastructureResource(row) : undefined;
+  }
+
+  async hasRunningNodes(): Promise<boolean> {
+    const count = await this.collection('infrastructureResources').countDocuments({ kind: 'node', status: 'running' });
+    return count > 0;
   }
 
   private mapInfrastructureResource(row: any): import('./database.js').InfrastructureResource {

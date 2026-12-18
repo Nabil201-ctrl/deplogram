@@ -575,7 +575,7 @@ export class PostgresDatabase {
       [userId],
     );
     if (rows.length === 0) {
-      const prefs: AccountPreferences = { defaultRuntime: 'nextjs', deploymentEmails: true, productUpdates: true };
+      const prefs: AccountPreferences = { defaultRuntime: 'nextjs', deploymentEmails: true, productUpdates: true, messages: [] };
       await this.pool.query(
         'INSERT INTO preferences (user_id, default_runtime, deployment_emails, product_updates) VALUES ($1,$2,$3,$4)',
         [userId, prefs.defaultRuntime, prefs.deploymentEmails, prefs.productUpdates],
@@ -583,7 +583,7 @@ export class PostgresDatabase {
       return prefs;
     }
     const r = rows[0];
-    return { defaultRuntime: r.default_runtime, deploymentEmails: r.deployment_emails, productUpdates: r.product_updates };
+    return { defaultRuntime: r.default_runtime, deploymentEmails: r.deployment_emails, productUpdates: r.product_updates, messages: [] };
   }
 
   async getAccountSettings(userId: string): Promise<AccountSettings> {

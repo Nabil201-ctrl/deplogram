@@ -4,6 +4,7 @@ import * as React from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useWatch } from "react-hook-form"
+import { z } from "zod"
 
 import { cn } from "@/lib/utils"
 import { Icon } from "@/components/shared/icon"
@@ -14,8 +15,35 @@ import { RepoList } from "@/features/deploy/components/repo-list"
 import { DeployConfig } from "@/features/deploy/components/deploy-config"
 import { deploymentHref } from "@/features/deployments/components/use-deployment-actions"
 import { notify } from "@/components/feedback"
+import { apiFetch } from "@/lib/api-client"
 import { Form, UnsavedChangesGuard, useFormDraft, useZodForm } from "@/components/forms"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+
+const messageSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  type: z.enum(["info", "warning", "error"]),
+  createdAt: z.string(),
+})
+const messagesSchema = z.array(messageSchema)
+type UserMessage = z.infer<typeof messageSchema>
+
+const provisionClusterResponseSchema = z.object({
+  cluster: z.null().or(z.object({
+    id: z.string(),
+    workspaceId: z.string(),
+    kind: z.string(),
+    name: z.string(),
+    status: z.string(),
+    provider: z.string(),
+    createdAt: z.string(),
+  })),
+  hasCompute: z.boolean(),
+})
+
+/** A runtime's documented defaults, minus placeholders like "—" or "CMD from Dockerfile". */
 
 /** A runtime's documented defaults, minus placeholders like "—" or "CMD from Dockerfile". */
 function runtimeDefaults(runtimeId: string) {
@@ -98,6 +126,50 @@ export function NewDeployment() {
   const branches = useBranches(values.repositoryId || undefined)
   const detection = useDetection(values.repositoryId || undefined, values.branch || undefined, values.rootDirectory || "")
   const create = useCreateProject()
+
+  // ── Welcome messages & compute provisioning ─────────────────────────────────────
+  const [messages, setMessages] = React.useState<UserMessage[]>([])
+  const [provisioning, setProvisioning] = React.useState(false)
+  const [provisioned, setProvisioned] = React.useState(false)
+
+  // Fetch user messages (welcome/warning messages) on mount
+  React.useEffect(() => {
+    void (async () => {
+      try {
+        const settings = await apiFetch<{ preferences: { messages: UserMessage[] } }>("/v1/me/settings", {
+          method: "GET",
+          schema: z.object({
+            preferences: z.object({ messages: messagesSchema }),
+          }),
+        })
+        setMessages(settings.preferences.messages)
+      } catch {
+        // settings endpoint may not include messages yet; silently continue
+      }
+    })()
+  }, [])
+
+  // Auto-provision a cluster when compute is available (only once per page load)
+  React.useEffect(() => {
+    let didProvision = false
+    void (async () => {
+      if (provisioned || didProvision) return
+      try {
+        const result = await apiFetch<{ cluster: { id: string } | null; hasCompute: boolean }>("/v1/workspace/provision-cluster", {
+          method: "POST",
+          schema: provisionClusterResponseSchema,
+        })
+        didProvision = true
+        setProvisioned(true)
+        if (result.hasCompute && result.cluster) {
+          notify.info("Compute cluster ready", { description: "Your workspace now has compute available for deployments." })
+        }
+      } catch {
+        // No compute available yet — deployments will be queued until a node is provisioned
+      }
+    })()
+    return () => { didProvision = true }
+  }, [provisioned])
 
   // ── Choosing / clearing a repository ──────────────────────────────────────────────
   const autoName = React.useRef("")
@@ -206,6 +278,19 @@ export function NewDeployment() {
 
   return (
     <Form form={form} onSubmit={onSubmit} className="grid min-w-0 grid-cols-1 gap-5">
+      {messages.length > 0 && (
+        <div className="grid gap-3">
+          {messages.map((msg) => (
+            <Alert
+              key={msg.id}
+              variant={msg.type === "error" ? "destructive" : "default"}
+              className="rounded-xl border border-border/60"
+            >
+              <AlertDescription>{msg.text}</AlertDescription>
+            </Alert>
+          ))}
+        </div>
+      )}
       <DeploymentSteps selected={Boolean(repository) || awaitingSelectedRepo} submitting={form.formState.isSubmitting} />
       {awaitingSelectedRepo ? (
         <ConfigSkeleton />

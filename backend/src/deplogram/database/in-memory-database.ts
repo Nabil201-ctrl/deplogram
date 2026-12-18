@@ -17,6 +17,7 @@ import type { CodePad, CodePadFile, CodePadSummary } from './database.js';
 import { detectRuntime, emptyDetection, normalizeRootDirectory } from '../git/runtime-detection.js';
 import {
   AccountPreferences,
+  AccountPreferenceMessage,
   AccountSettings,
   ActivityEvent,
   ActivityPage,
@@ -364,6 +365,7 @@ export class InMemoryDatabase implements Database {
         defaultRuntime: 'nextjs',
         deploymentEmails: true,
         productUpdates: true,
+        messages: [],
       };
       this.preferences.set(userId, preferences);
     }
@@ -381,6 +383,7 @@ export class InMemoryDatabase implements Database {
         defaultRuntime: preferences.defaultRuntime,
         deploymentEmails: preferences.deploymentEmails,
         productUpdates: preferences.productUpdates,
+        messages: preferences.messages,
       },
     };
   }
@@ -393,6 +396,7 @@ export class InMemoryDatabase implements Database {
     preferences.defaultRuntime = settings.preferences.defaultRuntime;
     preferences.deploymentEmails = settings.preferences.deploymentEmails;
     preferences.productUpdates = settings.preferences.productUpdates;
+    preferences.messages = settings.preferences.messages;
   }
 
   // ── security / two-factor / notifications ────────────────────────────────────
@@ -1148,6 +1152,39 @@ export class InMemoryDatabase implements Database {
 
   async deleteNairaCloudConnection(userId: string): Promise<void> {
     this.nairaCloudConnections.delete(userId);
+  }
+
+  // ── user messages ─────────────────────────────────────────────────────────────
+
+  async getUserMessages(userId: string): Promise<AccountPreferenceMessage[]> {
+    const prefs = this.preferences.get(userId);
+    return prefs?.messages ?? [];
+  }
+
+  async addUserMessage(userId: string, message: Omit<AccountPreferenceMessage, 'id' | 'createdAt'>): Promise<void> {
+    const existing = this.preferences.get(userId);
+    const newMessage: AccountPreferenceMessage = {
+      id: newId('msg'),
+      ...message,
+      createdAt: new Date().toISOString(),
+    };
+    if (existing) {
+      existing.messages = [...existing.messages, newMessage];
+      this.preferences.set(userId, existing);
+    } else {
+      this.preferences.set(userId, {
+        defaultRuntime: 'nextjs',
+        deploymentEmails: true,
+        productUpdates: true,
+        messages: [newMessage],
+      });
+    }
+  }
+
+  // ── compute availability ──────────────────────────────────────────────────────
+
+  async hasRunningNodes(): Promise<boolean> {
+    return [...this.infrastructureResources.values()].some((r) => r.kind === 'node' && r.status === 'running');
   }
 
   async createInfrastructureSshKey(input: Omit<import('./database.js').InfrastructureSshKey, 'id' | 'createdAt'>): Promise<import('./database.js').InfrastructureSshKey> {

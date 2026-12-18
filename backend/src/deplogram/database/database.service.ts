@@ -13,7 +13,7 @@ import { Injectable, OnModuleInit, Logger, Inject, forwardRef } from '@nestjs/co
 import { Database, type CodePadMetrics } from './database.js';
 import { MongoDatabase } from './mongo-database.js';
 import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
-import type { GitDirectoryEntry } from '../types.js';
+import type { GitDirectoryEntry, AccountPreferenceMessage } from '../types.js';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit {
@@ -612,6 +612,21 @@ export class DatabaseService implements OnModuleInit {
   }
   deleteNairaCloudConnection(userId: string): Promise<void> {
     return this.db.deleteNairaCloudConnection(userId);
+  }
+
+  // ── compute availability ──────────────────────────────────────────────────────
+
+  async hasRunningNodes(): Promise<boolean> {
+    return this.db.hasRunningNodes();
+  }
+
+  // ── user messages ─────────────────────────────────────────────────────────────
+
+  getUserMessages(userId: string): Promise<import('../types.js').AccountPreferenceMessage[]> {
+    return this.db.getUserMessages(userId);
+  }
+  addUserMessage(userId: string, message: Omit<import('../types.js').AccountPreferenceMessage, 'id' | 'createdAt'>): Promise<void> {
+    return this.db.addUserMessage(userId, message);
   }
 
   // ── APIs ─────────────────────────────────────────────────────────────────────

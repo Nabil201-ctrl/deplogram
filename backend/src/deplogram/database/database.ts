@@ -10,6 +10,7 @@
  */
 import type {
   AccountPreferences,
+  AccountPreferenceMessage,
   AccountSettings,
   ActivityEvent,
   ActivityPage,
@@ -574,6 +575,15 @@ export abstract class Database {
   abstract saveNairaCloudConnection(connection: EncryptedProviderConnection): Promise<void>;
   abstract getNairaCloudConnection(userId: string): Promise<EncryptedProviderConnection | undefined>;
   abstract deleteNairaCloudConnection(userId: string): Promise<void>;
+
+  // ── compute availability ──────────────────────────────────────────────────────
+
+  abstract hasRunningNodes(): Promise<boolean>;
+
+  // ── user messages ─────────────────────────────────────────────────────────────
+
+  abstract getUserMessages(userId: string): Promise<AccountPreferenceMessage[]>;
+  abstract addUserMessage(userId: string, message: Omit<AccountPreferenceMessage, 'id' | 'createdAt'>): Promise<void>;
 
   // ── APIs ─────────────────────────────────────────────────────────────────────
 
