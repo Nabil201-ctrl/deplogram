@@ -41,10 +41,13 @@ describe('runtimeBootstrapScript', () => {
 });
 
 describe('runtimeBootstrapCommand', () => {
-  it('runs the script through a login bash shell', () => {
+  it('ships the script base64-encoded so the exec wrapper cannot alter it', () => {
     const command = runtimeBootstrapCommand();
-    expect(command.startsWith('/bin/bash -lc ')).toBe(true);
-    expect(command).toContain('deb.nodesource.com');
+    expect(command).toMatch(/^printf %s [A-Za-z0-9+/=]+ \| base64 -d \| \/bin\/bash -l$/);
+    expect(command).not.toContain('\n');
+    expect(command).not.toContain('$');
+    const encoded = command.split(' ')[2];
+    expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe(runtimeBootstrapScript());
   });
 });
 

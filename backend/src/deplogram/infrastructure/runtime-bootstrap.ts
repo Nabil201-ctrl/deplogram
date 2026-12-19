@@ -85,7 +85,15 @@ php --version | head -n 1
 `;
 }
 
-/** Command sent through the NairaCloud platform exec API. */
+/**
+ * Command sent through the NairaCloud platform exec API.
+ *
+ * The exec API wraps commands in its own shell (`sh -c "..."`), so a
+ * multi-line script with `$` expansions must not be passed inline: the outer
+ * shell would expand or flatten it before bash sees it. Ship it as a single
+ * safe base64 token and decode it in the guest instead.
+ */
 export function runtimeBootstrapCommand(): string {
-  return `/bin/bash -lc ${shellQuote(runtimeBootstrapScript())}`;
+  const encoded = Buffer.from(runtimeBootstrapScript(), 'utf8').toString('base64');
+  return `printf %s ${encoded} | base64 -d | /bin/bash -l`;
 }

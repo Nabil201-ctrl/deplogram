@@ -287,7 +287,7 @@ export class FreeTierAllocationService {
         const logs = await this.controlPlane.execInstanceLogs(check.sessionId, cursor, workspaceId);
         for (const line of logs.lines ?? []) {
           cursor = Math.max(cursor, line.n);
-          if (line.text === 'RUNTIMES_OK') {
+          if (line.text.trim() === 'RUNTIMES_OK') {
             this.runtimeReady.add(key);
             return;
           }
@@ -321,10 +321,12 @@ export class FreeTierAllocationService {
     const deadline = Date.now() + timeoutMs;
 
     await this.waitForInstanceRunning(workspaceId, instanceId, deadline, statusPollMs);
-    const { sessionId } = await this.controlPlane.execInstanceStart(
+    const { sessionId } = await this.startInstanceExecWithRetry(
       instanceId,
       runtimeBootstrapCommand(),
       workspaceId,
+      deadline,
+      statusPollMs,
     );
 
     let cursor = 0;
@@ -354,7 +356,7 @@ export class FreeTierAllocationService {
           const logs = await this.controlPlane.execInstanceLogs(check.sessionId, cursor, workspaceId);
           for (const line of logs.lines ?? []) {
             cursor = Math.max(cursor, line.n);
-            if (line.text === 'RUNTIMES_VERIFIED') {
+            if (line.text.trim() === 'RUNTIMES_VERIFIED') {
               verified = true;
             }
           }
@@ -378,6 +380,33 @@ export class FreeTierAllocationService {
         throw new Error('runtime bootstrap timed out');
       }
       await sleep(logPollMs);
+    }
+  }
+
+  /**
+   * An instance can report RUNNING before the node agent finishes applying its
+   * SSH root password (the agent applies it asynchronously a few seconds after
+   * container start). Retry that short SSH readiness window instead of failing
+   * the whole runtime bootstrap on the first connect attempt.
+   */
+  private async startInstanceExecWithRetry(
+    instanceId: string,
+    command: string,
+    workspaceId: string,
+    deadline: number,
+    pollMs: number,
+  ): Promise<{ sessionId: string }> {
+    const retryUntil = Math.min(deadline, Date.now() + 60_000);
+    for (;;) {
+      try {
+        return await this.controlPlane.execInstanceStart(instanceId, command, workspaceId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const retryable = message.includes('SSH_CONNECT_FAILED') ||
+          message.includes('INSTANCE_NOT_READY');
+        if (!retryable || Date.now() >= retryUntil) throw error;
+        await sleep(Math.min(pollMs, 5_000));
+      }
     }
   }
 

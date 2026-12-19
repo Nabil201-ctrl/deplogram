@@ -78,14 +78,16 @@ export class ClusterHeartbeatService implements OnModuleInit, OnModuleDestroy {
       const now = Date.now();
       const lastCheck = this.lastRuntimeCheck.get(workspaceId) ?? 0;
       if (now - lastCheck >= RUNTIME_RECHECK_INTERVAL_MS) {
-        this.lastRuntimeCheck.set(workspaceId, now);
         if (instanceId) {
           const ready = await this.freeTier.ensureRuntimes(workspaceId, instanceId).catch(() => false);
           if (!ready) {
-            this.logger.warn(`Cluster heartbeat: runtimes not ready for workspace ${workspaceId} cluster ${instanceId}; install will retry on next check.`);
+            this.logger.warn(`Cluster heartbeat: runtimes not ready for workspace ${workspaceId} cluster ${instanceId}; will retry on next check.`);
           } else {
+            this.lastRuntimeCheck.set(workspaceId, now);
             this.logger.log(`Cluster heartbeat: runtimes verified for workspace ${workspaceId} cluster ${instanceId}.`);
           }
+        } else {
+          this.lastRuntimeCheck.set(workspaceId, now);
         }
       }
     }

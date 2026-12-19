@@ -42,7 +42,7 @@ describe('FreeTierAllocationService runtime warm-up', () => {
           exitCode: 0,
         })
         .mockResolvedValueOnce({
-          lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'RUNTIMES_VERIFIED' }],
+          lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'RUNTIMES_VERIFIED\r' }],
           done: true,
           exitCode: 0,
         }),
@@ -56,7 +56,7 @@ describe('FreeTierAllocationService runtime warm-up', () => {
     expect(controlPlane.getInstance).toHaveBeenCalledWith('guest_1', 'workspace_1');
     expect(controlPlane.execInstanceStart).toHaveBeenCalledWith(
       'guest_1',
-      expect.stringContaining('deb.nodesource.com'),
+      expect.stringMatching(/^printf %s [A-Za-z0-9+/=]+ \| base64 -d \| \/bin\/bash -l$/),
       'workspace_1',
     );
     expect(service.runtimeWarmupPending('workspace_1', 'guest_1')).toBe(false);
@@ -98,6 +98,34 @@ describe('FreeTierAllocationService runtime warm-up', () => {
     await expect(
       service.ensureRuntimes('workspace_1', 'guest_1', { statusPollMs: 1, logPollMs: 1 }),
     ).resolves.toBe(false);
+  });
+
+  it('retries a transient SSH readiness failure right after instance creation', async () => {
+    const controlPlane = {
+      getInstance: vi.fn().mockResolvedValue({ id: 'guest_1', status: 'RUNNING' }),
+      execInstanceStart: vi.fn()
+        .mockRejectedValueOnce(new Error('Private NairaCloud infrastructure service returned HTTP 502: {"error":{"code":"SSH_CONNECT_FAILED"}}'))
+        .mockResolvedValueOnce({ sessionId: 'exec_1' })
+        .mockResolvedValueOnce({ sessionId: 'exec_2' }),
+      execInstanceLogs: vi
+        .fn()
+        .mockResolvedValueOnce({
+          lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'ready' }],
+          done: true,
+          exitCode: 0,
+        })
+        .mockResolvedValueOnce({
+          lines: [{ n: 1, at: new Date().toISOString(), level: 'info', source: 'app', text: 'RUNTIMES_VERIFIED' }],
+          done: true,
+          exitCode: 0,
+        }),
+    };
+    const service = serviceWith(controlPlane);
+
+    await expect(
+      service.ensureRuntimes('workspace_1', 'guest_1', { statusPollMs: 1, logPollMs: 1 }),
+    ).resolves.toBe(true);
+    expect(controlPlane.execInstanceStart).toHaveBeenCalledTimes(3);
   });
 
   it('does not start a bootstrap for a failed cluster', async () => {
