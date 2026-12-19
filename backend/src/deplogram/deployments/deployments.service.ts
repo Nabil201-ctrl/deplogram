@@ -9,6 +9,7 @@ import {
   DeploymentLogs,
   type BuildStep,
 } from '../types.js';
+import { describeBuildFailure } from './deployment-failure.js';
 
 const IN_PROGRESS_STATES: readonly DeploymentState[] = [
   'QUEUED',
@@ -191,13 +192,15 @@ export class DeploymentService {
     const stored = await this.db.getBuildLog(id, after);
     let events: Awaited<ReturnType<NairaCloudDeploymentService['deploymentEvents']>> = [];
     let liveLogs: Awaited<ReturnType<NairaCloudDeploymentService['deploymentActivity']>>['logs'] = [];
+    let providerError: string | null = null;
     try {
       // Provider log lines are numbered from 2_000_000 so they never collide
       // with locally persisted lines or lifecycle events (1_000_000 + sequence).
-      const afterLogs = after >= 2_000_000 ? after - 2_000_000 : undefined;
+      const afterLogs = after >= 2_000_000 && after < 3_000_000 ? after - 2_000_000 : undefined;
       const activity = await this.nairaCloudDeployments.deploymentActivity(deployment, userId, afterLogs);
       events = activity.events;
       liveLogs = activity.logs;
+      providerError = activity.error ?? null;
     } catch {
       // A temporary provider outage must not hide locally persisted log lines.
     }
@@ -238,7 +241,7 @@ export class DeploymentService {
           at: event.at,
           step: event.step,
           stream: event.state === 'failed' ? 'stderr' as const : 'stdout' as const,
-          text: event.message,
+          text: event.state === 'failed' ? describeBuildFailure(event.message) : event.message,
         };
       })
       .filter((line) => line.n > after);
@@ -255,8 +258,32 @@ export class DeploymentService {
       }))
       .filter((line) => line.n > after);
     const providerSource = liveLines.length > 0 ? liveLines : providerLines;
+    // The realtime stream wins over lifecycle events, but a release's terminal
+    // error must still be visible when the last output lines only say "Killed"
+    // or stop at a non-zero command exit.
+    const failedEvent = [...events].reverse().find((event) => event.state === 'failed');
+    const failedMessage = failedEvent ? describeBuildFailure(failedEvent.message) : null;
+    const liveAlreadyExplainsFailure = failedMessage
+      ? liveLines.some((line) => line.text.includes(failedMessage))
+      : false;
+    const failureLines: DeploymentLogs['lines'] = [];
+    if (
+      providerError &&
+      liveLines.length > 0 &&
+      !liveAlreadyExplainsFailure &&
+      !IN_PROGRESS_STATES.includes(deployment.state) &&
+      3_000_000 > after
+    ) {
+      failureLines.push({
+        n: 3_000_000,
+        at: failedEvent?.at ?? liveLines.at(-1)?.at ?? deployment.createdAt,
+        step: failedEvent?.step ?? liveLines.at(-1)?.step ?? 'deploy',
+        stream: 'stderr',
+        text: describeBuildFailure(providerError),
+      });
+    }
     return {
-      lines: [...stored.lines, ...providerSource].sort((a, b) => a.n - b.n),
+      lines: [...stored.lines, ...providerSource, ...failureLines].sort((a, b) => a.n - b.n),
       steps: Object.values(stepState),
       done: !IN_PROGRESS_STATES.includes(deployment.state),
     };

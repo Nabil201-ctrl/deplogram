@@ -430,7 +430,7 @@ export class NairaCloudDeploymentService {
   }
 
   async deploymentActivity(deployment: Deployment, userId: string, afterLogs?: number) {
-    if (!deployment.providerReleaseId) return { events: [], logs: [] as BuildLogLine[] };
+    if (!deployment.providerReleaseId) return { events: [], logs: [] as BuildLogLine[], error: null };
     const workspace = await this.database.engine.currentWorkspace(userId);
     const release = await this.execution.getRelease(deployment.providerReleaseId, workspace.id, {
       includeLogs: true,
@@ -444,7 +444,7 @@ export class NairaCloudDeploymentService {
       stream: line.stream,
       text: line.text,
     }));
-    return { events, logs };
+    return { events, logs, error: release.error ?? null };
   }
 
   /** Reconcile the dashboard state with the authoritative NairaCloud release. */

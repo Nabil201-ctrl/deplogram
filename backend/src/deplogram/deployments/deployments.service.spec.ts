@@ -191,4 +191,90 @@ describe('DeploymentService workspace access', () => {
     expect(provider.deploymentActivity).toHaveBeenLastCalledWith(deployment, 'user_a', 1);
   });
 
+  it('adds the provider failure reason to the build log when live output ends at exit 137', async () => {
+    const deployment = {
+      id: 'deployment_failed',
+      projectId: 'project_1',
+      providerReleaseId: 'release_failed',
+      state: 'DEPLOY_FAILED',
+      live: false,
+      createdAt: '2026-12-19T14:30:00.000Z',
+    };
+    const events = [
+      { sequence: 1797691043372, step: 'install', state: 'failed', message: 'Install failed with exit code 137', at: '2026-12-19T14:37:23.372Z' },
+    ];
+    const logs = [
+      { n: 1, at: '2026-12-19T14:33:13.108Z', step: 'install', stream: 'stdout', text: '$ npm install' },
+      { n: 2, at: '2026-12-19T14:37:22.000Z', step: 'install', stream: 'stdout', text: 'Killed' },
+      { n: 3, at: '2026-12-19T14:37:23.372Z', step: 'install', stream: 'stdout', text: '$ # exit 137' },
+    ];
+    const db = {
+      getDeployment: vi.fn().mockResolvedValue(deployment),
+      getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_a' }),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getBuildLog: vi.fn().mockResolvedValue({ lines: [], end: 0 }),
+    };
+    const provider = {
+      sync: vi.fn().mockResolvedValue(deployment),
+      deploymentActivity: vi.fn().mockResolvedValue({
+        events,
+        logs,
+        error: 'Release dependency installation failed with exit code 137; application output was withheld to protect environment secrets',
+      }),
+      deploymentEvents: vi.fn().mockResolvedValue(events),
+    };
+    const service = new DeploymentService(db as never, provider as never);
+
+    const result = await service.getLogs('deployment_failed', 0, 'user_a');
+
+    expect(result.done).toBe(true);
+    expect(result.lines.at(-1)).toMatchObject({
+      step: 'install',
+      stream: 'stderr',
+      text: expect.stringContaining('exit code 137 (killed, likely because it ran out of memory)'),
+    });
+    expect(result.steps.find((step) => step.id === 'install')?.state).toBe('failed');
+  });
+
+  it('does not duplicate a failure reason already written to the live log', async () => {
+    const deployment = {
+      id: 'deployment_failed_live',
+      projectId: 'project_1',
+      providerReleaseId: 'release_failed_live',
+      state: 'DEPLOY_FAILED',
+      live: false,
+      createdAt: '2026-12-19T14:30:00.000Z',
+    };
+    const failure = 'Install failed with exit code 137 (killed, likely out of memory)';
+    const events = [
+      { sequence: 3, step: 'install', state: 'failed', message: failure, at: '2026-12-19T14:37:23.372Z' },
+    ];
+    const logs = [
+      { n: 1, at: '2026-12-19T14:33:13.108Z', step: 'install', stream: 'stdout', text: '$ npm install' },
+      { n: 2, at: '2026-12-19T14:37:23.372Z', step: 'install', stream: 'stdout', text: failure },
+    ];
+    const db = {
+      getDeployment: vi.fn().mockResolvedValue(deployment),
+      getProject: vi.fn().mockResolvedValue({ id: 'project_1', workspaceId: 'workspace_a' }),
+      currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_a' }),
+      getBuildLog: vi.fn().mockResolvedValue({ lines: [], end: 0 }),
+    };
+    const provider = {
+      sync: vi.fn().mockResolvedValue(deployment),
+      deploymentActivity: vi.fn().mockResolvedValue({
+        events,
+        logs,
+        error: 'Release dependency installation failed with exit code 137 (killed, likely out of memory); application output was withheld to protect environment secrets',
+      }),
+      deploymentEvents: vi.fn().mockResolvedValue(events),
+    };
+    const service = new DeploymentService(db as never, provider as never);
+
+    const result = await service.getLogs('deployment_failed_live', 0, 'user_a');
+
+    expect(result.lines).toHaveLength(2);
+    expect(result.lines.at(-1)?.text).toBe(failure);
+    expect(result.lines.some((line) => line.n === 3_000_000)).toBe(false);
+  });
+
 });
