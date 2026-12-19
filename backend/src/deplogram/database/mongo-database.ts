@@ -456,17 +456,6 @@ export class MongoDatabase implements Database {
     await this.collection('users').insertOne(user);
     await this.ensurePersonalWorkspace(id, id, now);
 
-    // Welcome message: warn when no compute is available system-wide
-    const runningNodes = await this.collection('infrastructureResources')
-      .find({ kind: 'node', status: 'running' })
-      .toArray();
-    if (runningNodes.length === 0) {
-      await this.addUserMessage(id, {
-        text: "No compute is available yet. Your deployments will be queued until a compute node is provisioned.",
-        type: 'warning',
-      });
-    }
-
     const viewer: Viewer = { id, name: input.name.trim(), email, image: null };
     return this.createSessionAuth(id, input.name.trim(), email, null);
   }
@@ -1468,11 +1457,6 @@ export class MongoDatabase implements Database {
   async getInfrastructureResource(workspaceId: string, id: string): Promise<import('./database.js').InfrastructureResource | undefined> {
     const row = await this.collection('infrastructureResources').findOne({ _id: id, workspaceId });
     return row ? this.mapInfrastructureResource(row) : undefined;
-  }
-
-  async hasRunningNodes(): Promise<boolean> {
-    const count = await this.collection('infrastructureResources').countDocuments({ kind: 'node', status: 'running' });
-    return count > 0;
   }
 
   private mapInfrastructureResource(row: any): import('./database.js').InfrastructureResource {

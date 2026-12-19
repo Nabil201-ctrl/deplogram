@@ -241,3 +241,56 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('NairaCloudControlPlaneClient status', () => {
+  it('reports compute availability from the control-plane health endpoint', async () => {
+    configureInternalApi();
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        success: true,
+        data: { ok: true, provisioningEnabled: true, computeAvailable: true, onlineNodes: 2, plans: 3, instances: 1 },
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(new NairaCloudControlPlaneClient().status()).resolves.toMatchObject({
+      configured: true,
+      reachable: true,
+      provisioningEnabled: true,
+      computeAvailable: true,
+      onlineNodes: 2,
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect((url as URL).pathname).toBe('/internal/v1/platform/health');
+    expect(init.method).toBe('GET');
+  });
+
+  it('does not treat online count alone as compute when the plane reports none', async () => {
+    configureInternalApi();
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        success: true,
+        data: { ok: true, provisioningEnabled: true, computeAvailable: false, onlineNodes: 0 },
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(new NairaCloudControlPlaneClient().status()).resolves.toMatchObject({
+      reachable: true,
+      computeAvailable: false,
+      onlineNodes: 0,
+    });
+  });
+
+  it('reports no compute availability when unconfigured', async () => {
+    vi.stubEnv('NAIRACLOUD_API_URL', '');
+    vi.stubEnv('NAIRACLOUD_CONTROL_PLANE_URL', '');
+    const status = await new NairaCloudControlPlaneClient().status();
+    expect(status).toMatchObject({
+      configured: false,
+      reachable: false,
+      computeAvailable: false,
+      onlineNodes: 0,
+    });
+  });
+});

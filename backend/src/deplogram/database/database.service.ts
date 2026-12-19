@@ -614,12 +614,6 @@ export class DatabaseService implements OnModuleInit {
     return this.db.deleteNairaCloudConnection(userId);
   }
 
-  // ── compute availability ──────────────────────────────────────────────────────
-
-  async hasRunningNodes(): Promise<boolean> {
-    return this.db.hasRunningNodes();
-  }
-
   // ── user messages ─────────────────────────────────────────────────────────────
 
   getUserMessages(userId: string): Promise<import('../types.js').AccountPreferenceMessage[]> {

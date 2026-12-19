@@ -23,13 +23,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Type } from 'class-transformer';
-import * as argon2 from 'argon2';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { IsIn, IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { Public, SkipCsrf } from '@nairacloud/common';
 import {
+  isNodePlaceable,
+  NodeModel,
   OrganizationModel,
-  PartnerProgramModel,
   PlanModel,
   UserModel,
 } from '@nairacloud/mongoose';
@@ -38,6 +38,7 @@ import { InstancesService } from '../instances/instances.service';
 import { UsageService } from '../usage/usage.service';
 import { PlatformServiceHmacGuard } from './platform-service-hmac.guard';
 import { PlatformCommandService } from './platform-command.service';
+import { PlatformPartnerService } from './platform-partner.service';
 import { ReleaseDeploymentsService, type SubmitReleaseInput } from '../builds/release-deployments.service';
 
 export function platformOrganizationIdForWorkspace(workspaceId: string): string {
@@ -89,6 +90,7 @@ export class PlatformInternalController {
     private readonly usage: UsageService,
     private readonly releases: ReleaseDeploymentsService,
     private readonly commands: PlatformCommandService,
+    private readonly platformPartner: PlatformPartnerService,
   ) {}
 
   @Post('workspaces/:workspaceId/organizations/:organizationId/instances/:id/exec')
@@ -138,12 +140,18 @@ export class PlatformInternalController {
 
 
   @Get('health')
-  health() {
+  async health() {
+    const nodes = await NodeModel.find({})
+      .select({ status: 1, lastHeartbeatAt: 1 })
+      .lean() as Array<{ status?: string; lastHeartbeatAt?: Date }>;
+    const onlineNodes = nodes.filter((node) => isNodePlaceable(node)).length;
     return {
       ok: true,
       service: 'nairacloud-platform-control-plane',
       checkedAt: new Date().toISOString(),
       provisioningEnabled: this.config.get<boolean>('DEPLOGRAM_PLATFORM_PROVISIONING_ENABLED', false) === true,
+      onlineNodes,
+      computeAvailable: onlineNodes > 0,
     };
   }
 
@@ -477,39 +485,10 @@ export class PlatformInternalController {
       throw new ServiceUnavailableException('Configured Deplogram platform user is not a partner principal.');
     }
 
-    let partnerRecord = await PartnerProgramModel.findOne({ _id: partnerId }).select('companyName isActive apiToken apiTokenPrefix');
-    if (!partnerRecord || !String(partnerRecord.apiToken ?? '').startsWith('$argon2')) {
-      // Keep the legacy partner-token path structurally valid without
-      // disclosing or retaining a usable raw token. Internal requests still
-      // authenticate exclusively with the HMAC service identity.
-      const unreachableToken = `nc_partner_${randomBytes(32).toString('base64url')}`;
-      await PartnerProgramModel.updateOne(
-        { _id: partnerId },
-        {
-          $setOnInsert: {
-            companyName: 'Deplogram Platform',
-            contactEmail: email,
-            tier: 'enterprise',
-            wholesaleDiscount: 0,
-            isActive: true,
-          },
-          $set: {
-            apiTokenPrefix: unreachableToken.slice(0, 12),
-            apiToken: await argon2.hash(unreachableToken),
-          },
-        },
-        { upsert: true },
-      );
-      partnerRecord = await PartnerProgramModel.findOne({ _id: partnerId }).select('companyName isActive apiToken apiTokenPrefix');
-    }
-    const partner = partnerRecord?.toObject() as {
-      companyName?: string;
-      isActive?: boolean;
-    } | undefined;
-    if (!partner || partner.companyName !== 'Deplogram Platform' || partner.isActive !== true) {
+    const resolvedPartnerId = await this.platformPartner.ensureConfigured();
+    if (!resolvedPartnerId) {
       throw new ServiceUnavailableException('Deplogram platform billing principal is unavailable or inactive.');
     }
-
-    return { userId, partnerId };
+    return { userId, partnerId: resolvedPartnerId };
   }
 }

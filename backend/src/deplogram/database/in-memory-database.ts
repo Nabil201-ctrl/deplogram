@@ -1183,10 +1183,6 @@ export class InMemoryDatabase implements Database {
 
   // ── compute availability ──────────────────────────────────────────────────────
 
-  async hasRunningNodes(): Promise<boolean> {
-    return [...this.infrastructureResources.values()].some((r) => r.kind === 'node' && r.status === 'running');
-  }
-
   async createInfrastructureSshKey(input: Omit<import('./database.js').InfrastructureSshKey, 'id' | 'createdAt'>): Promise<import('./database.js').InfrastructureSshKey> {
     const duplicate = [...this.infrastructureSshKeys.values()].some((key) => key.workspaceId === input.workspaceId && key.fingerprint === input.fingerprint);
     if (duplicate) throw new Error('SSH key fingerprint already exists in this workspace.');

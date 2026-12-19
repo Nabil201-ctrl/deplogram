@@ -1,28 +1,34 @@
 import {
+  ConflictException,
   Controller,
   Get,
   HttpCode,
   Inject,
   Post,
-  Body,
   Req,
-  UnauthorizedException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { DatabaseService } from '../database/database.service.js';
 import type { Workspace } from '../types.js';
-import type { InfrastructureResource, InfrastructureResourceKind, InfrastructureResourceStatus } from '../database/database.js';
+import type { InfrastructureResource } from '../database/database.js';
 import { ApiTags, ApiOperation, ApiResponse, ApiCookieAuth } from '@nestjs/swagger';
 import { WorkspaceDto } from './dto.js';
 import { requireUser } from '../auth/require-auth.js';
+import { FreeTierAllocationService } from '../infrastructure/free-tier-allocation.service.js';
+import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 
 /** The workspace the signed-in user belongs to. */
 @ApiTags('workspace')
 @ApiCookieAuth('deplogram_session')
 @Controller('v1/workspace')
 export class WorkspaceController {
-  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly db: DatabaseService,
+    private readonly freeTier: FreeTierAllocationService,
+    private readonly controlPlane: NairaCloudControlPlaneClient,
+  ) {}
 
   @Get()
   @HttpCode(200)
@@ -53,34 +59,18 @@ export class WorkspaceController {
     const user = requireUser(req);
     const workspace = await this.db.currentWorkspace(user.id);
 
-    // Check if a cluster already exists for this workspace
-    const existing = (await this.db.listInfrastructureResources(workspace.id, 'cluster')).find(
-      (r) => r.status === 'running' || r.status === 'provisioning',
-    );
-    if (existing) {
-      return { cluster: existing, hasCompute: true };
+    // Compute availability is owned by the NairaCloud control plane, not by
+    // local placeholder rows. Delegate allocation so the workspace gets a real
+    // provider-backed `instance` resource that deployments can target.
+    const status = await this.controlPlane.status();
+    if (!status.reachable) {
+      throw new ServiceUnavailableException('The compute control plane is unreachable right now.');
+    }
+    if (!status.computeAvailable) {
+      throw new ConflictException('No compute available to provision a cluster');
     }
 
-    // Check if any compute node is running system-wide
-    const hasCompute = await this.db.hasRunningNodes();
-    if (!hasCompute) {
-      throw new UnauthorizedException('No compute available to provision a cluster');
-    }
-
-    // Provision a cluster for the workspace
-    const cluster = await this.db.createInfrastructureResource({
-      workspaceId: workspace.id,
-      kind: 'cluster',
-      name: `${workspace.name} cluster`,
-      status: 'provisioning',
-      provider: 'manual',
-      region: null,
-      legacyResourceId: null,
-      cpu: null,
-      memoryMb: null,
-      diskGb: null,
-    });
-
-    return { cluster, hasCompute: true };
+    const allocation = await this.freeTier.allocate(user.id, `${workspace.name} cluster`);
+    return { cluster: allocation.resource, hasCompute: true };
   }
 }

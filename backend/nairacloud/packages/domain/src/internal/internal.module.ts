@@ -7,11 +7,12 @@ import { AgentHmacGuard } from './agent-hmac.guard';
 import { InternalController } from './internal.controller';
 import { PlatformInternalController } from './platform-internal.controller';
 import { PlatformCommandService } from './platform-command.service';
+import { PlatformPartnerService } from './platform-partner.service';
 import { PlatformServiceHmacGuard } from './platform-service-hmac.guard';
 
 @Module({
   imports: [NodesModule, UsageModule, InstancesModule, BuildsModule],
   controllers: [InternalController, PlatformInternalController],
-  providers: [AgentHmacGuard, PlatformServiceHmacGuard, PlatformCommandService],
+  providers: [AgentHmacGuard, PlatformServiceHmacGuard, PlatformCommandService, PlatformPartnerService],
 })
 export class InternalModule {}

@@ -455,7 +455,13 @@ export class NairaCloudDeploymentService {
   }
 
   private async syncOnce(deployment: Deployment, userId?: string): Promise<Deployment> {
-    if (['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED', 'DELETED'].includes(deployment.state)) {
+    const terminal = ['BUILD_FAILED', 'DEPLOY_FAILED', 'CRASHED', 'DELETED'].includes(deployment.state);
+    // A submission can be marked failed while its provider release is still
+    // running (for example while the infrastructure service recovers). Keep
+    // reconciling `DEPLOY_FAILED` deployments that have a provider release so
+    // an ACTIVE release can still be marked live.
+    const canRecoverFailedSubmission = deployment.state === 'DEPLOY_FAILED' && Boolean(deployment.providerReleaseId);
+    if (terminal && !canRecoverFailedSubmission) {
       return deployment;
     }
 

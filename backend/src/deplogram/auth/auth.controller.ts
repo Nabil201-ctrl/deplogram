@@ -26,6 +26,7 @@ import {
 
 import { DatabaseService } from '../database/database.service.js';
 import { FreeTierAllocationService, freeTierEnabled } from '../infrastructure/free-tier-allocation.service.js';
+import { NairaCloudControlPlaneClient } from '../infrastructure/nairacloud-control-plane.client.js';
 import type { Viewer } from '../types.js';
 import { EmailVerificationService } from './email-verification.service.js';
 import { requireUser } from './require-auth.js';
@@ -56,6 +57,7 @@ export class AuthController {
     @Inject(DatabaseService) private readonly db: DatabaseService,
     private readonly freeTier: FreeTierAllocationService,
     private readonly emailVerification: EmailVerificationService,
+    private readonly controlPlane: NairaCloudControlPlaneClient,
   ) {}
 
   @Post('email/send-code')
@@ -170,6 +172,15 @@ export class AuthController {
         throw new ConflictException('That email is already registered');
       }
       throw error;
+    }
+    // Warn only when the live control plane reports no placeable compute.
+    // Local infrastructure rows do not reflect NairaCloud nodes.
+    const compute = await this.controlPlane.status();
+    if (!compute.computeAvailable) {
+      await this.db.addUserMessage(viewer.id, {
+        text: "No compute is available yet. Your deployments will be queued until a compute node is provisioned.",
+        type: 'warning',
+      });
     }
     // Attach the new account to a free shared cluster so compute is ready
     // for the first project/terminal without waiting for lazy allocation.

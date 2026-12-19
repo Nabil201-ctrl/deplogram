@@ -576,10 +576,6 @@ export abstract class Database {
   abstract getNairaCloudConnection(userId: string): Promise<EncryptedProviderConnection | undefined>;
   abstract deleteNairaCloudConnection(userId: string): Promise<void>;
 
-  // ── compute availability ──────────────────────────────────────────────────────
-
-  abstract hasRunningNodes(): Promise<boolean>;
-
   // ── user messages ─────────────────────────────────────────────────────────────
 
   abstract getUserMessages(userId: string): Promise<AccountPreferenceMessage[]>;

@@ -73,6 +73,60 @@ describe('NairaCloudDeploymentService release reconciliation', () => {
 
     expect(unmarkLive).not.toHaveBeenCalled();
   });
+
+  it('recovers a DEPLOY_FAILED deployment when its provider release has become active', async () => {
+    const url = 'https://test-projects.nairacloud.xyz';
+    const deployment = {
+      id: 'deployment_recover',
+      projectId: 'project_1',
+      providerReleaseId: 'release_recover',
+      state: 'DEPLOY_FAILED',
+      url: null,
+      live: false,
+    };
+    const finishDeployment = vi.fn().mockResolvedValue(undefined);
+    const markLive = vi.fn().mockResolvedValue(undefined);
+    const setDeploymentUrl = vi.fn().mockResolvedValue(undefined);
+    const setProjectUrl = vi.fn().mockResolvedValue(undefined);
+    const database = {
+      engine: {
+        finishDeployment,
+        markLive,
+        setDeploymentUrl,
+        setProjectUrl,
+        currentWorkspace: vi.fn().mockResolvedValue({ id: 'workspace_1' }),
+        getDeployment: vi.fn().mockResolvedValue({
+          ...deployment, state: 'RUNNING', live: true, url,
+        }),
+      },
+    };
+    const controlPlane = {
+      getRelease: vi.fn().mockResolvedValue({
+        id: 'release_recover',
+        status: 'ACTIVE',
+        isActive: true,
+        url,
+        instanceId: 'instance_1',
+        routeLabel: 'web',
+        error: null,
+      }),
+    };
+    const service = new NairaCloudDeploymentService(
+      database as never,
+      controlPlane as never,
+      { enabled: false } as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(service.sync(deployment as never, 'user_1')).resolves.toMatchObject({
+      state: 'RUNNING', live: true, url,
+    });
+    expect(setDeploymentUrl).toHaveBeenCalledWith('deployment_recover', url);
+    expect(setProjectUrl).toHaveBeenCalledWith('project_1', url);
+    expect(finishDeployment).toHaveBeenCalledWith('deployment_recover', 'RUNNING');
+    expect(markLive).toHaveBeenCalledWith('project_1', 'deployment_recover');
+  });
 });
 
 describe('NairaCloudDeploymentService submission recovery', () => {

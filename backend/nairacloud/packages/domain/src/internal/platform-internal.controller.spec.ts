@@ -1,3 +1,4 @@
+import { NodeModel } from '@nairacloud/mongoose';
 import {
   PlatformInternalController,
   platformOrganizationIdForWorkspace,
@@ -21,15 +22,53 @@ describe('platformOrganizationIdForWorkspace', () => {
 });
 
 describe('PlatformInternalController health', () => {
-  it('returns a health response behind the platform HMAC guard', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('returns a health response behind the platform HMAC guard', async () => {
     const config = { get: jest.fn().mockReturnValue(false) };
-    const controller = new PlatformInternalController(config as any, {} as any, {} as any, {} as any, {} as any);
-    const result = controller.health();
+    const nodeQuery = {
+      select: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue([]),
+    };
+    jest.spyOn(NodeModel, 'find').mockReturnValue(nodeQuery as never);
+    const controller = new PlatformInternalController(
+      config as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+    const result = await controller.health();
 
     expect(result.ok).toBe(true);
     expect(result.service).toBe('nairacloud-platform-control-plane');
     expect(result.provisioningEnabled).toBe(false);
+    expect(result.computeAvailable).toBe(false);
     expect(Number.isNaN(Date.parse(result.checkedAt))).toBe(false);
+  });
+
+  it('reports compute availability from placeable nodes', async () => {
+    const config = { get: jest.fn().mockReturnValue(true) };
+    const nodeQuery = {
+      select: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue([
+        { status: 'ONLINE', lastHeartbeatAt: new Date() },
+      ]),
+    };
+    jest.spyOn(NodeModel, 'find').mockReturnValue(nodeQuery as never);
+    const controller = new PlatformInternalController(
+      config as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+    const result = await controller.health();
+
+    expect(result.computeAvailable).toBe(true);
+    expect(result.onlineNodes).toBe(1);
   });
 });
 
@@ -65,6 +104,7 @@ describe('workspace-scoped internal release operations', () => {
       {} as any,
       usage as any,
       releases as any,
+      {} as any,
       {} as any,
     );
     jest.spyOn(controller as any, 'context').mockResolvedValue(workspaceContext);

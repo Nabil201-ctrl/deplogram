@@ -13,6 +13,8 @@ export type NairaCloudControlPlaneStatus = {
   configured: boolean;
   reachable: boolean;
   provisioningEnabled: boolean;
+  computeAvailable: boolean;
+  onlineNodes: number;
   checkedAt: string;
   message: string;
 };
@@ -411,19 +413,31 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
         configured: false,
         reachable: false,
         provisioningEnabled: false,
+        computeAvailable: false,
+        onlineNodes: 0,
         checkedAt,
         message: 'The private NairaCloud API URL and Deplogram HMAC service credentials have not been configured.',
       };
     }
     try {
-      const health = await this.internalRequest<{ ok: boolean; provisioningEnabled: boolean }>(
+      const health = await this.internalRequest<{
+        ok: boolean;
+        provisioningEnabled: boolean;
+        computeAvailable?: boolean;
+        onlineNodes?: number;
+      }>(
         'GET',
         '/internal/v1/platform/health',
       );
+      const onlineNodes = Number.isFinite(Number(health?.onlineNodes))
+        ? Math.max(0, Number(health.onlineNodes))
+        : 0;
       return {
         configured: true,
         reachable: health?.ok === true,
         provisioningEnabled: health?.provisioningEnabled === true,
+        computeAvailable: health?.ok === true && health?.computeAvailable === true,
+        onlineNodes,
         checkedAt,
         message: health?.ok === true
           ? 'Private NairaCloud infrastructure API is reachable.'
@@ -434,6 +448,8 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
         configured: true,
         reachable: false,
         provisioningEnabled: false,
+        computeAvailable: false,
+        onlineNodes: 0,
         checkedAt,
         message: 'Private NairaCloud infrastructure API is unreachable or rejected the HMAC service identity.',
       };
