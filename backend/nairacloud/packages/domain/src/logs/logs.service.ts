@@ -140,7 +140,11 @@ export class LogsService {
     return { streamId: stream.streamId, createdAt: stream.createdAt.toISOString() };
   }
 
-  async appendChunk(streamId: string, content: string): Promise<{ chunkNumber: number }> {
+  async appendChunk(
+    streamId: string,
+    content: string,
+    metadata?: { step?: 'clone' | 'install' | 'build' | 'deploy' | 'runtime'; stream?: 'stdout' | 'stderr' },
+  ): Promise<{ chunkNumber: number }> {
     const stream = (await BuildLogStreamModel.findOne({ streamId }).lean()) as unknown as any;
     if (!stream) {
       throw new AppError('NOT_FOUND', 'Log stream not found', 404);
@@ -165,6 +169,8 @@ export class LogsService {
       streamId,
       chunkNumber,
       content,
+      ...(metadata?.step ? { step: metadata.step } : {}),
+      ...(metadata?.stream ? { stream: metadata.stream } : {}),
     });
 
     return { chunkNumber };
@@ -205,7 +211,13 @@ export class LogsService {
     afterChunkNumber: number | null,
     limit: number,
   ): Promise<{
-    chunks: { chunkNumber: number; content: string; createdAt: string }[];
+    chunks: {
+      chunkNumber: number;
+      content: string;
+      createdAt: string;
+      step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime' | null;
+      stream: 'stdout' | 'stderr';
+    }[];
     lastChunkNumber: number;
   }> {
     const where: { streamId: string; chunkNumber?: { $gt: number } } = { streamId };
@@ -215,7 +227,7 @@ export class LogsService {
     const chunks = (await BuildLogStreamChunkModel.find(where)
       .sort({ chunkNumber: 1 })
       .limit(limit)
-      .lean()) as unknown as { chunkNumber: number; content: string; createdAt: Date }[];
+      .lean()) as unknown as { chunkNumber: number; content: string; createdAt: Date; step?: string | null; stream?: string | null }[];
 
     const last = (await BuildLogStreamChunkModel.findOne({ streamId })
       .sort({ chunkNumber: -1 })
@@ -225,6 +237,8 @@ export class LogsService {
         chunkNumber: c.chunkNumber,
         content: c.content,
         createdAt: c.createdAt.toISOString(),
+        step: (c.step as 'clone' | 'install' | 'build' | 'deploy' | 'runtime' | undefined) ?? null,
+        stream: c.stream === 'stderr' ? 'stderr' : 'stdout',
       })),
       lastChunkNumber: last?.chunkNumber ?? -1,
     };

@@ -583,6 +583,8 @@ const buildLogStreamChunkSchema = new Schema(
     streamId: { type: String, index: true },
     chunkNumber: { type: Number, index: true }, // monotonically increasing
     content: { type: String, maxlength: 65_536 }, // up to 64KB per chunk
+    step: { type: String, enum: ['clone', 'install', 'build', 'deploy', 'runtime'] },
+    stream: { type: String, enum: ['stdout', 'stderr'], default: 'stdout' },
     createdAt: { type: Date, default: Date.now },
   },
   baseOpts,

@@ -192,7 +192,10 @@ export class DeploymentService {
     let events: Awaited<ReturnType<NairaCloudDeploymentService['deploymentEvents']>> = [];
     let liveLogs: Awaited<ReturnType<NairaCloudDeploymentService['deploymentActivity']>>['logs'] = [];
     try {
-      const activity = await this.nairaCloudDeployments.deploymentActivity(deployment, userId);
+      // Provider log lines are numbered from 2_000_000 so they never collide
+      // with locally persisted lines or lifecycle events (1_000_000 + sequence).
+      const afterLogs = after >= 2_000_000 ? after - 2_000_000 : undefined;
+      const activity = await this.nairaCloudDeployments.deploymentActivity(deployment, userId, afterLogs);
       events = activity.events;
       liveLogs = activity.logs;
     } catch {
@@ -243,19 +246,13 @@ export class DeploymentService {
     // fall back to the lifecycle events for older releases whose ephemeral
     // stream has already expired.
     const liveLines = liveLogs
-      .map((line) => {
-        const at = Date.parse(line.at);
-        return {
-          // Keep new lines monotonic with the event cursor (same millisecond
-          // range) so the frontend's `after` value stays compatible when a
-          // release flips from event fallback to live output.
-          n: 1_000_000 + (Number.isFinite(at) ? at : 0) + (line.n % 997) / 1000,
-          at: line.at,
-          step: line.step,
-          stream: line.stream,
-          text: line.text,
-        };
-      })
+      .map((line) => ({
+        n: 2_000_000 + line.n,
+        at: line.at,
+        step: line.step,
+        stream: line.stream,
+        text: line.text,
+      }))
       .filter((line) => line.n > after);
     const providerSource = liveLines.length > 0 ? liveLines : providerLines;
     return {

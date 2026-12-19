@@ -183,7 +183,12 @@ describe('DeploymentService workspace access', () => {
     const result = await service.getLogs('deployment_2', 0, 'user_a');
 
     expect(result.lines.map((line) => line.text)).toEqual(['$ npm install', 'added 42 packages in 3s']);
+    expect(result.lines.map((line) => line.n)).toEqual([2_000_001, 2_000_002]);
     expect(result.steps.find((step) => step.id === 'install')?.state).toBe('running');
+    expect(provider.deploymentActivity).toHaveBeenCalledWith(deployment, 'user_a', undefined);
+
+    await service.getLogs('deployment_2', 2_000_001, 'user_a');
+    expect(provider.deploymentActivity).toHaveBeenLastCalledWith(deployment, 'user_a', 1);
   });
 
 });

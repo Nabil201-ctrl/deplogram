@@ -40,6 +40,7 @@ import { PlatformServiceHmacGuard } from './platform-service-hmac.guard';
 import { PlatformCommandService } from './platform-command.service';
 import { PlatformPartnerService } from './platform-partner.service';
 import { ReleaseDeploymentsService, type SubmitReleaseInput } from '../builds/release-deployments.service';
+import { LogsService } from '../logs/logs.service';
 
 export function platformOrganizationIdForWorkspace(workspaceId: string): string {
   return `dplg_${createHash('sha256').update(workspaceId).digest('hex').slice(0, 40)}`;
@@ -91,6 +92,7 @@ export class PlatformInternalController {
     private readonly releases: ReleaseDeploymentsService,
     private readonly commands: PlatformCommandService,
     private readonly platformPartner: PlatformPartnerService,
+    private readonly logs: LogsService,
   ) {}
 
   @Post('workspaces/:workspaceId/organizations/:organizationId/instances/:id/exec')
@@ -313,9 +315,38 @@ export class PlatformInternalController {
     @Param('workspaceId') workspaceId: string,
     @Param('organizationId') organizationId: string,
     @Param('id') id: string,
+    @Query('includeLogs') includeLogs?: string,
+    @Query('afterLogs') afterLogs?: string,
   ) {
     const context = await this.context(workspaceId, organizationId);
-    return this.releases.get(id, context.partnerId, context.userId);
+    const release = await this.releases.get(id, context.partnerId, context.userId);
+    if (includeLogs !== 'true') return release;
+    const streamId = await this.releases.getLogStreamId(id, context.partnerId);
+    if (!streamId) return { ...release, logs: [] };
+    const requestedAfter = afterLogs === undefined || afterLogs === '' ? -1 : Number(afterLogs);
+    let cursor = Number.isFinite(requestedAfter) ? Math.floor(requestedAfter) : -1;
+    const logs: Array<{
+      n: number;
+      at: string;
+      step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime';
+      stream: 'stdout' | 'stderr';
+      text: string;
+    }> = [];
+    for (let page = 0; page < 10; page += 1) {
+      const result = await this.logs.listChunks(streamId, cursor, 1000);
+      for (const chunk of result.chunks) {
+        logs.push({
+          n: chunk.chunkNumber,
+          at: new Date(chunk.createdAt).toISOString(),
+          step: chunk.step ?? 'build',
+          stream: chunk.stream,
+          text: chunk.content,
+        });
+      }
+      if (result.chunks.length < 1000 || result.lastChunkNumber <= cursor) break;
+      cursor = result.lastChunkNumber;
+    }
+    return { ...release, logs };
   }
 
   @Post('workspaces/:workspaceId/organizations/:organizationId/instances/:instanceId/storage/uploads/:key')

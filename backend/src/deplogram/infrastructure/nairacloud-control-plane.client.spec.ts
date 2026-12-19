@@ -107,6 +107,17 @@ describe('NairaCloudControlPlaneClient private HMAC API', () => {
     );
   });
 
+  it('signs the query that requests release log output after a cursor', async () => {
+    configureInternalApi();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 'release_1', logs: [] })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await new NairaCloudControlPlaneClient().getRelease('release_1', 'workspace-alpha', { includeLogs: true, afterLogs: 12 });
+
+    const [url] = fetchMock.mock.calls[0] as [URL];
+    expect(url.search).toBe('?includeLogs=true&afterLogs=12');
+  });
+
   it('provisions instances through the workspace-scoped internal API without a partner token', async () => {
     configureInternalApi();
     const instance = { id: 'instance_1', status: 'PROVISIONING' };

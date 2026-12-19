@@ -317,6 +317,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       previousReleaseId: null,
       previousReleasePort: null,
       candidatePort: null,
+      logStreamId: null,
       error: null,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -400,6 +401,7 @@ export class ReleaseDeploymentsService implements OnModuleInit {
       previousReleaseId: null,
       previousReleasePort: null,
       candidatePort: null,
+      logStreamId: null,
       rollbackOf: String(source._id),
       error: null,
       createdAt: new Date(),
@@ -808,6 +810,14 @@ export class ReleaseDeploymentsService implements OnModuleInit {
     });
     if (!release) throw new NotFoundException('Release not found');
     return release;
+  }
+
+  async getLogStreamId(releaseId: string, partnerId: string): Promise<string | null> {
+    const release = await this.db().collection('deplogramReleases').findOne(
+      { _id: this.objectId(releaseId), partnerId },
+      { projection: { logStreamId: 1 } },
+    );
+    return typeof release?.logStreamId === 'string' ? release.logStreamId : null;
   }
 
   async update(releaseId: string, partnerId: string, updates: Record<string, unknown>) {

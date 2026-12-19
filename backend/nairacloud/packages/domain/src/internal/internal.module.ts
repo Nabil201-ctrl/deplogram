@@ -8,10 +8,11 @@ import { InternalController } from './internal.controller';
 import { PlatformInternalController } from './platform-internal.controller';
 import { PlatformCommandService } from './platform-command.service';
 import { PlatformPartnerService } from './platform-partner.service';
+import { LogsModule } from '../logs/logs.module';
 import { PlatformServiceHmacGuard } from './platform-service-hmac.guard';
 
 @Module({
-  imports: [NodesModule, UsageModule, InstancesModule, BuildsModule],
+  imports: [NodesModule, UsageModule, InstancesModule, BuildsModule, LogsModule],
   controllers: [InternalController, PlatformInternalController],
   providers: [AgentHmacGuard, PlatformServiceHmacGuard, PlatformCommandService, PlatformPartnerService],
 })

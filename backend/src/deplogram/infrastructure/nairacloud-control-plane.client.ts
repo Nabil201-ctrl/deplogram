@@ -345,7 +345,11 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     return this.internalRequest('POST', path, { deploymentId }, 30_000);
   }
 
-  async getRelease(releaseId: string, workspaceId: string, options?: { includeLogs?: boolean }): Promise<{
+  async getRelease(
+    releaseId: string,
+    workspaceId: string,
+    options?: { includeLogs?: boolean; afterLogs?: number },
+  ): Promise<{
     id: string;
     deploymentId: string;
     instanceId: string;
@@ -356,9 +360,20 @@ export class NairaCloudControlPlaneClient implements InfrastructureExecutionPort
     isActive: boolean;
     error: string | null;
     events: Array<{ sequence: number; step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime'; state: 'running' | 'succeeded' | 'failed' | 'skipped'; message: string; at: string }>;
+    logs?: Array<{
+      n: number;
+      at: string;
+      step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime';
+      stream: 'stdout' | 'stderr';
+      text: string;
+    }>;
   }> {
     const organizationId = this.organizationIdForWorkspace(workspaceId);
-    const query = options?.includeLogs === false ? '?includeLogs=false' : '';
+    const params = new URLSearchParams();
+    if (options?.includeLogs === false) params.set('includeLogs', 'false');
+    else if (options?.includeLogs === true) params.set('includeLogs', 'true');
+    if (options?.afterLogs !== undefined) params.set('afterLogs', String(options.afterLogs));
+    const query = params.size > 0 ? `?${params.toString()}` : '';
     const path = `/internal/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/organizations/${encodeURIComponent(organizationId)}/releases/${encodeURIComponent(releaseId)}${query}`;
     return this.internalRequest('GET', path);
   }

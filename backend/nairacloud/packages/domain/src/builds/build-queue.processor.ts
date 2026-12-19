@@ -8,7 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { JOBS, QUEUES } from '@nairacloud/common';
-import { aes256GcmDecrypt } from '@nairacloud/common';
+import { aes256GcmDecrypt, SecretsScrubber } from '@nairacloud/common';
 import { BuildJobModel, InstanceModel, InstanceStatus, NodeModel, PlanModel } from '@nairacloud/mongoose';
 import { AdapterRegistry } from '@nairacloud/provider-adapter';
 import { normalizeRoutes, hostsForRoute, MAX_ROUTES_PER_INSTANCE, type SiteRoute } from '../instances/site-routes';
@@ -23,6 +23,71 @@ import type { ReleaseJobPayload } from './release-job.contract';
 const BUILD_TIMEOUT_MS = 300_000;
 const INSTANCE_READY_TIMEOUT_MS = 300_000;
 const INSTANCE_READY_POLL_MS = 2_000;
+
+type ReleaseLogStep = 'clone' | 'install' | 'build' | 'deploy' | 'runtime';
+
+/**
+ * Buffers release command output into complete lines, scrubs known environment
+ * values and secret patterns, and appends each line to the release log stream.
+ */
+class ReleaseOutputWriter {
+  private readonly pending = new Map<string, string>();
+  private readonly scrubber = new SecretsScrubber();
+  private readonly secretValues: string[];
+  private chain: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly logs: LogsService,
+    private readonly streamId: string,
+    environment: Record<string, string>,
+    private readonly onError: (error: unknown) => void,
+  ) {
+    this.secretValues = Object.values(environment)
+      .filter((value): value is string => typeof value === 'string' && value.length >= 4)
+      .sort((a, b) => b.length - a.length);
+  }
+
+  write(text: string, step: ReleaseLogStep, stream: 'stdout' | 'stderr' = 'stdout'): void {
+    if (!text) return;
+    const key = `${step}:${stream}`;
+    const combined = (this.pending.get(key) ?? '') + text;
+    const lines = combined.split(/\r?\n/);
+    const remainder = lines.pop() ?? '';
+    if (remainder.length > 8_000) {
+      lines.push(remainder);
+      this.pending.set(key, '');
+    } else {
+      this.pending.set(key, remainder);
+    }
+    for (const line of lines) this.enqueue(line, step, stream);
+  }
+
+  async end(): Promise<void> {
+    for (const [key, remainder] of this.pending) {
+      if (!remainder) continue;
+      const [step, stream] = key.split(':');
+      this.enqueue(remainder, step as ReleaseLogStep, stream as 'stdout' | 'stderr');
+    }
+    this.pending.clear();
+    await this.chain;
+  }
+
+  private enqueue(line: string, step: ReleaseLogStep, stream: 'stdout' | 'stderr'): void {
+    if (!line.trim()) return;
+    let safe = line;
+    for (const value of this.secretValues) {
+      safe = safe.split(value).join('***REDACTED***');
+    }
+    safe = this.scrubber.scrub(safe).slice(0, 4_000);
+    this.chain = this.chain
+      .then(async () => {
+        await this.logs.appendChunk(this.streamId, safe, { step, stream });
+      })
+      .catch((error) => {
+        this.onError(error);
+      });
+  }
+}
 
 @Processor(QUEUES.BUILDS, { concurrency: buildWorkerConcurrency(process.env.BUILD_WORKER_CONCURRENCY) })
 export class BuildQueueProcessor extends WorkerHost {
@@ -250,6 +315,7 @@ export class BuildQueueProcessor extends WorkerHost {
     let edgeAdapter: any = null;
     let edgeRef: any = null;
     let activationAttempted = false;
+    let output: ReleaseOutputWriter | null = null;
     let activeStep: 'build' | 'runtime' | 'deploy' = 'deploy';
     let candidatePort = Number(release.candidatePort) || this.candidatePort(releaseKey);
     const releaseDir = `/opt/nairacloud/deplogram/releases/${releaseKey}`;
@@ -302,6 +368,23 @@ export class BuildQueueProcessor extends WorkerHost {
       }
       if (!environment || typeof environment !== 'object' || Array.isArray(environment)) {
         throw new Error('Stored release environment is invalid');
+      }
+      try {
+        let logStreamId = typeof release.logStreamId === 'string' ? release.logStreamId : '';
+        if (!logStreamId) {
+          const stream = await this.logs.createStream({
+            partnerId,
+            deploymentId: release.deploymentId,
+            title: `Release ${release.deploymentId}`,
+          });
+          logStreamId = stream.streamId;
+          await this.releases.update(releaseKey, partnerId, { logStreamId });
+        }
+        output = new ReleaseOutputWriter(this.logs, logStreamId, environment, (logError) => {
+          this.logger.warn(`Release log stream write failed for ${releaseKey}: ${(logError as Error).message}`);
+        });
+      } catch (logError) {
+        this.logger.warn(`Release log stream unavailable for ${releaseKey}: ${(logError as Error).message}`);
       }
       const envFile = Object.entries(environment)
         .map(([key, value]) => {
@@ -389,11 +472,18 @@ export class BuildQueueProcessor extends WorkerHost {
             ? `${releaseDir}/${release.rootDirectory}`
             : releaseDir;
           const npmCache = projectNpmCache(partnerId, release.projectId);
+          output?.write(`$ ${release.installCommand}\n`, 'install');
           const install = await ssh.exec(
             `cd ${this.shellQuote(installDirectory)} && set -a && . ${this.shellQuote(envFilePath)} && set +a && mkdir -p ${this.shellQuote(npmCache)} && chmod 700 ${this.shellQuote(npmCache)} && export npm_config_cache=${this.shellQuote(npmCache)} npm_config_prefer_offline=true && ${release.installCommand}`,
             BUILD_TIMEOUT_MS,
-            { enableGroqObserver: false },
+            {
+              enableGroqObserver: false,
+              onLive: (event) => {
+                if (event.kind === 'chunk') output?.write(event.text, 'install');
+              },
+            },
           );
+          await output?.end();
           if (install.code !== 0) {
             await this.releases.recordEvent(releaseKey, partnerId, { step: 'install', state: 'failed', message: `Dependency installation failed with exit code ${install.code}; command output was withheld to protect environment secrets` });
             throw new Error(`Dependency installation failed with exit code ${install.code}; application output was withheld to protect environment secrets`);
@@ -406,11 +496,18 @@ export class BuildQueueProcessor extends WorkerHost {
           const buildDirectory = release.rootDirectory
             ? `${releaseDir}/${release.rootDirectory}`
             : releaseDir;
+          output?.write(`$ ${release.buildCommand}\n`, 'build');
           const build = await ssh.exec(
             `cd ${this.shellQuote(buildDirectory)} && set -a && . ${this.shellQuote(envFilePath)} && set +a && ${release.buildCommand}`,
             BUILD_TIMEOUT_MS,
-            { enableGroqObserver: false },
+            {
+              enableGroqObserver: false,
+              onLive: (event) => {
+                if (event.kind === 'chunk') output?.write(event.text, 'build');
+              },
+            },
           );
+          await output?.end();
           if (build.code !== 0) {
             throw new Error(`Release build failed with exit code ${build.code}; application output was withheld to protect environment secrets`);
           }
@@ -635,6 +732,7 @@ export class BuildQueueProcessor extends WorkerHost {
       });
       throw error;
     } finally {
+      await output?.end().catch(() => undefined);
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       ssh?.end();
     }

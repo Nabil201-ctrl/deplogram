@@ -50,6 +50,13 @@ export type InfrastructureReleaseSnapshot = {
   isActive: boolean;
   error: string | null;
   events: InfrastructureReleaseEvent[];
+  logs?: Array<{
+    n: number;
+    at: string;
+    step: 'clone' | 'install' | 'build' | 'deploy' | 'runtime';
+    stream: 'stdout' | 'stderr';
+    text: string;
+  }>;
 };
 
 /**

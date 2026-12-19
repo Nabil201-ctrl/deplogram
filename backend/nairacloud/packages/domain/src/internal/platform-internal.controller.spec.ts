@@ -38,6 +38,7 @@ describe('PlatformInternalController health', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     );
     const result = await controller.health();
 
@@ -59,6 +60,7 @@ describe('PlatformInternalController health', () => {
     jest.spyOn(NodeModel, 'find').mockReturnValue(nodeQuery as never);
     const controller = new PlatformInternalController(
       config as any,
+      {} as any,
       {} as any,
       {} as any,
       {} as any,
@@ -95,10 +97,12 @@ describe('workspace-scoped internal release operations', () => {
     const releases = {
       submit: jest.fn().mockResolvedValue({ id: 'release_1' }),
       get: jest.fn().mockResolvedValue({ id: 'release_1' }),
+      getLogStreamId: jest.fn().mockResolvedValue(null),
       rollback: jest.fn().mockResolvedValue({ id: 'rollback_1' }),
       storedArtifactBytesForOwner: jest.fn().mockResolvedValue(42),
     };
     const usage = { workspaceEgress: jest.fn().mockResolvedValue({ bytes: 42, measuredInstances: 1 }) };
+    const logs = { listChunks: jest.fn().mockResolvedValue({ chunks: [], lastChunkNumber: -1 }) };
     const controller = new PlatformInternalController(
       { get: jest.fn().mockReturnValue(false) } as any,
       {} as any,
@@ -106,9 +110,10 @@ describe('workspace-scoped internal release operations', () => {
       releases as any,
       {} as any,
       {} as any,
+      logs as any,
     );
     jest.spyOn(controller as any, 'context').mockResolvedValue(workspaceContext);
-    return { controller, releases, usage };
+    return { controller, releases, usage, logs };
   }
 
   it('submits a release under the resolved workspace principal', async () => {
@@ -134,6 +139,29 @@ describe('workspace-scoped internal release operations', () => {
       'deplogram-platform',
       'workspace-principal-1',
     );
+  });
+
+  it('returns scrubbed release command output when logs are requested', async () => {
+    const { controller, releases, logs } = controllerWithReleaseMocks();
+    releases.getLogStreamId = jest.fn().mockResolvedValue('stream_1');
+    logs.listChunks = jest.fn().mockResolvedValue({
+      chunks: [
+        { chunkNumber: 0, content: '$ npm install', createdAt: '2026-12-01T10:00:00.000Z', step: 'install', stream: 'stdout' },
+        { chunkNumber: 1, content: 'added 42 packages', createdAt: '2026-12-01T10:00:04.000Z', step: 'install', stream: 'stdout' },
+      ],
+      lastChunkNumber: 1,
+    });
+
+    const result = await controller.getRelease('workspace_1', 'org_1', 'release_1', 'true', '0');
+
+    expect(logs.listChunks).toHaveBeenCalledWith('stream_1', 0, 1000);
+    expect(result).toMatchObject({
+      id: 'release_1',
+      logs: [
+        { n: 0, step: 'install', stream: 'stdout', text: '$ npm install' },
+        { n: 1, step: 'install', stream: 'stdout', text: 'added 42 packages' },
+      ],
+    });
   });
 
   it('scopes artifact rollback to the resolved workspace principal', async () => {

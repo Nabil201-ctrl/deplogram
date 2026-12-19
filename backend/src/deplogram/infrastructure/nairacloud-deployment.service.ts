@@ -429,12 +429,21 @@ export class NairaCloudDeploymentService {
     return release.events ?? [];
   }
 
-  async deploymentActivity(deployment: Deployment, userId: string) {
+  async deploymentActivity(deployment: Deployment, userId: string, afterLogs?: number) {
     if (!deployment.providerReleaseId) return { events: [], logs: [] as BuildLogLine[] };
     const workspace = await this.database.engine.currentWorkspace(userId);
-    const release = await this.execution.getRelease(deployment.providerReleaseId, workspace.id, { includeLogs: false });
+    const release = await this.execution.getRelease(deployment.providerReleaseId, workspace.id, {
+      includeLogs: true,
+      ...(afterLogs !== undefined ? { afterLogs } : {}),
+    });
     const events = release.events ?? [];
-    const logs: BuildLogLine[] = [];
+    const logs: BuildLogLine[] = (release.logs ?? []).map((line) => ({
+      n: line.n,
+      at: line.at,
+      step: line.step,
+      stream: line.stream,
+      text: line.text,
+    }));
     return { events, logs };
   }
 
